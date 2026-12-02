@@ -871,10 +871,16 @@ export function TelemetryChart({
     xRangeRef.current = null;
     cursorXRef.current = null;
     cursor2XRef.current = null;
+    clickedXRef.current = null;
+    if (cursorEmitTimer.current) {
+      clearTimeout(cursorEmitTimer.current);
+      cursorEmitTimer.current = null;
+    }
+    onCursorTimeChange?.(null);
     syncCursorAttrs();
     emitViewRange(null);
     requestDraw();
-  }, [emitViewRange, syncCursorAttrs]);
+  }, [emitViewRange, onCursorTimeChange, syncCursorAttrs]);
 
   const closeDelta = useCallback(() => setDeltaMode(false), []);
 

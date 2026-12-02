@@ -66,6 +66,22 @@ describe('TelemetryChart cursor', () => {
     fireEvent.mouseLeave(canvas);
     expect(onCursorTimeChange).toHaveBeenLastCalledWith(null);
   });
+
+  it('clears a click-placed cursor on Reset zoom, and it stays gone after the mouse leaves', () => {
+    fakeLayout({ width: 1000, height: 900 });
+    const onCursorTimeChange = vi.fn();
+    renderChart({ onCursorTimeChange, viewRange: { startMs: 1000, endMs: 5000 } });
+    const canvas = screen.getByTestId('telemetry-canvas');
+    fireEvent.mouseDown(canvas, { button: 0, clientX: 500 });
+    fireEvent.mouseUp(canvas, { button: 0, clientX: 500 });
+    expect(canvas.dataset.cursorA).toBeDefined();
+
+    fireEvent.click(screen.getByTestId('reset-zoom'));
+    expect(canvas.dataset.cursorA).toBeUndefined();
+    expect(onCursorTimeChange).toHaveBeenLastCalledWith(null);
+    fireEvent.mouseLeave(canvas);
+    expect(onCursorTimeChange).toHaveBeenLastCalledWith(null);
+  });
 });
 
 describe('TelemetryChart drawing', () => {
