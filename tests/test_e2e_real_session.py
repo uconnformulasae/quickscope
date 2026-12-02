@@ -12,7 +12,6 @@ import io
 import statistics
 
 import pytest
-from fastapi.testclient import TestClient
 
 from conftest import fixture_xrk
 from state import interpolate
@@ -28,20 +27,12 @@ RS_COLUMNS = {"RPM": "RPM", "Throttle_Pos": "Throttle Pos", "BSE_Voltage": "BSE 
 
 
 @pytest.fixture
-def app_client():
-    from main import app
-
-    with TestClient(app) as c:
-        yield c
-
-
-@pytest.fixture
-def loaded(app_client):
-    res = app_client.post(
+def loaded(api_client):
+    res = api_client.post(
         "/api/upload", files={"file": (XRK.name, XRK.read_bytes(), "application/octet-stream")}
     )
     assert res.status_code == 200, res.text
-    return app_client, res.json()
+    return api_client, res.json()
 
 
 def _reference_rows():

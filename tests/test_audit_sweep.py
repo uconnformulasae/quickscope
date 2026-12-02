@@ -206,8 +206,6 @@ def test_non_ascii_session_name_exports_instead_of_500(client_with_synthetic_log
         (RuntimeError("live handshake must complete before session list"), "Could not connect"),
     ],
 )
-
-
 def test_aim_list_failures_are_reported_not_500(api_client, monkeypatch, exc, expected):
     class _Hub:
         async def list_sessions(self, host=None):  # noqa: ANN001
@@ -356,8 +354,6 @@ def test_download_handshake_frames_match_the_race_studio_capture():
     "noise",
     [b"garbage", b"<x<y<", b"<h bad header....", b"\x00" * 30 + b"<", b"<<<<hh<"],
 )
-
-
 def test_resync_lands_where_dropping_one_byte_at_a_time_would(noise):
     """Every reader skips noise with the same helper; it must reach the same
     frame the old byte-by-byte loop reached."""

@@ -29,8 +29,6 @@ from services import live_layout_store, session_store, settings_store
         {"aim_wifi_ssid": ["list"]},
     ],
 )
-
-
 def test_settings_rejects_invalid_values_and_keeps_the_old_ones(api_client, body):
     before = api_client.get("/api/settings").json()
     res = api_client.put("/api/settings", json=body)
@@ -197,8 +195,6 @@ def test_export_numeric_cells_are_not_prefixed(api_client, loaded_formula_sessio
         ({"RPM": {"timestamps": [0, 1], "values": [1]}}, 400),
     ],
 )
-
-
 def test_derived_rejects_malformed_channel_payloads(api_client, channels, status):
     res = api_client.post("/api/derived/evaluate", json={"expression": "result = None", "channels": channels})
     assert res.status_code == status

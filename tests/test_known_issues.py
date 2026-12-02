@@ -7,7 +7,6 @@ means one of those bugs has come back.
 
 from __future__ import annotations
 
-
 import pytest
 from fastapi.testclient import TestClient
 

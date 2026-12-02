@@ -63,8 +63,6 @@ def test_delete_clears_selection_references():
         ("layout-1", _layout(note="x" * (live_layout_store.MAX_LAYOUT_BYTES + 1)), "larger than"),
     ],
 )
-
-
 def test_put_rejects_bad_layouts(layout_id, layout, message):
     with pytest.raises(LayoutError, match=message):
         live_layout_store.put_layout(layout_id, layout)
@@ -96,8 +94,6 @@ def test_save_is_atomic_and_leaves_no_temp_file():
     "vehicle, kind",
     [("UConn-IC", "ic"), ("IC", "ic"), ("UConn-EV", "ev"), ("Electric", "ev"), ("", "ev"), (None, "ev")],
 )
-
-
 def test_vehicle_kind_matches_client_rule(vehicle, kind):
     assert live_channel_cache.vehicle_kind(vehicle) == kind
 

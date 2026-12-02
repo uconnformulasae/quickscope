@@ -103,8 +103,7 @@ def test_reupload_same_filename_does_not_duplicate(client_with_synthetic_log):
     assert len(client_with_synthetic_log.get("/api/sessions").json()) == 1
 
 
-def test_reupload_of_a_different_log_refreshes_the_index_entry(monkeypatch, isolated_data_dir):
-    from main import app
+def test_reupload_of_a_different_log_refreshes_the_index_entry(api_client, monkeypatch, isolated_data_dir):
     from conftest import make_log
 
     logs = iter([
@@ -119,10 +118,9 @@ def test_reupload_of_a_different_log_refreshes_the_index_entry(monkeypatch, isol
         ),
     ])
     monkeypatch.setattr("routes.analysis.parse_file", lambda *a, **k: next(logs))
-    with TestClient(app) as c:
-        upload(c)
-        upload(c)
-        [entry] = c.get("/api/sessions").json()
+    upload(api_client)
+    upload(api_client)
+    [entry] = api_client.get("/api/sessions").json()
 
     assert {k: entry[k] for k in (
         "duration_s", "lap_count", "track_name", "driver_name", "vehicle_name", "recorded_at",
@@ -201,22 +199,19 @@ def test_upload_sanitizes_path_traversal(client_with_synthetic_log, isolated_dat
     assert not (isolated_data_dir.parent / "evil name!.xrk").exists()
 
 
-def test_upload_parse_failure_cleans_up(monkeypatch, isolated_data_dir):
-    from main import app
-
+def test_upload_parse_failure_cleans_up(api_client, monkeypatch, isolated_data_dir):
     def boom(*_a, **_k):
         raise ValueError("corrupt")
 
     monkeypatch.setattr("routes.analysis.parse_file", boom)
-    with TestClient(app) as c:
-        res = upload(c, "bad.xrk")
-        assert res.status_code == 500
-        assert c.get("/api/sessions").json() == []
-        assert not (isolated_data_dir / "sessions" / "bad.xrk").exists()
-        assert not state.loaded
-        log = c.get("/api/uploads/log").json()["entries"]
-        assert log[0]["status"] == "parse_failed"
-        assert log[0]["filename"] == "bad.xrk"
+    res = upload(api_client, "bad.xrk")
+    assert res.status_code == 500
+    assert api_client.get("/api/sessions").json() == []
+    assert not (isolated_data_dir / "sessions" / "bad.xrk").exists()
+    assert not state.loaded
+    log = api_client.get("/api/uploads/log").json()["entries"]
+    assert log[0]["status"] == "parse_failed"
+    assert log[0]["filename"] == "bad.xrk"
 
 
 def test_upload_log_records_success_newest_first(client_with_synthetic_log):
@@ -283,14 +278,11 @@ def test_laps_prefer_device_markers(client_with_synthetic_log):
     assert [l["lapNumber"] for l in body["laps"]] == [0, 1, 2]
 
 
-def test_laps_fall_back_to_gps_when_device_has_none(monkeypatch, synthetic_log, isolated_data_dir):
-    from main import app
-    
+def test_laps_fall_back_to_gps_when_device_has_none(api_client, monkeypatch, synthetic_log, isolated_data_dir):
     synthetic_log.laps = synthetic_log.laps.slice(0, 0)
     monkeypatch.setattr("routes.analysis.parse_file", lambda *a, **k: synthetic_log)
-    with TestClient(app) as c:
-        upload(c)
-        body = c.get("/api/laps").json()
+    upload(api_client)
+    body = api_client.get("/api/laps").json()
     assert body["source"] == "gps_auto"
     assert len(body["laps"]) >= 2
     for prev, nxt in zip(body["laps"], body["laps"][1:]):
@@ -315,19 +307,16 @@ def test_gps_reports_speed_units(client_with_synthetic_log):
     assert gps["speedUnits"] == "m/s"
 
 
-def test_gps_is_null_when_session_has_no_gps(monkeypatch, isolated_data_dir):
-    from main import app
+def test_gps_is_null_when_session_has_no_gps(api_client, monkeypatch, isolated_data_dir):
     from conftest import make_log
 
     log = make_log({"RPM": ([0, 10, 20], [1.0, 2.0, 3.0], "rpm")})
     monkeypatch.setattr("routes.analysis.parse_file", lambda *a, **k: log)
-    with TestClient(app) as c:
-        upload(c)
-        assert c.get("/api/gps").json() == {"gps": None}
+    upload(api_client)
+    assert api_client.get("/api/gps").json() == {"gps": None}
 
 
-def test_gps_drops_zero_fixes(monkeypatch, isolated_data_dir):
-    from main import app
+def test_gps_drops_zero_fixes(api_client, monkeypatch, isolated_data_dir):
     from conftest import make_log
 
     ts = [0, 100, 200, 300]
@@ -338,9 +327,8 @@ def test_gps_drops_zero_fixes(monkeypatch, isolated_data_dir):
         }
     )
     monkeypatch.setattr("routes.analysis.parse_file", lambda *a, **k: log)
-    with TestClient(app) as c:
-        upload(c)
-        gps = c.get("/api/gps").json()["gps"]
+    upload(api_client)
+    gps = api_client.get("/api/gps").json()["gps"]
     assert len(gps["lat"]) == 2
     assert gps["timestamps"] == [100 - 0, 200 - 0]
 
@@ -392,11 +380,10 @@ def test_export_interpolates_slower_channel_onto_timebase(client_with_synthetic_
     assert float(rows[2][2]) == pytest.approx(0.5, abs=1e-4)
 
 
-def test_export_matches_point_interpolation_and_blanks_outside_each_span(monkeypatch):
+def test_export_matches_point_interpolation_and_blanks_outside_each_span(api_client, monkeypatch):
     """The vectorised export must give exactly what state.interpolate gives
     per row, and leave a channel blank outside its own time span."""
     from conftest import make_log
-    from main import app
     from state import interpolate
 
     log = make_log({
@@ -404,9 +391,8 @@ def test_export_matches_point_interpolation_and_blanks_outside_each_span(monkeyp
         "Slow": ([200, 450, 451, 700], [1.0, 5.0, 5.0, -3.0], ""),  # duplicate-ish edge
     })
     monkeypatch.setattr("routes.analysis.parse_file", lambda *a, **k: log)
-    with TestClient(app) as c:
-        upload(c)
-        _, rows = _export(c, "Fast,Slow")
+    upload(api_client)
+    _, rows = _export(api_client, "Fast,Slow")
 
     slow_ts, slow_vs = [200, 450, 451, 700], [1.0, 5.0, 5.0, -3.0]
     for row in rows[1:]:
@@ -693,8 +679,7 @@ def test_delete_inactive_session_keeps_active_one(client_with_synthetic_log):
     assert client_with_synthetic_log.get("/api/channels").status_code == 200
 
 
-def test_switching_sessions_changes_active_log(monkeypatch, isolated_data_dir):
-    from main import app
+def test_switching_sessions_changes_active_log(api_client, monkeypatch, isolated_data_dir):
     from conftest import make_log
 
     logs = {
@@ -705,18 +690,17 @@ def test_switching_sessions_changes_active_log(monkeypatch, isolated_data_dir):
     monkeypatch.setattr("routes.analysis.parse_file", lambda *a, **k: logs[current["name"]])
     monkeypatch.setattr("routes.sessions.parse_file", lambda p, *a, **k: logs[p.name])
 
-    with TestClient(app) as c:
-        upload(c, "a.xrk")
-        current["name"] = "b.xrk"
-        upload(c, "b.xrk")
-        ids = {s["filename"]: s["id"] for s in c.get("/api/sessions").json()}
+    upload(api_client, "a.xrk")
+    current["name"] = "b.xrk"
+    upload(api_client, "b.xrk")
+    ids = {s["filename"]: s["id"] for s in api_client.get("/api/sessions").json()}
 
-        current["name"] = "a.xrk"
-        c.post(f"/api/sessions/{ids['a.xrk']}/load")
-        assert [ch["name"] for ch in c.get("/api/channels").json()["channels"]] == ["RPM"]
-        current["name"] = "b.xrk"
-        c.post(f"/api/sessions/{ids['b.xrk']}/load")
-        assert [ch["name"] for ch in c.get("/api/channels").json()["channels"]] == ["Speed"]
+    current["name"] = "a.xrk"
+    api_client.post(f"/api/sessions/{ids['a.xrk']}/load")
+    assert [ch["name"] for ch in api_client.get("/api/channels").json()["channels"]] == ["RPM"]
+    current["name"] = "b.xrk"
+    api_client.post(f"/api/sessions/{ids['b.xrk']}/load")
+    assert [ch["name"] for ch in api_client.get("/api/channels").json()["channels"]] == ["Speed"]
 
 
 # ─── Settings ────────────────────────────────────────────────────────────────
