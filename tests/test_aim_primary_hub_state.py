@@ -1,4 +1,4 @@
-"""AimPrimaryHub host resolution, client reuse and live/download exclusion."""
+"""AimPrimaryHub client reuse and live/download exclusion."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from services import aim_device_cache, aim_primary_hub, settings_store
+from services import aim_device_cache, aim_primary_hub
 from services.aim_primary_hub import AimPrimaryHub
 
 
@@ -47,30 +47,6 @@ def fake_client(monkeypatch):
     monkeypatch.setattr(aim_primary_hub, "AimLiveClient", FakeClient)
     monkeypatch.setattr(aim_device_cache, "_cached", None)
     return FakeClient
-
-
-# ── resolve_host ───────────────────────────────────────────────────────────
-
-
-def test_resolve_host_prefers_explicit_host(monkeypatch):
-    monkeypatch.setattr(aim_device_cache, "_cached", None)
-    aim_device_cache.record_tcp_device("10.9.9.9")
-
-    assert AimPrimaryHub().resolve_host("192.168.1.50") == "192.168.1.50"
-
-
-def test_resolve_host_uses_cached_discovery_ip(monkeypatch):
-    monkeypatch.setattr(aim_device_cache, "_cached", None)
-    aim_device_cache.record_tcp_device("10.9.9.9")
-
-    assert AimPrimaryHub().resolve_host(None) == "10.9.9.9"
-
-
-def test_resolve_host_falls_back_to_settings(monkeypatch):
-    monkeypatch.setattr(aim_device_cache, "_cached", None)
-    settings_store.update({"aim_device_ip": "192.168.4.1"})
-
-    assert AimPrimaryHub().resolve_host(None) == "192.168.4.1"
 
 
 def test_get_aim_primary_hub_is_a_singleton(monkeypatch):

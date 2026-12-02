@@ -20,6 +20,7 @@ from services import (
     aim_download_trace,
     aim_device_cache,
 )
+from services.aim_discovery import resolve_device_host
 from services.aim_keepalive import AimKeepalive
 from services import aim_pull_indexer, aim_pull_progress
 from services.aim_primary_hub import AimLiveActiveError, get_aim_primary_hub
@@ -508,7 +509,7 @@ async def _download_legacy(
             batch.fail(filename, exc, 0.0)
         return
 
-    keepalive = await _start_download_keepalive(hub.resolve_host(batch.device_ip or None))
+    keepalive = await _start_download_keepalive(resolve_device_host(batch.device_ip or None))
     try:
         for file_index, filename in enumerate(filenames, start=first_index):
             device_meta = device_meta_by_file.get(filename, {})

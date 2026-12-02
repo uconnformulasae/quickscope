@@ -394,13 +394,11 @@ def test_resync_keeps_a_possible_split_header_and_drops_plain_noise():
 def test_one_rule_decides_which_host_to_dial(monkeypatch):
     from services import aim_device_cache
     from services.aim_discovery import resolve_device_host
-    from services.aim_primary_hub import AimPrimaryHub
 
     assert resolve_device_host() == "10.0.0.1"                 # Settings default
     aim_device_cache.record_from_parsed({"ip": "10.0.0.7"})
     assert resolve_device_host() == "10.0.0.7"                 # last seen wins
     assert resolve_device_host("192.168.4.1") == "192.168.4.1"  # explicit wins
-    assert AimPrimaryHub().resolve_host(None) == "10.0.0.7"
 
 
 def test_failed_download_trace_still_describes_the_stream_without_keeping_it(tmp_path):

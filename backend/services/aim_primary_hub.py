@@ -76,10 +76,6 @@ class AimPrimaryHub:
         self._listed_by: AimLiveClient | None = None
         self._listed_sessions: list[dict] = []
 
-    def resolve_host(self, host: str | None) -> str:
-        """Explicit host, else cached discovery IP, else settings/default."""
-        return resolve_device_host(host)
-
     async def ensure_primary(
         self,
         host: str | None = None,
@@ -87,7 +83,7 @@ class AimPrimaryHub:
         trace: AimLiveTrace | None = None,
     ) -> AimLiveClient:
         """Connect + live handshake on primary TCP if not already up."""
-        target = self.resolve_host(host)
+        target = resolve_device_host(host)
         # The port in Settings applies here too, not only to the fallback
         # download socket.
         port = configured_device_port()

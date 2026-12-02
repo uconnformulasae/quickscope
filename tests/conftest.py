@@ -187,9 +187,6 @@ class FakePullHub:
     async def release_for_download(self) -> None:
         self.calls.append("release_for_download")
 
-    def resolve_host(self, host=None):  # noqa: ANN001
-        return host or "10.0.0.1"
-
 
 def fixture_xrk() -> Path | None:
     """First .xrk/.xrz in tests/fixtures, if present."""
