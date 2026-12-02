@@ -39,10 +39,6 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
 });
 
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
-
 describe('session endpoints', () => {
   it('lists sessions', async () => {
     fetchMock.mockResolvedValue(json([{ id: 'a' }]));

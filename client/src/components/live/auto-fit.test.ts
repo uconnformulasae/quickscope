@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '../../test/dom-setup';
 import { describe, expect, it } from 'vitest';
 import { fittedGrid, rowsForHeight } from './auto-fit';
 import { CLICKABLE } from './widgets';

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import '../test/dom-setup';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SettingsDialog } from './SettingsDialog';
 import { PreferencesProvider } from '../lib/usePreferences';
 import { json, routeFetch, type Route } from '../test/fetch';
@@ -20,11 +21,6 @@ beforeEach(() => {
     },
   };
   routeFetch(routes);
-});
-
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
 });
 
 function renderDialog(onClose = () => {}) {

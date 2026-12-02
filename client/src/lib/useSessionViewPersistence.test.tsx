@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '../test/dom-setup';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeChannel, makeSession } from '../test/fixtures';

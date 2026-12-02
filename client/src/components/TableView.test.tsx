@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import '../test/dom-setup';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TableView } from './TableView';
 import { AnalysisPanel } from './AnalysisPanel';
 import { fakeLayout, makeChannel, makeSamples, makeSession } from '../test/fixtures';
@@ -10,11 +11,6 @@ beforeEach(() => {
   // Give the scroll container a size so the virtualizer renders rows.
   fakeLayout({ width: 800, height: 600 });
   HTMLElement.prototype.scrollTo = () => {};
-});
-
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
 });
 
 function session() {

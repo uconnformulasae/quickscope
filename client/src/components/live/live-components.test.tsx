@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
+import '../../test/dom-setup';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { directionLabel, fmt } from './widgets';
 import { LiveDashboard } from './LiveDashboard';
 import { EV_DEFAULT_LAYOUT, IC_DEFAULT_LAYOUT } from './default-layouts';
@@ -8,8 +9,6 @@ import { type LiveLayout } from './layout-schema';
 import { type Snapshot } from './live-channels';
 import { LiveView } from '../LiveView';
 import { routeFetch } from '../../test/fetch';
-
-afterEach(cleanup);
 
 // jsdom has no matchMedia; report a narrow window so LiveDashboard stacks the
 // widgets instead of measuring a react-grid-layout grid.
@@ -21,8 +20,6 @@ beforeEach(() => {
     removeEventListener: () => {},
   }));
 });
-
-afterEach(() => vi.unstubAllGlobals());
 
 function renderDashboard(layout: LiveLayout, latest: Snapshot | null, totalReceived = 1) {
   return render(

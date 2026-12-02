@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import '../test/dom-setup';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionBrowser } from './SessionBrowser';
 import type { LocalSession } from '../lib/api';
 import { json, routeFetch, type Route } from '../test/fetch';
@@ -38,12 +39,6 @@ beforeEach(() => {
     '/api/aim/status': () => ({ connected: false, device: null }),
   };
   fetchMock = routeFetch(routes);
-});
-
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
 });
 
 function renderBrowser() {

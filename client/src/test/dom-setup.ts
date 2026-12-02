@@ -5,13 +5,10 @@
  * jsdom has no layout engine, no canvas and no ResizeObserver, so this stubs
  * just enough of them for components to mount.
  */
-import { afterEach, vi } from 'vitest';
+import { afterEach } from 'vitest';
 import { cleanup } from '@testing-library/react';
 
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-});
+afterEach(cleanup);
 
 class ResizeObserverStub {
   private cb: ResizeObserverCallback;

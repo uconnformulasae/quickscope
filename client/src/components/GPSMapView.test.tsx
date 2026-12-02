@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import '../test/dom-setup';
+import { render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { makeSession } from '../test/fixtures';
 import { routeFetch } from '../test/fetch';
 import { createCursorStore } from '../lib/cursorStore';
@@ -35,8 +36,6 @@ beforeEach(() => {
   gps = null;
   fetchMock = routeFetch({ '/api/gps': () => ({ gps }) });
 });
-
-afterEach(cleanup);
 
 describe('GPS tab across session changes', () => {
   it('refetches the track when a different session is loaded while the tab stays open', async () => {

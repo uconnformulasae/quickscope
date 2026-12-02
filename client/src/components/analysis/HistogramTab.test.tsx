@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '../../test/dom-setup';
 import { sessionWithChannels, ramp } from '../../test/fixtures';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from '@testing-library/react';

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import '../test/dom-setup';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AimSessionPicker } from './AimSessionPicker';
 import { json, routeFetch, type Route } from '../test/fetch';
 
@@ -9,11 +10,6 @@ let routes: Record<string, Route>;
 beforeEach(() => {
   routes = {};
   routeFetch(routes);
-});
-
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
 });
 
 const deviceSessions = [
