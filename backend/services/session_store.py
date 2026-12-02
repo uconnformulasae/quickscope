@@ -18,22 +18,15 @@ SESSIONS_FILE = DATA_DIR / "sessions.json"
 SESSIONS_DIR = DATA_DIR / "sessions"
 
 
-def _ensure_dirs():
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
-
-
 _lock = threading.Lock()
 
 
 def _load() -> list[dict]:
-    _ensure_dirs()
     # An unreadable index is kept for recovery; start with an empty one.
     return load_json(SESSIONS_FILE, lambda data: isinstance(data, list)) or []
 
 
 def _save(sessions: list[dict]):
-    _ensure_dirs()
     save_json(SESSIONS_FILE, sessions, default=str)
 
 
@@ -197,7 +190,7 @@ def delete_session(session_id: str) -> bool:
 
 
 def session_file_path(filename: str) -> Path:
-    _ensure_dirs()
+    SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
     safe_name = Path(filename).name
     if not safe_name:
         raise ValueError("Invalid filename")

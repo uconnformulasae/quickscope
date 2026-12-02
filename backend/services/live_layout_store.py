@@ -54,10 +54,6 @@ def _load_unlocked() -> dict:
     }
 
 
-def _save_unlocked(data: dict) -> None:
-    save_json(LAYOUTS_FILE, data)
-
-
 def load() -> dict:
     with _lock:
         return _load_unlocked()
@@ -98,7 +94,7 @@ def put_layout(layout_id: str, layout: object) -> dict:
             data["layouts"].append(layout)
         else:
             data["layouts"][idx] = layout
-        _save_unlocked(data)
+        save_json(LAYOUTS_FILE, data)
         return layout
 
 
@@ -116,7 +112,7 @@ def delete_layout(layout_id: str) -> bool:
             sel["pinned"] = None
         if sel["last_used"] == layout_id:
             sel["last_used"] = None
-        _save_unlocked(data)
+        save_json(LAYOUTS_FILE, data)
         return True
 
 
@@ -131,5 +127,5 @@ def update_selection(partial: dict) -> dict:
         for key in ("pinned", "last_used"):
             if key in partial and (partial[key] is None or is_valid_layout_id(partial[key])):
                 sel[key] = partial[key]
-        _save_unlocked(data)
+        save_json(LAYOUTS_FILE, data)
         return sel

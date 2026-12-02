@@ -39,10 +39,6 @@ def _load_unlocked() -> dict:
     }
 
 
-def _save_unlocked(data: dict) -> None:
-    save_json(CHANNELS_FILE, data)
-
-
 def get(kind: str) -> dict:
     with _lock:
         entry = _load_unlocked().get(kind)
@@ -74,5 +70,5 @@ def record(vehicle: str | None, serial: str | None, names, units: dict | None = 
             "channels": sorted(known | names),
             "units": dict(sorted(merged_units.items())),
         }
-        _save_unlocked(data)
+        save_json(CHANNELS_FILE, data)
         return True
