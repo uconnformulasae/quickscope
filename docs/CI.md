@@ -32,18 +32,9 @@ DLL and libxrk tests need a real `.xrk` in `tests/fixtures/`. The canonical pair
 - `tests/fixtures/endurance_CT16-EV_Standardized_a_5816.xrk`
 - `tests/fixtures/endurance_CT16-EV_Standardized_a_5816_rs.csv`
 
-The Windows test job runs [`setup-parser-assets`](../.github/actions/setup-parser-assets/action.yml) with `download-fixtures: true` when needed. If files are already in the checkout, the action skips the download.
-
-Optional backup for forks: publish to the **`fixtures-v1`** GitHub Release:
-
-```powershell
-gh auth login
-.\scripts\publish_fixtures_release.ps1
-```
-
 **Docker note:** Production Linux deployments use libxrk via `docker compose` (see the `docker` CI job). The AiM DLL runs only on Windows (desktop + `test / windows`).
 
-DLL jobs clone the MatLabXRK DLL from [laz-/xrk](https://github.com/laz-/xrk) on `windows-latest`.
+The Windows job fetches the MatLabXRK DLL from [laz-/xrk](https://github.com/laz-/xrk) at a pinned commit.
 
 ## AiM live / download protocol tests
 
@@ -94,7 +85,6 @@ npm run check         # TypeScript only
 
 | Action | Role |
 |--------|------|
-| [setup-parser-assets](../.github/actions/setup-parser-assets/action.yml) | Fixtures + Windows DLL |
 | [desktop-build](../.github/actions/desktop-build/action.yml) | `electron-builder` after PyInstaller + Vite |
 ## Test layers
 

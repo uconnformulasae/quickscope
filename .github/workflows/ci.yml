@@ -43,11 +43,16 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Parser assets and DLL (Windows)
+      - name: MatLabXRK DLL (Windows)
         if: matrix.id == 'windows'
-        uses: ./.github/actions/setup-parser-assets
-        with:
-          download-fixtures: 'true'
+        shell: pwsh
+        run: |
+          $repo = "$env:RUNNER_TEMP\laz-xrk"
+          git init -q $repo
+          git -C $repo fetch -q --depth 1 https://github.com/laz-/xrk.git 70354efbc05e415a42cfbd091458327836ec56c1
+          git -C $repo checkout -q FETCH_HEAD
+          New-Item -ItemType Directory -Force -Path backend\vendor | Out-Null
+          Copy-Item "$repo\MatLabXRK-2017-64-ReleaseU.dll" backend\vendor\
 
       - name: Install Python test deps
         run: |

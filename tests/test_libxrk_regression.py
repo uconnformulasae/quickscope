@@ -1,6 +1,6 @@
 """libxrk parser regression on local XRK fixtures (no DLL, no Race Studio CSV).
 
-Fixtures are gitignored. CI downloads them from fixtures-v1; run locally:
+Uses the committed fixtures in tests/fixtures/; run locally:
 
     .venv\\Scripts\\python.exe -m pytest -m libxrk
 """

@@ -81,24 +81,9 @@ The script auto-finds `*_rs.csv` in the same directory when the names match.
 
 ## CI regression
 
-DLL tests run in CI on **`windows-latest`** (`pytest -m dll` in `ci.yml`). libxrk tests run on **`ubuntu-latest`** (`pytest -m libxrk` via `pytest -m "not dll"`). The Windows job can download fixtures from the **`fixtures-v1`** release when they are not in the checkout; it also fetches the MatLabXRK DLL from [laz-/xrk](https://github.com/laz-/xrk).
+DLL tests run in CI on **`windows-latest`** (`pytest -m dll` in `ci.yml`). libxrk tests run on **`ubuntu-latest`** (`pytest -m libxrk` via `pytest -m "not dll"`). Both use the committed fixture pair; the Windows job also fetches the MatLabXRK DLL from [laz-/xrk](https://github.com/laz-/xrk).
 
 Force libxrk locally with `QUICKSCOPE_PARSER=libxrk` or `npm run test:libxrk`.
-
-To publish or refresh CI fixtures (requires `gh auth login`):
-
-```powershell
-.\scripts\publish_fixtures_release.ps1
-```
-
-Or manually:
-
-```powershell
-gh release create fixtures-v1 `
-  tests/fixtures/endurance_CT16-EV_Standardized_a_5816.xrk `
-  tests/fixtures/endurance_CT16-EV_Standardized_a_5816_rs.csv `
-  --title "Parser regression fixtures v1"
-```
 
 See [docs/CI.md](../../docs/CI.md) for runner setup and branch protection.
 

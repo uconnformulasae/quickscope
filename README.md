@@ -72,8 +72,6 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 
 Docker always uses the **libxrk** parser (`QUICKSCOPE_PARSER=libxrk`). The AiM DLL cannot run inside Linux containers. For DLL testing on Windows, use the native start scripts below.
 
-CI uses the same backend image for libxrk regression. Parser fixture downloads require a one-time `fixtures-v1` release — see [docs/CI.md](docs/CI.md).
-
 **Parser flags** (native start scripts, optional):
 
 ```bash
