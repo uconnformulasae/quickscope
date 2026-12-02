@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useCallback } from 'react';
 import { X } from 'lucide-react';
 import { renameSession } from '../lib/api';
 import type { LocalSession } from '../lib/api';
@@ -28,13 +28,6 @@ interface SessionInfoModalProps {
   onFileRenamed?: (newFileName: string) => void;
 }
 
-interface FieldDef {
-  label: string;
-  key: string;
-  value: string;
-  editable: boolean;
-}
-
 function formatDuration(ms: number): string {
   // Round before splitting, so 119.996 s carries into 2:00.00 instead of 1:60.00.
   const centis = Math.round(ms / 10);
@@ -58,12 +51,12 @@ export function SessionInfoModal({
   const [error, setError] = useState<string | null>(null);
   const [editFilename, setEditFilename] = useState(fileName);
 
-  useEffect(() => {
+  const startEditing = () => {
     setEditFilename(fileName);
-  }, [fileName]);
+    setEditing(true);
+  };
 
   const handleCancel = () => {
-    setEditFilename(fileName);
     setError(null);
     setEditing(false);
   };
@@ -87,16 +80,15 @@ export function SessionInfoModal({
     }
   }, [editFilename, fileName, sessionId, onFileRenamed]);
 
-  const fields: FieldDef[] = [
-    { label: 'Filename', key: 'filename', value: editing ? editFilename : fileName, editable: true },
-    { label: 'Driver', key: 'driver', value: metadata.driver, editable: false },
-    { label: 'Vehicle', key: 'vehicle', value: metadata.vehicle, editable: false },
-    { label: 'Track', key: 'venue', value: metadata.venue, editable: false },
-    { label: 'Date', key: 'date', value: metadata.date, editable: false },
-    { label: 'Championship', key: 'championship', value: metadata.championship, editable: false },
-    { label: 'Duration', key: 'duration', value: formatDuration(durationMs), editable: false },
-    { label: 'Laps', key: 'laps', value: lapCount > 0 ? String(lapCount) : '\u2014', editable: false },
-    { label: 'Source', key: 'source', value: SOURCE_LABELS[source], editable: false },
+  const fields: [label: string, value: string][] = [
+    ['Driver', metadata.driver],
+    ['Vehicle', metadata.vehicle],
+    ['Track', metadata.venue],
+    ['Date', metadata.date],
+    ['Championship', metadata.championship],
+    ['Duration', formatDuration(durationMs)],
+    ['Laps', lapCount > 0 ? String(lapCount) : '\u2014'],
+    ['Source', SOURCE_LABELS[source]],
   ];
 
   return (
@@ -106,7 +98,7 @@ export function SessionInfoModal({
         <div className="flex items-center gap-2">
           {!editing && (
             <button
-              onClick={() => setEditing(true)}
+              onClick={startEditing}
               className="px-3.5 py-1 rounded-md bg-primary/10 text-primary-text text-xs font-medium hover:bg-primary/20 transition-colors"
             >
               Rename
@@ -122,15 +114,10 @@ export function SessionInfoModal({
       </div>
 
       <div className="px-6 py-2">
-        {fields.map((field) => (
-          <EditableRow
-            key={field.key}
-            label={field.label}
-            value={field.value}
-            editable={editing && field.editable}
-            onChange={field.editable ? setEditFilename : () => {}}
-          />
-        ))}
+        {editing
+          ? <FilenameInput value={editFilename} onChange={setEditFilename} />
+          : <InfoRow label="Filename" value={fileName} />}
+        {fields.map(([label, value]) => <InfoRow key={label} label={label} value={value} />)}
       </div>
 
       {error && (
@@ -161,51 +148,36 @@ export function SessionInfoModal({
   );
 }
 
-function EditableRow({
-  label,
-  value,
-  editable,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  editable: boolean;
-  onChange: (v: string) => void;
-}) {
-  const [hovered, setHovered] = useState(false);
+const ROW = 'flex justify-between items-center py-3.5 border-b border-border/30 last:border-b-0';
+
+const isBlank = (value: string) => !value || value === 'Unknown';
+
+function InfoRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className={ROW}>
+      <span className="text-[13px] text-muted-foreground">{label}</span>
+      <span className={`text-[13px] font-medium ${isBlank(value) ? 'text-muted-foreground' : 'text-foreground'}`}>
+        {isBlank(value) ? '\u2014' : value}
+      </span>
+    </div>
+  );
+}
+
+function FilenameInput({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const inputRef = useRef<HTMLInputElement>(null);
-
-  const isEmpty = !value || value === 'Unknown';
-  const displayValue = isEmpty ? '\u2014' : value;
-
-  if (!editable) {
-    return (
-      <div className="flex justify-between items-center py-3.5 border-b border-border/30 last:border-b-0">
-        <span className="text-[13px] text-muted-foreground">{label}</span>
-        <span className={`text-[13px] font-medium ${isEmpty ? 'text-muted-foreground' : 'text-foreground'}`}>
-          {displayValue}
-        </span>
-      </div>
-    );
-  }
-
   return (
     <div
-      className={`flex justify-between items-center py-3.5 border-b border-border/30 last:border-b-0 rounded-md -mx-2 px-2 transition-colors cursor-text ${
-        hovered ? 'bg-primary/5' : ''
-      }`}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
+      className={`${ROW} rounded-md -mx-2 px-2 transition-colors cursor-text hover:bg-primary/5`}
       onClick={() => inputRef.current?.focus()}
     >
-      <span className="text-[13px] text-muted-foreground">{label}</span>
+      <span className="text-[13px] text-muted-foreground">Filename</span>
       <input
         ref={inputRef}
         type="text"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className={`text-[13px] font-medium text-right bg-transparent border-none outline-none text-foreground placeholder:text-muted-foreground w-[60%] ${
-          isEmpty ? 'text-muted-foreground italic' : ''
+          isBlank(value) ? 'text-muted-foreground italic' : ''
         }`}
         placeholder="Not set"
       />
