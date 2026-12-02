@@ -231,21 +231,21 @@ def fixture_xrk() -> Path | None:
     return None
 
 
-# ─── AiM Wireshark captures ──────────────────────────────────────────────────
+# ─── AiM pull captures ───────────────────────────────────────────────────────
 #
-# Protocol replay tests need real device traffic. Raw .pcapng files are never
-# committed (they carry laptop MAC/IP and unrelated WiFi traffic); instead
-# scripts/extract_aim_streams.py writes just the AiM TCP byte stream of each
-# capture as ``<stem>.server.bin.gz`` / ``<stem>.client.bin.gz``. CI fetches
-# those from the ``aim-streams-v1`` release into AIM_STREAMS_DIR. Locally a
-# raw .pcapng in ~/Downloads (or QUICKSCOPE_AIM_CAPTURES) works too.
+# The live-view replays use trimmed captures committed under
+# docs/protocol/captures. The pull/download replays need full device captures,
+# which are not committed (they carry laptop MAC/IP and unrelated WiFi
+# traffic); scripts/extract_aim_streams.py keeps just the AiM TCP byte stream
+# of each as ``<stem>.server.bin.gz`` / ``<stem>.client.bin.gz``. CI fetches
+# those from the ``aim-streams-v1`` release into AIM_STREAMS_DIR when it
+# exists. Locally a raw .pcapng in ~/Downloads (or QUICKSCOPE_AIM_CAPTURES)
+# works too.
 
 AIM_STREAMS_DIR = FIXTURES_DIR / "aim_streams"
 
 
 def _capture_roots() -> list[Path]:
-    import os
-
     roots = [os.environ.get("QUICKSCOPE_AIM_CAPTURES", ""), AIM_STREAMS_DIR, REPO_ROOT, Path.home() / "Downloads"]
     return [Path(r) for r in roots if r]
 
