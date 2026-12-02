@@ -183,7 +183,7 @@ export function DerivedChannelDialog({
   // Every channel the device recorded data for, even if its samples haven't
   // been pulled to the client yet — useXRKStore lazy-fetches on preview/submit.
   const sessionCodes = useMemo(() => Array.from(session.channels.values())
-    .filter(ch => (ch.fileSampleCount ?? 0) > 0)
+    .filter(ch => ch.fileSampleCount > 0)
     .map(ch => ch.shortName), [session]);
   const unitsByCode = useMemo(() => {
     const m = new Map<string, string>();

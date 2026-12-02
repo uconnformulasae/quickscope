@@ -42,13 +42,12 @@ function channelsForExport(
 
   const list: CsvExportChannel[] = [];
   session.channels.forEach((ch) => {
-    const count = ch.fileSampleCount ?? (session.samples.get(ch.index) || []).length;
-    if (count === 0) return;
+    if (ch.fileSampleCount === 0) return;
     list.push({
       id: ch.index,
       name: ch.shortName,
       units: ch.units,
-      sampleCount: count,
+      sampleCount: ch.fileSampleCount,
     });
   });
   list.sort((a, b) => a.name.localeCompare(b.name));

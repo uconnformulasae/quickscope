@@ -4,7 +4,7 @@ import type { ChannelDef, XRKSession } from '../../lib/xrk-parser';
 import type { DerivedChannel } from '../../lib/useXRKStore';
 
 const rpm: ChannelDef = {
-  index: 1, shortName: 'RPM', longName: 'Engine RPM', sampleRateRaw: 20000, sampleRateHz: 50, units: 'rpm', color: '#f00',
+  index: 1, shortName: 'RPM', longName: 'Engine RPM', sampleRateRaw: 20000, sampleRateHz: 50, units: 'rpm', color: '#f00', fileSampleCount: 1,
 };
 
 function makeSession(): XRKSession {
@@ -31,7 +31,7 @@ describe('resolveChannel', () => {
 
   it('builds a channel def for a derived channel', () => {
     expect(resolveChannel(10000, makeSession(), [derived])).toEqual({
-      index: 10000, shortName: 'Power', longName: 'Power', units: 'kW', color: '#0f0', sampleRateHz: 0, sampleRateRaw: 0,
+      index: 10000, shortName: 'Power', longName: 'Power', units: 'kW', color: '#0f0', sampleRateHz: 0, sampleRateRaw: 0, fileSampleCount: 0,
     });
   });
 

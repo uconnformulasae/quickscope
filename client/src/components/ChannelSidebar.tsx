@@ -108,7 +108,7 @@ export function ChannelSidebar({
 
     // Has data filter — use fileSampleCount (backend) so unloaded channels aren't hidden
     if (showOnlyWithData) {
-      channels = channels.filter(c => (c.fileSampleCount ?? (session.samples.get(c.index) || []).length) > 0);
+      channels = channels.filter(c => c.fileSampleCount > 0);
     }
 
     return channels;
@@ -384,7 +384,7 @@ function ColorSwatch({ name, color, isActive, onClick }: { name: string; color: 
 function ChannelRow({ chan, color, isActive, onToggle, onColor }: ChannelRowProps) {
   // fileSampleCount comes from the backend's channel list, so it is known even
   // for channels whose samples haven't been lazy-loaded yet.
-  const displayCount = chan.fileSampleCount ?? 0;
+  const displayCount = chan.fileSampleCount;
   const fileHasData = displayCount > 0;
   return (
     <div

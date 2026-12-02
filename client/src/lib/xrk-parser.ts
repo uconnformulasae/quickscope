@@ -12,7 +12,7 @@ export interface ChannelDef {
   sampleRateHz: number;  // actual Hz
   units: string;
   color: string;
-  fileSampleCount?: number; // total samples in file (from backend), used to distinguish "not loaded" from "no data"
+  fileSampleCount: number; // total samples in file (from backend), used to distinguish "not loaded" from "no data"
 }
 
 export interface ChannelSample {

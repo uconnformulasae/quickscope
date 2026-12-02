@@ -153,7 +153,7 @@ async function fetchMissingChannels(
     if (!def) continue; // unknown name — let the evaluator throw its own error
     const existing = session.samples.get(def.index);
     if (existing && existing.length > 0) continue;
-    if ((def.fileSampleCount ?? 0) === 0) continue; // device recorded no data for this channel
+    if (def.fileSampleCount === 0) continue; // device recorded no data for this channel
     missing.push({ id: def.index, name });
   }
   if (missing.length === 0) return out;
