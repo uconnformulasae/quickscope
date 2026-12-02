@@ -1,11 +1,11 @@
 /**
- * Cursor and delta panel drawing for the telemetry chart.
- * Handles cursor lines, value readout pills, hover crosshair, and delta comparison panel.
+ * Cursor drawing for the telemetry chart: cursor lines, value pills, the hover
+ * crosshair and the shaded delta region, plus the values for the Δ readout.
  */
 import type { DrawContext, StripLayout } from './chart-utils';
 import {
-  MONO_FONT, scaledFont,
-  clamp, interpolateValue, nearestSample, formatValue,
+  scaledFont,
+  clamp, interpolateValue, nearestSample, formatValue, stripValToY,
 } from './chart-utils';
 import { formatChartCursorTime } from './time-format';
 
@@ -19,8 +19,8 @@ interface CursorState {
 function drawCursorLine(
   dc: DrawContext, t: number, color: string, axisY: number, showTimestamp = false,
 ) {
-  const { ctx, w, lm, rm, xRange, plotW } = dc;
-  const x = Math.round(dc.timeToX(t, xRange, plotW)) + 0.5;
+  const { ctx, w, lm, rm } = dc;
+  const x = Math.round(dc.timeToX(t)) + 0.5;
   if (x < lm || x > w - rm) return;
   ctx.strokeStyle = color;
   ctx.lineWidth = 1;
@@ -50,7 +50,7 @@ function drawCursorLine(
 function getStripYRange(dc: DrawContext, strip: StripLayout, def: { units: string }): [number, number] {
   // Use the same smoothed Y-ranges that the trace was drawn with
   if (dc.chartMode === 'overlay') {
-    const shared = dc.sharedYRanges.get(def.units || '');
+    const shared = dc.sharedYRanges.get(def.units);
     if (shared) return shared;
   } else {
     const smoothed = dc.smoothedYRanges.get(`ch:${strip.channelId}`);
@@ -71,38 +71,33 @@ function compareValueText(dc: DrawContext, channelId: number, tMs: number): stri
   }).join(' / ');
 }
 
-function stripValToY(strip: StripLayout, yRange: [number, number], v: number): number {
-  const ySpan = yRange[1] - yRange[0] || 1;
-  return strip.top + strip.height - 4 - ((v - yRange[0]) / ySpan) * (strip.height - 8);
+/** A trace at time tSec: its nearest real sample (the value to show) and the
+ *  point on the drawn line, interpolated (where the dot goes). */
+function traceDot(dc: DrawContext, strip: StripLayout, tSec: number) {
+  const data = dc.channelDataMap.get(strip.channelId);
+  const snap = data && nearestSample(data.allSamples, tSec * 1000);
+  if (!data || !snap) return null;
+  const lineVal = interpolateValue(data.allSamples, tSec * 1000) ?? snap.value;
+  const y = stripValToY(strip, getStripYRange(dc, strip, data.def))(lineVal);
+  return { def: data.def, snap, x: dc.timeToX(tSec), y };
 }
 
 /** Draw cursor value readout pills for a given cursor time */
-function drawCursorPills(dc: DrawContext, cursorT: number, axisY: number) {
-  const { ctx, w, rm, xRange, plotW, strips, channelDataMap, chartMode } = dc;
+function drawCursorPills(dc: DrawContext, cursorT: number) {
+  const { ctx, w, rm, strips, chartMode } = dc;
   let pillIndex = 0;
   for (const strip of strips) {
-    const data = channelDataMap.get(strip.channelId);
-    if (!data || data.allSamples.length === 0) continue;
+    const dot = traceDot(dc, strip, cursorT);
+    if (!dot) continue;
 
-    // Snap to nearest real sample for the displayed value
-    const snap = nearestSample(data.allSamples, cursorT * 1000);
-    if (!snap) continue;
-
-    // Interpolate for dot position so it sits on the drawn line
-    const lineVal = interpolateValue(data.allSamples, cursorT * 1000) ?? snap.value;
-    const yRange = getStripYRange(dc, strip, data.def);
-    const dotX = dc.timeToX(cursorT, xRange, plotW);
-    const dotY = stripValToY(strip, yRange, lineVal);
-
-    // Dot on trace
     ctx.fillStyle = strip.color;
     ctx.beginPath();
-    ctx.arc(dotX, dotY, 3, 0, Math.PI * 2);
+    ctx.arc(dot.x, dot.y, 3, 0, Math.PI * 2);
     ctx.fill();
 
     // Value pill — nearest real measured value (every lap's, in compare mode)
-    const valText = compareValueText(dc, strip.channelId, cursorT * 1000) ?? formatValue(snap.value);
-    const nameText = data.def.shortName;
+    const valText = compareValueText(dc, strip.channelId, cursorT * 1000) ?? formatValue(dot.snap.value);
+    const nameText = dot.def.shortName;
     ctx.font = scaledFont(10, dc.fontScale, 'bold');
     const nameW = ctx.measureText(nameText).width;
     ctx.font = scaledFont(10, dc.fontScale);
@@ -135,7 +130,7 @@ function drawCursorPills(dc: DrawContext, cursorT: number, axisY: number) {
 
 /** Draw hover crosshair with hollow dots */
 function drawHoverCrosshair(dc: DrawContext, cursor: CursorState, axisY: number, showPills = true) {
-  const { ctx, xRange, plotW, strips, channelDataMap, chartMode } = dc;
+  const { ctx, xRange, strips, chartMode } = dc;
   const hoverT = cursor.hoverT;
   if (hoverT === null) return;
 
@@ -148,33 +143,25 @@ function drawHoverCrosshair(dc: DrawContext, cursor: CursorState, axisY: number,
   if (showPills && (!cursor.deltaMode || cursor.cursorA !== null || cursor.cursorB !== null)) {
     let hoverPillIndex = 0;
     for (const strip of strips) {
-      const data = channelDataMap.get(strip.channelId);
-      if (!data || data.allSamples.length === 0) continue;
-
-      const snap = nearestSample(data.allSamples, hoverT * 1000);
-      if (!snap) continue;
-
-      const lineVal = interpolateValue(data.allSamples, hoverT * 1000) ?? snap.value;
-      const yRange = getStripYRange(dc, strip, data.def);
-      const dotX = dc.timeToX(hoverT, xRange, plotW);
-      const dotY = stripValToY(strip, yRange, lineVal);
+      const dot = traceDot(dc, strip, hoverT);
+      if (!dot) continue;
 
       ctx.strokeStyle = strip.color;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.arc(dotX, dotY, 3, 0, Math.PI * 2);
+      ctx.arc(dot.x, dot.y, 3, 0, Math.PI * 2);
       ctx.stroke();
 
-      const pillText = compareValueText(dc, strip.channelId, hoverT * 1000) ?? formatValue(snap.value);
+      const pillText = compareValueText(dc, strip.channelId, hoverT * 1000) ?? formatValue(dot.snap.value);
       ctx.font = scaledFont(8, dc.fontScale);
       const tw = ctx.measureText(pillText).width;
       const pillW = tw + 6;
       const pillH = Math.round(14 * dc.fontScale);
       // Right of the dot, flipped to the left near the plot's right edge.
-      const pillX = dotX + 8 + pillW > dc.w - dc.rm ? dotX - 8 - pillW : dotX + 8;
+      const pillX = dot.x + 8 + pillW > dc.w - dc.rm ? dot.x - 8 - pillW : dot.x + 8;
       const pillY = chartMode === 'overlay'
         ? strip.top + 4 + hoverPillIndex * (pillH + 2)
-        : Math.round(clamp(dotY - pillH / 2, strip.top + 2, strip.top + strip.height - pillH - 2));
+        : Math.round(clamp(dot.y - pillH / 2, strip.top + 2, strip.top + strip.height - pillH - 2));
 
       ctx.fillStyle = dc.colors.cursorPill;
       ctx.beginPath();
@@ -210,7 +197,7 @@ export function computeDelta(
   const rows: DeltaRow[] = [];
   for (const strip of strips) {
     const data = channelDataMap.get(strip.channelId);
-    if (!data || data.allSamples.length === 0) continue;
+    if (!data) continue;
     const snapA = nearestSample(data.allSamples, cursorA * 1000);
     const snapB = nearestSample(data.allSamples, cursorB * 1000);
     if (!snapA || !snapB) continue;
@@ -226,14 +213,14 @@ export function computeDelta(
   return { deltaT: Math.abs(cursorB - cursorA), rows };
 }
 
-/** Draw all cursor overlays: cursor lines, value pills, hover, delta panel */
+/** Draw all cursor overlays: delta shading, cursor lines, value pills, hover. */
 export function drawCursors(dc: DrawContext, cursor: CursorState, axisY: number): void {
-  const { ctx, lm, rm, w, xRange, plotW } = dc;
+  const { ctx, lm, rm, w } = dc;
 
   // Delta region fill
   if (cursor.cursorA !== null && cursor.cursorB !== null) {
-    const xA = dc.timeToX(cursor.cursorA, xRange, plotW);
-    const xB = dc.timeToX(cursor.cursorB, xRange, plotW);
+    const xA = dc.timeToX(cursor.cursorA);
+    const xB = dc.timeToX(cursor.cursorB);
     const left = Math.max(lm, Math.min(xA, xB));
     const right = Math.min(w - rm, Math.max(xA, xB));
     // Both cursors off the same side of the plot: nothing visible to shade
@@ -252,7 +239,7 @@ export function drawCursors(dc: DrawContext, cursor: CursorState, axisY: number)
   if (cursor.cursorA !== null) {
     const lineColor = cursor.cursorB !== null ? dc.colors.deltaLine : dc.colors.cursor;
     drawCursorLine(dc, cursor.cursorA, lineColor, axisY, true);
-    if (!panelOpen) drawCursorPills(dc, cursor.cursorA, axisY);
+    if (!panelOpen) drawCursorPills(dc, cursor.cursorA);
   }
 
   // Cursor B line

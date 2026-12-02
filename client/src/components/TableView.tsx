@@ -3,9 +3,11 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { Clock } from 'lucide-react';
 import type { XRKSession, ChannelSample } from '../lib/xrk-parser';
 import type { ActiveChannel, DerivedChannel } from '../lib/useXRKStore';
-import { buildTableData, findRowByTimestamp } from '../lib/table-data';
+import { buildTableData } from '../lib/table-data';
+import { nearestIndex } from '../lib/binary-search';
 import { useDisplaySamples } from '../lib/useDisplaySamples';
 import { formatValue } from '../lib/chart-utils';
+import { resolveChannel } from '../lib/resolve-channel';
 
 interface TableViewProps {
   session: XRKSession;
@@ -33,18 +35,16 @@ export function TableView({
   const columns = useMemo(() => {
     return activeChannels
       .map(ac => {
-        const isDerived = ac.channelId >= 10000;
-        const channelDef = session.channels.get(ac.channelId);
-        const derivedDef = derivedChannels?.find(dc => dc.id === ac.channelId);
+        const chan = resolveChannel(ac.channelId, session, derivedChannels);
         return {
           channelId: ac.channelId,
-          name: isDerived ? (derivedDef?.name || `DC${ac.channelId}`) : (channelDef?.shortName || `Ch${ac.channelId}`),
-          rawUnits: isDerived ? (derivedDef?.units || '') : (channelDef?.units || ''),
+          name: chan?.shortName || `${ac.channelId >= 10000 ? 'DC' : 'Ch'}${ac.channelId}`,
+          rawUnits: chan?.units || '',
           color: ac.color,
         };
       })
       .map(c => ({ ...c, units: display.unitOf(c.name, c.rawUnits) }));
-  }, [activeChannels, session.channels, derivedChannels, display]);
+  }, [activeChannels, session, derivedChannels, display]);
 
   // Samples for the shown columns, in display units
   const allSamplesMap = useMemo(() => {
@@ -56,11 +56,9 @@ export function TableView({
     return merged;
   }, [columns, session.samples, derivedSamplesMap, display]);
 
-  // Build table data
   const channelIds = useMemo(() => columns.map(c => c.channelId), [columns]);
   const table = useMemo(() => buildTableData(channelIds, allSamplesMap), [channelIds, allSamplesMap]);
 
-  // Virtualizer
   const virtualizer = useVirtualizer({
     count: table.rowCount,
     getScrollElement: () => parentRef.current,
@@ -86,7 +84,7 @@ export function TableView({
     const seconds = parseFloat(searchValue);
     if (isNaN(seconds)) return;
     const ms = seconds * 1000;
-    const idx = findRowByTimestamp(table.timestamps, ms);
+    const idx = nearestIndex(table.timestamps, ms);
     setHighlightedRow(idx);
     virtualizer.scrollToIndex(idx, { align: 'center' });
   }, [searchValue, table, virtualizer]);
@@ -105,7 +103,6 @@ export function TableView({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-      {/* Search bar */}
       <div className="flex items-center gap-2 px-3 py-1.5 border-b border-border bg-card/50 flex-shrink-0">
         <Clock className="w-3.5 h-3.5 text-muted-foreground" />
         <input
@@ -123,13 +120,11 @@ export function TableView({
         </span>
       </div>
 
-      {/* Table scroll container */}
       <div
         ref={parentRef}
         className="flex-1 overflow-auto"
       >
         <div className="min-w-max relative">
-          {/* Table header (sticky inside scroll container) */}
           <div className="sticky top-0 z-10 flex border-b border-border bg-card">
             <div className="w-24 flex-shrink-0 px-3 py-2 text-[11px] font-semibold text-muted-foreground font-mono border-r border-border/30">
               Time (s)
@@ -148,7 +143,6 @@ export function TableView({
             ))}
           </div>
 
-          {/* Virtualized rows */}
           <div
             style={{
               height: `${virtualizer.getTotalSize()}px`,

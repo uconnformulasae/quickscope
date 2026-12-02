@@ -1,14 +1,13 @@
 /**
  * Chart drawing functions — grid, traces, axes, labels, legend, x-axis.
- * Separated from TelemetryChart.tsx for readability.
  */
 import type { ChannelSample } from './xrk-parser';
-import type { ChartSeriesCacheEntry, DrawContext, StripLayout } from './chart-utils';
+import type { ChartChannel, ChartSeriesCacheEntry, DrawContext, StripLayout } from './chart-utils';
 import {
   MONO_FONT, AXIS_WIDTH, scaledFont,
   BOTTOM_AXIS_HEIGHT,
-  niceAxisTicks, formatValue, clamp, scanSeries, visibleSampleRange,
-  contrastText, layoutLegendRows, thinLabels, chooseLabelBox,
+  niceAxisTicks, formatValue, scanSeries, visibleSampleRange,
+  contrastText, layoutLegendRows, thinLabels, chooseLabelBox, stripValToY,
   type LabelRect, type TracePoints,
 } from './chart-utils';
 import { formatChartAxisTime } from './time-format';
@@ -33,7 +32,7 @@ function seriesOf(dc: DrawContext, samples: ChannelSample[]): ChartSeriesCacheEn
   const entry: ChartSeriesCacheEntry = {
     x0: xRange[0], x1: xRange[1], plotW, lm: dc.lm, start, end,
     ...scanSeries(
-      samples, start, end, (tSec) => dc.timeToX(tSec, xRange, plotW), plotW,
+      samples, start, end, dc.timeToX, plotW,
       xRange[0] * 1000, xRange[1] * 1000,
     ),
   };
@@ -57,16 +56,34 @@ function channelValueRange(dc: DrawContext, channelId: number, allSamples: Chann
 /** Stroke one trace (already min-max reduced). */
 function strokeTrace(dc: DrawContext, ds: ChannelSample[], valToY: (v: number) => number) {
   if (ds.length < 2) return;
-  const { ctx, xRange, plotW } = dc;
+  const { ctx } = dc;
   ctx.beginPath();
   let started = false;
   for (const s of ds) {
-    const x = dc.timeToX(s.timestamp / 1000, xRange, plotW);
+    const x = dc.timeToX(s.timestamp / 1000);
     const y = valToY(s.value);
     if (!started) { ctx.moveTo(x, y); started = true; }
     else ctx.lineTo(x, y);
   }
   ctx.stroke();
+}
+
+/** Pad [min, max] by 8% and ease the range stored under `key` toward it, so
+ *  the axis glides instead of jumping. Asks for another frame until it lands. */
+function smoothRange(dc: DrawContext, key: string, min: number, max: number): [number, number] {
+  const pad = (max - min) * 0.08 || 0.5;
+  const targetMin = min - pad;
+  const targetMax = max + pad;
+  const prev = dc.smoothedYRanges.get(key);
+  const range: [number, number] = prev
+    ? [prev[0] + (targetMin - prev[0]) * LERP_RATE, prev[1] + (targetMax - prev[1]) * LERP_RATE]
+    : [targetMin, targetMax];
+  dc.smoothedYRanges.set(key, range);
+  const span = Math.abs(targetMax - targetMin) || 1;
+  if (Math.abs(range[0] - targetMin) / span > 0.001 || Math.abs(range[1] - targetMax) / span > 0.001) {
+    dc.needsDrawRef.current = true;
+  }
+  return range;
 }
 
 /** Compute smoothed Y-range for overlay mode shared axes */
@@ -76,7 +93,7 @@ export function computeOverlayYRanges(dc: DrawContext): void {
   for (const strip of dc.strips) {
     const data = dc.channelDataMap.get(strip.channelId);
     if (!data) continue;
-    const units = data.def.units || '';
+    const units = data.def.units;
     let [mn, mx] = channelValueRange(dc, strip.channelId, data.allSamples);
     if (!isFinite(mn)) { mn = 0; mx = 1; }
     const existing = unitMinMax.get(units);
@@ -88,25 +105,7 @@ export function computeOverlayYRanges(dc: DrawContext): void {
     }
   }
   for (const [units, { min, max }] of unitMinMax) {
-    const pad = (max - min) * 0.08 || 0.5;
-    const targetMin = min - pad;
-    const targetMax = max + pad;
-    const key = `overlay:${units}`;
-    const prev = dc.smoothedYRanges.get(key);
-    let sMin: number, sMax: number;
-    if (prev) {
-      sMin = prev[0] + (targetMin - prev[0]) * LERP_RATE;
-      sMax = prev[1] + (targetMax - prev[1]) * LERP_RATE;
-    } else {
-      sMin = targetMin;
-      sMax = targetMax;
-    }
-    dc.smoothedYRanges.set(key, [sMin, sMax]);
-    dc.sharedYRanges.set(units, [sMin, sMax]);
-    const span = Math.abs(targetMax - targetMin) || 1;
-    if (Math.abs(sMin - targetMin) / span > 0.001 || Math.abs(sMax - targetMax) / span > 0.001) {
-      dc.needsDrawRef.current = true;
-    }
+    dc.sharedYRanges.set(units, smoothRange(dc, `overlay:${units}`, min, max));
   }
 }
 
@@ -119,25 +118,7 @@ function computeStripYRange(
 
   let [tMin, tMax] = channelValueRange(dc, strip.channelId, allSamples);
   if (!isFinite(tMin)) { tMin = 0; tMax = 1; }
-  const yPad = (tMax - tMin) * 0.08 || 0.5;
-  const targetMin = tMin - yPad;
-  const targetMax = tMax + yPad;
-  const key = `ch:${strip.channelId}`;
-  const prev = dc.smoothedYRanges.get(key);
-  let yMin: number, yMax: number;
-  if (prev) {
-    yMin = prev[0] + (targetMin - prev[0]) * LERP_RATE;
-    yMax = prev[1] + (targetMax - prev[1]) * LERP_RATE;
-  } else {
-    yMin = targetMin;
-    yMax = targetMax;
-  }
-  dc.smoothedYRanges.set(key, [yMin, yMax]);
-  const span = Math.abs(targetMax - targetMin) || 1;
-  if (Math.abs(yMin - targetMin) / span > 0.001 || Math.abs(yMax - targetMax) / span > 0.001) {
-    dc.needsDrawRef.current = true;
-  }
-  return [yMin, yMax];
+  return smoothRange(dc, `ch:${strip.channelId}`, tMin, tMax);
 }
 
 /** Draw all strip content: grid, traces, min/max markers, y-axes, labels */
@@ -153,12 +134,9 @@ export function drawStrips(dc: DrawContext): void {
     const { allSamples, def } = data;
     const series = seriesOf(dc, allSamples);
 
-    const [yMin, yMax] = computeStripYRange(dc, strip, allSamples, def.units || '');
-    // Min-max per-pixel optimization for rendering (pixel-identical output)
+    const [yMin, yMax] = computeStripYRange(dc, strip, allSamples, def.units);
     const ds = series.trace;
-    const ySpan = yMax - yMin || 1;
-    const valToY = (v: number) =>
-      strip.top + strip.height - 4 - ((v - yMin) / ySpan) * (strip.height - 8);
+    const valToY = stripValToY(strip, [yMin, yMax]);
 
     // Grid
     const yTicks = niceAxisTicks(yMin, yMax, Math.max(2, Math.floor(strip.height / 30)));
@@ -177,7 +155,7 @@ export function drawStrips(dc: DrawContext): void {
 
       ctx.beginPath();
       for (const xt of xTicks) {
-        const x = Math.round(dc.timeToX(xt, xRange, plotW)) + 0.5;
+        const x = Math.round(dc.timeToX(xt)) + 0.5;
         if (x >= lm && x <= w - rm) {
           ctx.moveTo(x, strip.top);
           ctx.lineTo(x, strip.top + strip.height);
@@ -193,7 +171,7 @@ export function drawStrips(dc: DrawContext): void {
       for (const lap of session.lapMarkers) {
         const lt = lap.timestamp / 1000;
         if (lt >= xRange[0] && lt <= xRange[1]) {
-          const x = Math.round(dc.timeToX(lt, xRange, plotW)) + 0.5;
+          const x = Math.round(dc.timeToX(lt)) + 0.5;
           ctx.moveTo(x, strip.top);
           ctx.lineTo(x, strip.top + strip.height);
         }
@@ -209,7 +187,7 @@ export function drawStrips(dc: DrawContext): void {
         const shown = session.lapMarkers
           .map((lap, i) => ({ t: lap.timestamp / 1000, label: `L${i + 1}` }))
           .filter(l => l.t >= xRange[0] && l.t <= xRange[1]);
-        const xs = shown.map(l => dc.timeToX(l.t, xRange, plotW));
+        const xs = shown.map(l => dc.timeToX(l.t));
         const keep = thinLabels(xs, shown.map(l => ctx.measureText(l.label).width), 4);
         shown.forEach((l, i) => { if (keep[i]) ctx.fillText(l.label, xs[i], strip.top + 10 * dc.fontScale); });
       }
@@ -217,7 +195,7 @@ export function drawStrips(dc: DrawContext): void {
       if (chartMode === 'overlay') gridDrawnForOverlay = true;
     }
 
-    // Line trace(s), clipped to the plot: getVisibleSamples pads past the
+    // Line trace(s), clipped to the plot: visibleSampleRange pads past the
     // window edges so lines run to the border, but must not draw past it.
     ctx.save();
     ctx.beginPath();
@@ -257,7 +235,7 @@ export function drawStrips(dc: DrawContext): void {
       ctx.beginPath();
       for (let k = series.start; k < series.end; k++) {
         const s = allSamples[k];
-        const x = dc.timeToX(s.timestamp / 1000, xRange, plotW);
+        const x = dc.timeToX(s.timestamp / 1000);
         const y = valToY(s.value);
         if (x >= lm && x <= w - rm) {
           ctx.moveTo(x + 2.5, y);
@@ -272,13 +250,13 @@ export function drawStrips(dc: DrawContext): void {
     // so no later channel's line paints over a box.
     const mm = series.minMax;
     pendingMarkers.push({
-      strip, mm, valToY, units: def.units || '',
+      strip, mm, valToY, units: def.units,
       trace: {
-        xs: labelTrace.map(p => dc.timeToX(p.timestamp / 1000, xRange, plotW)),
+        xs: labelTrace.map(p => dc.timeToX(p.timestamp / 1000)),
         ys: labelTrace.map(p => valToY(p.value)),
       },
     });
-    if (chartMode !== 'overlay') drawMinMaxReadout(dc, strip, mm, def.units || '');
+    if (chartMode !== 'overlay') drawMinMaxReadout(dc, strip, mm, def.units);
 
     // Y-axis
     drawYAxis(dc, strip, yTicks, valToY, def, overlayAxesDrawn);
@@ -324,7 +302,7 @@ export function drawStrips(dc: DrawContext): void {
   }
 }
 
-export type VisibleMinMax = ChartSeriesCacheEntry['minMax'];
+type VisibleMinMax = ChartSeriesCacheEntry['minMax'];
 
 function minMaxText(mm: NonNullable<VisibleMinMax>, units: string): string {
   return `min ${formatValue(mm.min.value)} · max ${formatValue(mm.max.value)}${units ? ` ${units}` : ''}`;
@@ -356,14 +334,14 @@ function drawMinMaxBoxes(
   valToY: (v: number) => number, units: string, traces: TracePoints[], placed: LabelRect[],
 ) {
   if (!mm) return;
-  const { ctx, w, lm, rm, xRange, plotW } = dc;
+  const { ctx, w, lm, rm } = dc;
   const bounds = { left: lm, right: w - rm, top: strip.top + 2, bottom: strip.top + strip.height - 2 };
   const textColor = contrastText(strip.color);
   const fontPx = Math.round(11 * dc.fontScale);
   const boxH = fontPx + 6;
   ctx.font = `bold ${fontPx}px ${MONO_FONT}`;
   const draw = (s: typeof mm.max, isMax: boolean) => {
-    const x = dc.timeToX(s.timestamp / 1000, xRange, plotW);
+    const x = dc.timeToX(s.timestamp / 1000);
     const y = valToY(s.value);
     ctx.fillStyle = strip.color;
     ctx.beginPath();
@@ -401,13 +379,13 @@ function drawMinMaxReadout(dc: DrawContext, strip: StripLayout, mm: VisibleMinMa
 function drawYAxis(
   dc: DrawContext, strip: StripLayout, yTicks: number[],
   valToY: (v: number) => number,
-  def: { shortName: string; units: string; color: string },
+  def: ChartChannel['def'],
   overlayAxesDrawn: Set<string>,
 ) {
   const { ctx, w, lm, rm, chartMode } = dc;
 
   if (chartMode === 'overlay') {
-    const units = def.units || '';
+    const units = def.units;
     const axisInfo = dc.overlayAxisLayout.unitAxes.get(units);
     if (!axisInfo) return;
     const { side, sideIndex } = axisInfo;
@@ -491,7 +469,7 @@ function overlayLegendEntries(dc: DrawContext): LegendEntry[] {
     const data = dc.channelDataMap.get(strip.channelId);
     if (!data) continue;
     const mm = seriesOf(dc, data.allSamples).minMax;
-    const label = mm ? `${data.def.shortName} (${minMaxText(mm, data.def.units || '')})` : data.def.shortName;
+    const label = mm ? `${data.def.shortName} (${minMaxText(mm, data.def.units)})` : data.def.shortName;
     entries.push({ label, color: strip.color, dash: [] });
   }
   dc.compare?.laps.forEach((lap, i) => entries.push({
@@ -552,7 +530,7 @@ export function drawOverlayLegend(dc: DrawContext): void {
 
 /** Draw the bottom X-axis with ticks and labels */
 export function drawXAxis(dc: DrawContext): number {
-  const { ctx, w, h, lm, rm, plotW, xRange, xTicks, strips } = dc;
+  const { ctx, w, h, lm, rm, xTicks, strips } = dc;
 
   const axisY = strips.length > 0
     ? strips[strips.length - 1].top + strips[strips.length - 1].height
@@ -570,7 +548,7 @@ export function drawXAxis(dc: DrawContext): number {
   ctx.textAlign = 'center';
   const tickStep = xTicks.length >= 2 ? xTicks[1] - xTicks[0] : undefined;
   for (const xt of xTicks) {
-    const x = dc.timeToX(xt, xRange, plotW);
+    const x = dc.timeToX(xt);
     if (x >= lm && x <= w - rm) {
       ctx.beginPath();
       ctx.moveTo(Math.round(x) + 0.5, axisY);

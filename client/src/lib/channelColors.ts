@@ -5,8 +5,8 @@
 import type { ActiveChannel, DerivedChannel } from './useXRKStore';
 import type { XRKSession } from './xrk-parser';
 import { resolveChartColor } from './chart-utils';
+import type { Theme } from './useTheme';
 
-export type Theme = 'dark' | 'light';
 export type ChannelColorOverrides = Record<Theme, Record<string, string>>;
 
 /** Distinct, theme-appropriate choices (light = deeper shades of the same hues). */

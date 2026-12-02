@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildLapWindows } from './lib/lap-compare';
 import { useSessionViewPersistence } from './lib/useSessionViewPersistence';
 import { applyChannelColors } from './lib/channelColors';
@@ -8,8 +8,8 @@ import { pathStem, quickscopeSessionExportBaseName, sanitizeExportFilePart } fro
 import { useAppState } from './lib/useXRKStore';
 import { useTheme } from './lib/useTheme';
 import { useSidebarWidths, LEFT_SIDEBAR, RIGHT_SIDEBAR } from './lib/useSidebarWidths';
-import type { DerivedChannel, ViewMode } from './lib/useXRKStore';
-import type { XRKSession, ChannelDef, ChannelSample } from './lib/xrk-parser';
+import type { DerivedChannel } from './lib/useXRKStore';
+import { toSamples, type XRKSession, type ChannelDef, type ChannelSample } from './lib/xrk-parser';
 import { resolveLogStartMs } from './lib/time-format';
 import { resolveChartColor } from './lib/chart-utils';
 import { ChannelSidebar } from './components/ChannelSidebar';
@@ -17,16 +17,17 @@ import { TelemetryChart } from './components/TelemetryChart';
 import { TableView } from './components/TableView';
 import { AnalysisPanel } from './components/AnalysisPanel';
 import { SessionHeader } from './components/SessionHeader';
-import { DerivedChannelDialog } from './components/DerivedChannelDialog';
 import { ExportDialog } from './components/ExportDialog';
 import { SessionInfoModal } from './components/SessionInfoModal';
 import { SessionBrowser } from './components/SessionBrowser';
-import { SettingsDialog } from './components/SettingsDialog';
-import { LiveView } from './components/LiveView';
 import { Presence } from './lib/motion';
 import { ResizeHandle } from './components/ResizeHandle';
 import { Upload } from 'lucide-react';
 import { formatRate } from './lib/format-bytes';
+
+const LiveView = lazy(() => import('./components/LiveView').then(m => ({ default: m.LiveView })));
+const SettingsDialog = lazy(() => import('./components/SettingsDialog').then(m => ({ default: m.SettingsDialog })));
+const DerivedChannelDialog = lazy(() => import('./components/DerivedChannelDialog').then(m => ({ default: m.DerivedChannelDialog })));
 
 type View = 'browser' | 'analysis' | 'live';
 
@@ -39,7 +40,7 @@ export default function App() {
     derivedSamplesMap,
     cursorStore,
     setSession,
-    setLoading,
+    beginLoading,
     setError,
     setProgress,
     toggleChannel,
@@ -85,24 +86,19 @@ export default function App() {
   const leftPanelRef = useRef<HTMLDivElement>(null);
   const rightPanelRef = useRef<HTMLDivElement>(null);
 
-  // View state
   const [view, setView] = useState<View>('browser');
   const [settingsOpen, setSettingsOpen] = useState(false);
   /** AiM device from session browser status when user opens Live (avoids re-probing). */
   const [liveAimDevice, setLiveAimDevice] = useState<AimStatus['device']>(null);
 
-  // Dialog state
   const [derivedDialogOpen, setDerivedDialogOpen] = useState(false);
   const [editingDerived, setEditingDerived] = useState<DerivedChannel | undefined>(undefined);
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const [sessionInfoOpen, setSessionInfoOpen] = useState(false);
 
-  // Session ID from backend
-  const [loadedSessionId, setLoadedSessionId] = useState<string | null>(null);
-  const [loadedSessionSource, setLoadedSessionSource] = useState<LocalSession['source']>('manual_upload');
-  const [loadedSessionExportBase, setLoadedSessionExportBase] = useState<string | null>(null);
+  /** The stored session on screen (null in the browser and live views). */
+  const [loaded, setLoaded] = useState<{ id: string; source: LocalSession['source']; exportBaseName: string } | null>(null);
 
-  // Drag over state for chart area
   const [isDragOver, setIsDragOver] = useState(false);
 
   /** Build XRKSession from backend SessionInfo and switch to analysis view.
@@ -144,13 +140,7 @@ export default function App() {
       if (!isCurrentSession(generation)) return;
       dataMap.forEach((data, name) => {
         const idx = nameMap.get(name);
-        if (idx !== undefined) {
-          const channelSamples: ChannelSample[] = data.timestamps.map((t: number, i: number) => ({
-            timestamp: t,
-            value: data.values[i],
-          }));
-          samples.set(idx, channelSamples);
-        }
+        if (idx !== undefined) samples.set(idx, toSamples(data));
       });
     }
 
@@ -201,7 +191,6 @@ export default function App() {
     setView('analysis');
   }, [setSession, setProgress, persistView, isCurrentSession]);
 
-  /** Called when session browser loads a session */
   const handleSessionLoaded = useCallback(async (
     info: SessionInfo,
     sessionId: string,
@@ -211,12 +200,12 @@ export default function App() {
   ) => {
     const generation = beginSessionChange();
     setDataSession(sessionId);
-    setLoadedSessionId(sessionId);
-    setLoadedSessionSource(source);
-    setLoadedSessionExportBase(
-      sanitizeExportFilePart(quickscopeSessionExportBaseName(displayName)),
-    );
-    setLoading(true);
+    setLoaded({
+      id: sessionId,
+      source,
+      exportBaseName: sanitizeExportFilePart(quickscopeSessionExportBaseName(displayName)),
+    });
+    beginLoading();
     setProgress({ stage: 'Building session...', percent: 50 });
     try {
       await buildAndSetSession(info, fileName, sessionId, generation);
@@ -227,12 +216,11 @@ export default function App() {
       // failure back so the session browser can show it.
       throw new Error(message);
     }
-  }, [buildAndSetSession, setLoading, setProgress, setError, beginSessionChange, isCurrentSession]);
+  }, [buildAndSetSession, beginLoading, setProgress, setError, beginSessionChange, isCurrentSession]);
 
-  /** Called when user uploads a file from the analysis view header */
   const handleFileSelected = useCallback(async (file: File) => {
     const generation = beginSessionChange();
-    setLoading(true);
+    beginLoading();
     setProgress({ stage: 'Uploading to backend...', percent: 1 });
 
     try {
@@ -248,21 +236,22 @@ export default function App() {
       });
       if (!isCurrentSession(generation)) return;
       setProgress({ stage: 'Fetching channel data...', percent: 50 });
-      setDataSession(info.sessionId ?? null);
-      setLoadedSessionId(info.sessionId ?? null);
-      setLoadedSessionSource('manual_upload');
-      setLoadedSessionExportBase(sanitizeExportFilePart(pathStem(file.name)));
-      await buildAndSetSession(info, file.name, info.sessionId ?? file.name, generation);
+      setDataSession(info.sessionId);
+      setLoaded({
+        id: info.sessionId,
+        source: 'manual_upload',
+        exportBaseName: sanitizeExportFilePart(pathStem(file.name)),
+      });
+      await buildAndSetSession(info, file.name, info.sessionId, generation);
     } catch (err) {
       if (!isCurrentSession(generation)) return;
       setError(`Failed to upload XRK file: ${err instanceof Error ? err.message : String(err)}`);
     }
-  }, [setLoading, setProgress, buildAndSetSession, setError, beginSessionChange, isCurrentSession]);
+  }, [beginLoading, setProgress, buildAndSetSession, setError, beginSessionChange, isCurrentSession]);
 
   const handleBackToBrowser = useCallback(() => {
     setDataSession(null);
-    setLoadedSessionId(null);
-    setLoadedSessionExportBase(null);
+    setLoaded(null);
     clearSession();
     persistView.endSession();
     setView('browser');
@@ -295,13 +284,7 @@ export default function App() {
       const dataMap = await fetchChannelData([channelDef.shortName]);
       if (!isCurrentSession(generation)) return;
       const data = dataMap.get(channelDef.shortName);
-      if (data) {
-        const channelSamples: ChannelSample[] = data.timestamps.map((t: number, i: number) => ({
-          timestamp: t,
-          value: data.values[i],
-        }));
-        setChannelSamples(channelId, channelSamples, generation);
-      }
+      if (data) setChannelSamples(channelId, toSamples(data), generation);
     } catch (err) {
       console.error('Failed to fetch channel data:', err);
     }
@@ -357,13 +340,12 @@ export default function App() {
   }, [editingDerived, addDerivedChannel, updateDerivedChannel]);
 
   const handleFileRenamed = useCallback((newFileName: string) => {
-    if (!state.session) return;
+    if (!state.session || !loaded) return;
     // setSession resets the view; re-apply the saved one so a rename keeps it.
-    persistView.beginSession(loadedSessionId ?? state.fileName ?? newFileName);
+    persistView.beginSession(loaded.id);
     setSession(state.session, newFileName);
-  }, [state.session, state.fileName, loadedSessionId, setSession, persistView]);
+  }, [state.session, loaded, setSession, persistView]);
 
-  // Drag-and-drop handlers for the chart area
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -398,7 +380,6 @@ export default function App() {
     [rawActiveChannels, session, state.derivedChannels, theme, prefs.channelColors],
   );
 
-  // ─── Session Browser View ──────────────────────────────────────────────────
   if (view === 'browser') {
     return (
       <div className="flex flex-col h-full bg-background overflow-hidden relative">
@@ -412,24 +393,25 @@ export default function App() {
           theme={theme}
           onToggleTheme={toggleTheme}
         />
-        <Presence show={settingsOpen}>{settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}</Presence>
+        <Presence show={settingsOpen}>
+          {settingsOpen && <Suspense fallback={null}><SettingsDialog onClose={() => setSettingsOpen(false)} /></Suspense>}
+        </Presence>
       </div>
     );
   }
 
-  // ─── Live View ─────────────────────────────────────────────────────────────
   if (view === 'live') {
     return (
       <div className="flex flex-col h-full bg-background overflow-hidden">
-        <LiveView onBack={() => setView('browser')} aimDevice={liveAimDevice} />
+        <Suspense fallback={null}>
+          <LiveView onBack={() => setView('browser')} aimDevice={liveAimDevice} />
+        </Suspense>
       </div>
     );
   }
 
-  // ─── Analysis View (existing) ──────────────────────────────────────────────
   return (
     <div className="flex flex-col h-full bg-background overflow-hidden">
-      {/* Top bar */}
       <SessionHeader
         session={session}
         fileName={state.fileName}
@@ -439,7 +421,6 @@ export default function App() {
         onToggleRight={toggleRightSidebar}
         onFileSelected={handleFileSelected}
         onExportOpen={session ? () => setExportDialogOpen(true) : undefined}
-        totalSamples={session?.totalSamples ?? 0}
         onBack={handleBackToBrowser}
         theme={theme}
         onToggleTheme={toggleTheme}
@@ -448,9 +429,7 @@ export default function App() {
         onSessionInfoOpen={session ? () => setSessionInfoOpen(true) : undefined}
       />
 
-      {/* Main layout */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
-        {/* Left sidebar -- channel picker */}
         {leftSidebarOpen && (
           <div
             ref={leftPanelRef}
@@ -495,7 +474,6 @@ export default function App() {
           />
         )}
 
-        {/* Main chart area */}
         <div
           data-chart-area="true"
           className="flex-1 min-w-0 flex flex-col overflow-hidden bg-background relative"
@@ -528,7 +506,6 @@ export default function App() {
               />
             )
           ) : (
-            /* Empty state -- no file loaded */
             <div className={`flex-1 flex flex-col items-center justify-center gap-4 transition-colors ${isDragOver ? 'bg-primary/5' : ''}`}>
               {state.isLoading ? (
                 <div className="flex flex-col items-center gap-3">
@@ -563,7 +540,6 @@ export default function App() {
             </div>
           )}
 
-          {/* Drag overlay indicator */}
           {isDragOver && session && (
             <div className="absolute inset-0 bg-primary/10 border-2 border-dashed border-primary/50 flex items-center justify-center pointer-events-none z-10">
               <div className="bg-card/90 rounded-xl px-6 py-4 text-center">
@@ -574,7 +550,6 @@ export default function App() {
           )}
         </div>
 
-        {/* Right sidebar -- analysis */}
         {rightSidebarOpen && session && (
           <ResizeHandle
             side="right"
@@ -615,43 +590,42 @@ export default function App() {
         )}
       </div>
 
-      {/* Derived channel dialog */}
       <Presence show={!!(derivedDialogOpen && session)}>
         {derivedDialogOpen && session && (
-        <DerivedChannelDialog
-          session={session}
-          editing={editingDerived}
-          derivedChannels={state.derivedChannels}
-          onClose={handleCloseDerivedDialog}
-          onPreview={handlePreviewDerived}
-          onSubmit={handleSubmitDerived}
-        />
+          <Suspense fallback={null}>
+            <DerivedChannelDialog
+              session={session}
+              editing={editingDerived}
+              derivedChannels={state.derivedChannels}
+              onClose={handleCloseDerivedDialog}
+              onPreview={handlePreviewDerived}
+              onSubmit={handleSubmitDerived}
+            />
+          </Suspense>
         )}
       </Presence>
 
-      {/* Export CSV dialog */}
-      <Presence show={!!(exportDialogOpen && session)}>
-        {exportDialogOpen && session && (
+      <Presence show={!!(exportDialogOpen && session && loaded)}>
+        {exportDialogOpen && session && loaded && (
         <ExportDialog
           session={session}
+          sessionId={loaded.id}
           preselectedChannelIds={activeChannels.map(c => c.channelId)}
-          fileName={state.fileName}
-          exportBaseName={loadedSessionExportBase ?? undefined}
+          exportBaseName={loaded.exportBaseName}
           onClose={() => setExportDialogOpen(false)}
         />
         )}
       </Presence>
 
-      {/* Session Info modal */}
-      <Presence show={!!(sessionInfoOpen && session && state.fileName && loadedSessionId)}>
-        {sessionInfoOpen && session && state.fileName && loadedSessionId && (
+      <Presence show={!!(sessionInfoOpen && session && state.fileName && loaded)}>
+        {sessionInfoOpen && session && state.fileName && loaded && (
         <SessionInfoModal
-          sessionId={loadedSessionId}
+          sessionId={loaded.id}
           metadata={session.metadata}
           durationMs={session.durationMs}
           lapCount={Math.max(0, session.lapMarkers.length - 1)}
           fileName={state.fileName}
-          source={loadedSessionSource}
+          source={loaded.source}
           onClose={() => setSessionInfoOpen(false)}
           onFileRenamed={handleFileRenamed}
         />

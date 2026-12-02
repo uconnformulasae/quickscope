@@ -3,10 +3,9 @@ import { formatChartElapsed } from '../lib/time-format';
 import type { ChannelSample } from '../lib/xrk-parser';
 import { RotateCcw, ImageDown, X } from 'lucide-react';
 import {
-  type TelemetryChartProps, type StripLayout, type DrawContext, type ChartFrameCache,
+  type TelemetryChartProps, type StripLayout, type DrawContext, type ChartFrameCache, type ChartChannel,
   LEFT_MARGIN, RIGHT_MARGIN, BOTTOM_AXIS_HEIGHT, MIN_STRIP_HEIGHT, AXIS_WIDTH,
-  DEBOUNCE_MS,
-  clamp, niceAxisTicks, getChartColors, toDarkChartColor,
+  clamp, clampWindow, zoomWindow, niceAxisTicks, getChartColors, toDarkChartColor,
 } from '../lib/chart-utils';
 import { computeOverlayYRanges, drawStrips, drawOverlayLegend, drawCompareLegend, drawXAxis, overlayLegendHeight } from '../lib/chart-draw';
 import { computeDelta, drawCursors, hitTestCursor } from '../lib/chart-cursors';
@@ -18,14 +17,14 @@ import { usePreferences } from '../lib/usePreferences';
 import { convertibleUnits, resolveDisplayUnit } from '../lib/units';
 import { ChartUnitMenu } from './ChartUnitMenu';
 import { useDisplaySamples } from '../lib/useDisplaySamples';
+import { resolveChannel, resolveSamples } from '../lib/resolve-channel';
 import { buildLapWindows, selectedWindows, shiftToLap, lapColor } from '../lib/lap-compare';
 import { formatLapTime } from '../lib/xrk-parser';
 import { createValueStore, useStoreValue, type ValueStore } from '../lib/cursorStore';
 
 /** Grab distance (px) for dragging a delta cursor. */
 const CURSOR_HIT_PX = 6;
-
-// ─── Main Component ─────────────────────────────────────────────────────────
+const VIEW_RANGE_DEBOUNCE_MS = 100;
 
 interface DeltaCursors { a: number; b: number }
 
@@ -50,7 +49,6 @@ export function TelemetryChart({
   onViewRangeChange,
   derivedChannels,
   derivedSamplesMap,
-  cursorTime,
   cursorStore,
   onCursorTimeChange,
   chartMode = 'separate',
@@ -65,7 +63,6 @@ export function TelemetryChart({
   const containerRef = useRef<HTMLDivElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const [deltaMode, setDeltaMode] = useState(false);
-  // Both delta cursors (seconds), mirrored from the refs for the docked readout.
   // Placed delta cursors (seconds), for the Δ readout. Not React state: they
   // change on every mouse move while a cursor is dragged.
   const deltaStore = useMemo(() => createValueStore<DeltaCursors | null>(null), []);
@@ -73,7 +70,6 @@ export function TelemetryChart({
   // Unit menu opened from a strip label / overlay axis: channels + position (canvas px).
   const [unitMenu, setUnitMenu] = useState<{ channelIds: number[]; x: number; y: number } | null>(null);
 
-  // ─── Refs for transient state (no React re-renders) ─────────────────────
   const cursorEmitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const xRangeRef = useRef<[number, number] | null>(null); // seconds
   const cursorXRef = useRef<number | null>(null); // seconds (placed cursor A)
@@ -105,18 +101,13 @@ export function TelemetryChart({
     if (!rafIdRef.current) rafIdRef.current = requestAnimationFrame(frame);
   }, [frame]);
 
-  // Cache for global min/max per channel (recomputed when channelDataMap changes)
   // Traces, y-ranges and min/max per series, reused while the zoom is unchanged.
   const frameCache = useRef<ChartFrameCache>(new WeakMap());
   // Smoothed Y-ranges: lerp toward target to avoid jumps. Key is channelId or "overlay:units".
   const smoothedYRanges = useRef<Map<string, [number, number]>>(new Map());
 
-  // Touch gesture refs
   const touchStartRef = useRef<{ x: number; y: number; t: number; xRange: [number, number] } | null>(null);
   const pinchStartRef = useRef<{ distance: number; xRange: [number, number]; centerX: number } | null>(null);
-
-  // ─── Derived data ───────────────────────────────────────────────────────
-  const visibleChannels = activeChannels;
 
   // Lap compare mode: 2+ selected laps, x = lap-relative time.
   const lapWindows = useMemo(() => buildLapWindows(session.lapMarkers), [session.lapMarkers]);
@@ -132,31 +123,19 @@ export function TelemetryChart({
     ? Math.max(...compareLaps.map(l => l.durationMs)) / 1000
     : session.durationMs / 1000;
 
-  // Resolve channels: get definition + all samples for each visible channel
   const baseChannelDataMap = useMemo(() => {
-    const map = new Map<number, { def: { shortName: string; units: string; color: string }; allSamples: ChannelSample[] }>();
-    for (const ac of visibleChannels) {
-      const sessionChan = session.channels.get(ac.channelId);
-      if (sessionChan) {
-        const d = display(ac.channelId, sessionChan.shortName, sessionChan.units, session.samples.get(ac.channelId) || []);
-        map.set(ac.channelId, {
-          def: { shortName: sessionChan.shortName, units: d.unit, color: ac.color },
-          allSamples: d.samples,
-        });
-        continue;
-      }
-      // Check derived
-      const dc = derivedChannels?.find(d => d.id === ac.channelId);
-      if (dc) {
-        const d = display(ac.channelId, dc.name, dc.units, derivedSamplesMap?.get(ac.channelId) || []);
-        map.set(ac.channelId, {
-          def: { shortName: dc.name, units: d.unit, color: ac.color },
-          allSamples: d.samples,
-        });
-      }
+    const map = new Map<number, ChartChannel>();
+    for (const ac of activeChannels) {
+      const chan = resolveChannel(ac.channelId, session, derivedChannels);
+      if (!chan) continue;
+      const d = display(ac.channelId, chan.shortName, chan.units, resolveSamples(ac.channelId, session, derivedSamplesMap));
+      map.set(ac.channelId, {
+        def: { shortName: chan.shortName, units: d.unit, color: ac.color },
+        allSamples: d.samples,
+      });
     }
     return map;
-  }, [visibleChannels, session, derivedChannels, derivedSamplesMap, display]);
+  }, [activeChannels, session, derivedChannels, derivedSamplesMap, display]);
 
   // In compare mode each channel's samples become lap-relative series; the
   // first lap stands in as allSamples so cursors/min-max/delta work unchanged.
@@ -178,12 +157,12 @@ export function TelemetryChart({
     return map;
   }, [baseChannelDataMap, compareSeries]);
 
-  // ─── Dynamic margins for overlay Y-axes ────────────────────────────────
-  // Build unique unit groups for overlay axis layout
+  // Overlay mode gives each unit its own y-axis, alternating left and right;
+  // the axes set the plot margins.
   const overlayAxisLayout = useMemo(() => {
     if (chartMode !== 'overlay') return { unitAxes: new Map<string, { side: 'left' | 'right'; sideIndex: number }>(), axisCount: 0 };
     const seen: string[] = [];
-    for (const ac of visibleChannels) {
+    for (const ac of activeChannels) {
       const data = channelDataMap.get(ac.channelId);
       const units = data?.def.units || '';
       if (!seen.includes(units)) seen.push(units);
@@ -194,7 +173,7 @@ export function TelemetryChart({
       unitAxes.set(seen[i], { side: isLeft ? 'left' : 'right', sideIndex: Math.floor(i / 2) });
     }
     return { unitAxes, axisCount: seen.length };
-  }, [chartMode, visibleChannels, channelDataMap]);
+  }, [chartMode, activeChannels, channelDataMap]);
 
   const { leftMargin, rightMargin } = useMemo(() => {
     if (chartMode !== 'overlay' || overlayAxisLayout.axisCount <= 1) {
@@ -209,33 +188,26 @@ export function TelemetryChart({
     };
   }, [chartMode, overlayAxisLayout, fontScale]);
 
-  // ─── New channel data: restart y-range smoothing and redraw ─────────────
+  // New channels or a new layout start without stale y-range lerp state.
   useEffect(() => {
-    // Reset smoothed Y-ranges so new channels start without stale lerp state
     smoothedYRanges.current.clear();
-    requestDraw();
-  }, [channelDataMap]);
-
-  // ─── Sync external cursor (prop or shared store) → internal cursorXRef ──
-  const applyExternalCursor = useCallback((t: number | null | undefined) => {
-    if (t === undefined || t === cursorXRef.current) return;
-    cursorXRef.current = t;
-    if (t === null) clickedXRef.current = null;
-    requestDraw();
-  }, []);
-
-  useEffect(() => {
-    applyExternalCursor(cursorTime);
-  }, [cursorTime, applyExternalCursor]);
+  }, [channelDataMap, chartMode]);
 
   // The store is read by subscription, not as a prop, so a cursor move set
   // from elsewhere (jump to a lap, a cleared session) redraws the canvas
   // without re-rendering this component.
   useEffect(() => {
     if (!cursorStore) return;
-    applyExternalCursor(cursorStore.get());
-    return cursorStore.subscribe(() => applyExternalCursor(cursorStore.get()));
-  }, [cursorStore, applyExternalCursor]);
+    const applyExternalCursor = () => {
+      const t = cursorStore.get();
+      if (t === cursorXRef.current) return;
+      cursorXRef.current = t;
+      if (t === null) clickedXRef.current = null;
+      requestDraw();
+    };
+    applyExternalCursor();
+    return cursorStore.subscribe(applyExternalCursor);
+  }, [cursorStore]);
 
   /** Mouse handlers must not call setState (it re-renders the chart on every
    *  move), so the pointer shape is written straight to the DOM. */
@@ -244,9 +216,8 @@ export function TelemetryChart({
     if (el && el.style.cursor !== style) el.style.cursor = style;
   }, []);
 
-  // ─── Sync external viewRange → internal xRange ─────────────────────────
-  // (Compare mode keeps its own lap-relative zoom; on entering/leaving it the
-  // cursors reset and the x-range goes to the full lap / the session viewRange.)
+  // Compare mode keeps its own lap-relative zoom; on entering/leaving it the
+  // cursors reset and the x-range goes to the full lap / the session viewRange.
   const inCompare = compareLaps !== null;
   useEffect(() => {
     if (inCompare) {
@@ -272,10 +243,8 @@ export function TelemetryChart({
     requestDraw();
   }, [inCompare]);
 
-  // ─── Keep deltaMode ref in sync ────────────────────────────────────────
   useEffect(() => {
     deltaModeRef.current = deltaMode;
-    // When turning delta mode off, clear cursor2
     if (!deltaMode) {
       cursor2XRef.current = null;
       dragCursorRef.current = null;
@@ -285,60 +254,37 @@ export function TelemetryChart({
     }
   }, [deltaMode]);
 
-  // ─── Debounced onViewRangeChange ───────────────────────────────────────
-  const emitViewRange = useCallback((range: [number, number] | null) => {
+  /** Show this x range (null: the whole session), redraw, and tell the parent
+   *  once the gesture settles. */
+  const commitXRange = useCallback((range: [number, number] | null) => {
+    xRangeRef.current = range;
+    requestDraw();
     // Compare zoom is lap-relative: it must not leak into the session viewRange.
     if (compareRef.current) return;
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
     debounceTimerRef.current = setTimeout(() => {
-      if (!range) {
-        onViewRangeChange(null);
-      } else {
-        onViewRangeChange({ startMs: range[0] * 1000, endMs: range[1] * 1000 });
-      }
-    }, DEBOUNCE_MS);
+      onViewRangeChange(range && { startMs: range[0] * 1000, endMs: range[1] * 1000 });
+    }, VIEW_RANGE_DEBOUNCE_MS);
   }, [onViewRangeChange]);
 
-  // ─── Compute strip layout ─────────────────────────────────────────────
   const computeStripLayouts = useCallback((canvasH: number): StripLayout[] => {
     const plotH = canvasH - BOTTOM_AXIS_HEIGHT * fontScale;
-    const numCh = visibleChannels.length;
-    if (numCh === 0) return [];
-
-    if (chartMode === 'overlay') {
-      // All channels share the full plot height
-      return visibleChannels.map((ac) => {
-        const data = channelDataMap.get(ac.channelId);
-        const label = data?.def.shortName || `Ch${ac.channelId}`;
-        const units = data?.def.units || '';
-        return {
-          top: 0,
-          height: plotH,
-          channelId: ac.channelId,
-          color: ac.color,
-          label: label + (units ? ` (${units})` : ''),
-          units,
-        };
-      });
-    }
-
-    const stripH = Math.max(MIN_STRIP_HEIGHT, plotH / numCh);
-    return visibleChannels.map((ac, i) => {
+    const overlay = chartMode === 'overlay';
+    const stripH = overlay ? plotH : Math.max(MIN_STRIP_HEIGHT, plotH / activeChannels.length);
+    return activeChannels.map((ac, i) => {
       const data = channelDataMap.get(ac.channelId);
-      const label = data?.def.shortName || `Ch${ac.channelId}`;
-      const units = data?.def.units || '';
+      const units = data?.def.units ?? '';
       return {
-        top: i * stripH,
+        top: overlay ? 0 : i * stripH,
         height: stripH,
         channelId: ac.channelId,
         color: ac.color,
-        label: label + (units ? ` (${units})` : ''),
+        label: (data?.def.shortName || `Ch${ac.channelId}`) + (units ? ` (${units})` : ''),
         units,
       };
     });
-  }, [visibleChannels, channelDataMap, chartMode, fontScale]);
+  }, [activeChannels, channelDataMap, chartMode, fontScale]);
 
-  // ─── Time ↔ Pixel conversions ─────────────────────────────────────────
   const timeToX = useCallback((t: number, xRange: [number, number], plotW: number): number => {
     return leftMargin + ((t - xRange[0]) / (xRange[1] - xRange[0])) * plotW;
   }, [leftMargin]);
@@ -347,7 +293,6 @@ export function TelemetryChart({
     return xRange[0] + ((px - leftMargin) / plotW) * (xRange[1] - xRange[0]);
   }, [leftMargin]);
 
-  // ─── DRAW ─────────────────────────────────────────────────────────────
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -370,7 +315,7 @@ export function TelemetryChart({
     const dc: DrawContext = {
       ctx, w, h, lm, rm, plotW, xRange, xTicks, strips,
       channelDataMap, chartMode, sharedYRanges,
-      timeToX, overlayAxisLayout, session,
+      timeToX: t => timeToX(t, xRange, plotW), overlayAxisLayout, session,
       smoothedYRanges: smoothedYRanges.current,
       needsDrawRef,
       colors,
@@ -383,7 +328,6 @@ export function TelemetryChart({
     // on traces, lap labels or the delta panel.
     const legendBand = overlayLegendHeight(dc);
     if (legendBand > 0) {
-      dc.topInset = legendBand;
       dc.strips = strips.map(st => ({ ...st, top: st.top + legendBand, height: Math.max(20, st.height - legendBand) }));
     }
 
@@ -403,10 +347,8 @@ export function TelemetryChart({
     }, axisY);
 
     ctx.restore();
-  }, [session, sessionDuration, channelDataMap, visibleChannels, computeStripLayouts, timeToX, leftMargin, rightMargin, chartMode, overlayAxisLayout, fontScale, compareLaps, compareSeries]);
+  }, [session, sessionDuration, channelDataMap, activeChannels, computeStripLayouts, timeToX, leftMargin, rightMargin, chartMode, overlayAxisLayout, fontScale, compareLaps, compareSeries]);
 
-
-  // ─── On-demand drawing ─────────────────────────────────────────────────
   useEffect(() => {
     drawRef.current = draw;
     requestDraw();
@@ -417,14 +359,12 @@ export function TelemetryChart({
     rafIdRef.current = 0;
   }, []);
 
-  // ─── Compute required canvas height for separate mode ─────────────────
-  const numVisible = visibleChannels.length;
+  const numVisible = activeChannels.length;
   const requiredCanvasHeight = useMemo(() => {
     if (chartMode === 'overlay' || numVisible === 0) return 0; // 0 = use container height
     return numVisible * MIN_STRIP_HEIGHT + BOTTOM_AXIS_HEIGHT * fontScale;
   }, [chartMode, numVisible, fontScale]);
 
-  // ─── Canvas sizing via ResizeObserver ──────────────────────────────────
   useEffect(() => {
     const container = containerRef.current;
     const canvas = canvasRef.current;
@@ -454,20 +394,28 @@ export function TelemetryChart({
     return () => ro.disconnect();
   }, [requiredCanvasHeight, numVisible]); // re-run when canvas appears or size changes
 
-  // Trigger redraws when data or display mode changes
-  useEffect(() => {
-    requestDraw();
-  }, [channelDataMap, visibleChannels, viewRange, chartMode]);
-
-  // Clear smoothed Y-ranges when chart mode changes to avoid stale lerp state
-  useEffect(() => {
-    smoothedYRanges.current.clear();
-  }, [chartMode]);
-
-  // ─── Mouse events ─────────────────────────────────────────────────────
   const getEffectiveXRange = useCallback((): [number, number] => {
     return xRangeRef.current || [0, sessionDuration];
   }, [sessionDuration]);
+
+  /** Publish cursor A at most every 60 ms while it follows the mouse, so the
+   *  GPS map keeps up without re-rendering on every mousemove. */
+  const scheduleCursorEmit = useCallback(() => {
+    if (!onCursorTimeChange || cursorEmitTimer.current) return;
+    cursorEmitTimer.current = setTimeout(() => {
+      cursorEmitTimer.current = null;
+      if (cursorXRef.current !== null) onCursorTimeChange(cursorXRef.current);
+    }, 60);
+  }, [onCursorTimeChange]);
+
+  /** Publish t now, dropping a pending throttled emit. */
+  const emitCursorNow = useCallback((t: number | null) => {
+    if (cursorEmitTimer.current) {
+      clearTimeout(cursorEmitTimer.current);
+      cursorEmitTimer.current = null;
+    }
+    onCursorTimeChange?.(t);
+  }, [onCursorTimeChange]);
 
   /** Mirror placed cursor times onto the canvas (data-cursor-a/b) for tests
    *  and debugging — DOM only, no React state. */
@@ -517,24 +465,19 @@ export function TelemetryChart({
     if (which === 'A') {
       cursorXRef.current = t;
       clickedXRef.current = t;
-      if (onCursorTimeChange && !cursorEmitTimer.current) {
-        cursorEmitTimer.current = setTimeout(() => {
-          cursorEmitTimer.current = null;
-          if (cursorXRef.current !== null) onCursorTimeChange(cursorXRef.current);
-        }, 60);
-      }
+      scheduleCursorEmit();
     } else {
       cursor2XRef.current = t;
     }
     syncCursorAttrs();
     requestDraw();
-  }, [getEffectiveXRange, xToTime, leftMargin, rightMargin, onCursorTimeChange, syncCursorAttrs]);
+  }, [getEffectiveXRange, xToTime, leftMargin, rightMargin, scheduleCursorEmit, syncCursorAttrs]);
 
   // Store wheel handler deps in a ref so the native listener stays stable
-  const wheelDepsRef = useRef({ sessionDuration, getEffectiveXRange, xToTime, emitViewRange, leftMargin, rightMargin });
+  const wheelDepsRef = useRef({ sessionDuration, getEffectiveXRange, xToTime, commitXRange, leftMargin, rightMargin });
   useEffect(() => {
-    wheelDepsRef.current = { sessionDuration, getEffectiveXRange, xToTime, emitViewRange, leftMargin, rightMargin };
-  }, [sessionDuration, getEffectiveXRange, xToTime, emitViewRange, leftMargin, rightMargin]);
+    wheelDepsRef.current = { sessionDuration, getEffectiveXRange, xToTime, commitXRange, leftMargin, rightMargin };
+  }, [sessionDuration, getEffectiveXRange, xToTime, commitXRange, leftMargin, rightMargin]);
 
   // Attach native wheel listener once with { passive: false }
   useEffect(() => {
@@ -543,7 +486,7 @@ export function TelemetryChart({
 
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      const { sessionDuration: dur, getEffectiveXRange: getXR, xToTime: x2t, emitViewRange: emit, leftMargin: lm, rightMargin: rm } = wheelDepsRef.current;
+      const { sessionDuration: dur, getEffectiveXRange: getXR, xToTime: x2t, commitXRange: commit, leftMargin: lm, rightMargin: rm } = wheelDepsRef.current;
       const plotW = canvasSizeRef.current.w - lm - rm;
       if (plotW <= 0) return;
 
@@ -559,23 +502,8 @@ export function TelemetryChart({
       const newSpan = (xRange[1] - xRange[0]) * factor;
 
       const ratio = (mouseX - lm) / plotW;
-      let newStart = tAtMouse - ratio * newSpan;
-      let newEnd = newStart + newSpan;
-
-      const clampedSpan = Math.min(newSpan, dur);
-      if (newStart < 0) { newStart = 0; newEnd = clampedSpan; }
-      if (newEnd > dur) { newEnd = dur; newStart = dur - clampedSpan; }
-      newStart = Math.max(0, newStart);
-      newEnd = Math.min(dur, newEnd);
-
-      if (newEnd - newStart >= dur * 0.998) {
-        xRangeRef.current = null;
-        emit(null);
-      } else {
-        xRangeRef.current = [newStart, newEnd];
-        emit([newStart, newEnd]);
-      }
-      requestDraw();
+      const newStart = tAtMouse - ratio * newSpan;
+      commit(zoomWindow(newStart, newStart + newSpan, dur));
     };
 
     canvas.addEventListener('wheel', onWheel, { passive: false });
@@ -615,23 +543,11 @@ export function TelemetryChart({
     if (dragCursorRef.current) {
       moveDraggedCursor(dragCursorRef.current, mouseX);
     } else if (isDraggingRef.current && dragStartRef.current) {
-      // Pan
       const dx = mouseX - dragStartRef.current.mouseX;
       const origRange = dragStartRef.current.xRange;
       const span = origRange[1] - origRange[0];
       const timeDelta = -(dx / plotW) * span;
-      let newStart = origRange[0] + timeDelta;
-      let newEnd = origRange[1] + timeDelta;
-
-      // Clamp
-      if (newStart < 0) { newEnd -= newStart; newStart = 0; }
-      if (newEnd > sessionDuration) { newStart -= (newEnd - sessionDuration); newEnd = sessionDuration; }
-      newStart = Math.max(0, newStart);
-      newEnd = Math.min(sessionDuration, newEnd);
-
-      xRangeRef.current = [newStart, newEnd];
-      emitViewRange([newStart, newEnd]);
-      requestDraw();
+      commitXRange(clampWindow(origRange[0] + timeDelta, origRange[1] + timeDelta, sessionDuration));
     } else {
       const overLabel = labelChannelsAt(mouseX, e.clientY - rect.top) !== null;
       setCursorStyle(overLabel ? 'pointer' : deltaModeRef.current && cursorAtX(mouseX) ? 'ew-resize' : 'crosshair');
@@ -642,17 +558,27 @@ export function TelemetryChart({
       // In non-delta mode, the hover IS the cursor
       if (!deltaModeRef.current) {
         cursorXRef.current = hoverXRef.current;
-        // Throttle state emit so GPS map updates without causing excessive re-renders
-        if (onCursorTimeChange && !cursorEmitTimer.current) {
-          cursorEmitTimer.current = setTimeout(() => {
-            cursorEmitTimer.current = null;
-            if (cursorXRef.current !== null) onCursorTimeChange(cursorXRef.current);
-          }, 60);
-        }
+        scheduleCursorEmit();
       }
       requestDraw();
     }
-  }, [sessionDuration, getEffectiveXRange, xToTime, emitViewRange, leftMargin, rightMargin, onCursorTimeChange, moveDraggedCursor, cursorAtX, labelChannelsAt]);
+  }, [sessionDuration, getEffectiveXRange, xToTime, commitXRange, leftMargin, rightMargin, scheduleCursorEmit, moveDraggedCursor, cursorAtX, labelChannelsAt]);
+
+  /** Place a cursor where the user clicked or tapped. In delta mode the first
+   *  goes to A and later ones move B (shift moves A); otherwise it is the cursor. */
+  const placeCursorAt = useCallback((t: number, shift: boolean) => {
+    if (deltaModeRef.current && !shift && cursorXRef.current !== null) {
+      cursor2XRef.current = t;
+    } else {
+      cursorXRef.current = t;
+      // Publish the placed cursor right away (GPS marker, etc.) instead
+      // of waiting on the hover throttle, and remember it for mouse leave.
+      clickedXRef.current = t;
+      emitCursorNow(t);
+    }
+    syncCursorAttrs();
+    requestDraw();
+  }, [emitCursorNow, syncCursorAttrs]);
 
   const handleMouseUp = useCallback((e: React.MouseEvent) => {
     if (dragCursorRef.current) {
@@ -673,43 +599,13 @@ export function TelemetryChart({
       const dx = Math.abs(mouseX - dragStart.mouseX);
 
       if (dx < 3) {
-        // This was a click, not a drag
         const plotW = canvasSizeRef.current.w - leftMargin - rightMargin;
         const xRange = getEffectiveXRange();
-        const t = clamp(xToTime(mouseX, xRange, plotW), xRange[0], xRange[1]);
-
-        let placedA = true;
-        if (deltaModeRef.current) {
-          if (e.shiftKey) {
-            // Shift+Click → move cursor A
-            cursorXRef.current = t;
-          } else if (cursorXRef.current === null) {
-            // First click in delta → set cursor A
-            cursorXRef.current = t;
-          } else {
-            // Subsequent clicks → set/move cursor B
-            cursor2XRef.current = t;
-            placedA = false;
-          }
-        } else {
-          cursorXRef.current = t;
-        }
-        if (placedA) {
-          // Publish the placed cursor right away (GPS marker, etc.) instead
-          // of waiting on the hover throttle, and remember it for mouse leave.
-          clickedXRef.current = t;
-          if (cursorEmitTimer.current) {
-            clearTimeout(cursorEmitTimer.current);
-            cursorEmitTimer.current = null;
-          }
-          onCursorTimeChange?.(t);
-        }
-        syncCursorAttrs();
-        requestDraw();
+        placeCursorAt(clamp(xToTime(mouseX, xRange, plotW), xRange[0], xRange[1]), e.shiftKey);
       }
     }
     dragStartRef.current = null;
-  }, [getEffectiveXRange, xToTime, leftMargin, rightMargin, onCursorTimeChange, syncCursorAttrs]);
+  }, [getEffectiveXRange, xToTime, leftMargin, rightMargin, onCursorTimeChange, placeCursorAt]);
 
   const handleMouseLeave = useCallback(() => {
     isDraggingRef.current = false;
@@ -721,22 +617,13 @@ export function TelemetryChart({
       // The hover cursor goes away with the mouse, but a click-placed cursor
       // stays (and keeps the GPS marker where the user put it).
       cursorXRef.current = clickedXRef.current;
-      if (cursorEmitTimer.current) {
-        clearTimeout(cursorEmitTimer.current);
-        cursorEmitTimer.current = null;
-      }
-      onCursorTimeChange?.(clickedXRef.current);
+      emitCursorNow(clickedXRef.current);
     }
     requestDraw();
-  }, [onCursorTimeChange]);
+  }, [emitCursorNow]);
 
-  const handleDoubleClick = useCallback(() => {
-    xRangeRef.current = null;
-    emitViewRange(null);
-    requestDraw();
-  }, [emitViewRange]);
+  const handleDoubleClick = useCallback(() => commitXRange(null), [commitXRange]);
 
-  // ─── Touch event handlers ────────────────────────────────────
   const handleTouchStart = useCallback((e: React.TouchEvent) => {
     e.preventDefault();
     const canvas = canvasRef.current;
@@ -789,15 +676,7 @@ export function TelemetryChart({
       const origRange = touchStartRef.current.xRange;
       const span = origRange[1] - origRange[0];
       const timeDelta = -(dx / plotW) * span;
-      let newStart = origRange[0] + timeDelta;
-      let newEnd = origRange[1] + timeDelta;
-      if (newStart < 0) { newEnd -= newStart; newStart = 0; }
-      if (newEnd > sessionDuration) { newStart -= (newEnd - sessionDuration); newEnd = sessionDuration; }
-      newStart = Math.max(0, newStart);
-      newEnd = Math.min(sessionDuration, newEnd);
-      xRangeRef.current = [newStart, newEnd];
-      emitViewRange([newStart, newEnd]);
-      requestDraw();
+      commitXRange(clampWindow(origRange[0] + timeDelta, origRange[1] + timeDelta, sessionDuration));
     } else if (touches.length === 2 && pinchStartRef.current) {
       // Pinch zoom
       const t1 = touches[0];
@@ -811,24 +690,10 @@ export function TelemetryChart({
       const newSpan = span * factor;
       const tAtCenter = xToTime(centerX, origRange, plotW);
       const ratio = (centerX - leftMargin) / plotW;
-      let newStart = tAtCenter - ratio * newSpan;
-      let newEnd = newStart + newSpan;
-
-      if (newStart < 0) { newEnd -= newStart; newStart = 0; }
-      if (newEnd > sessionDuration) { newStart -= (newEnd - sessionDuration); newEnd = sessionDuration; }
-      newStart = Math.max(0, newStart);
-      newEnd = Math.min(sessionDuration, newEnd);
-
-      if (newEnd - newStart >= sessionDuration * 0.998) {
-        xRangeRef.current = null;
-        emitViewRange(null);
-      } else {
-        xRangeRef.current = [newStart, newEnd];
-        emitViewRange([newStart, newEnd]);
-      }
-      requestDraw();
+      const newStart = tAtCenter - ratio * newSpan;
+      commitXRange(zoomWindow(newStart, newStart + newSpan, sessionDuration));
     }
-  }, [sessionDuration, xToTime, emitViewRange, leftMargin, rightMargin, moveDraggedCursor]);
+  }, [sessionDuration, xToTime, commitXRange, leftMargin, rightMargin, moveDraggedCursor]);
 
   const handleTouchEnd = useCallback((e: React.TouchEvent) => {
     e.preventDefault();
@@ -856,11 +721,7 @@ export function TelemetryChart({
           // Tap → place cursor
           const plotW = canvasSizeRef.current.w - leftMargin - rightMargin;
           const xRange = getEffectiveXRange();
-          const t = clamp(xToTime(endX, xRange, plotW), xRange[0], xRange[1]);
-          cursorXRef.current = t;
-          if (onCursorTimeChange) onCursorTimeChange(t);
-          syncCursorAttrs();
-          requestDraw();
+          placeCursorAt(clamp(xToTime(endX, xRange, plotW), xRange[0], xRange[1]), e.shiftKey);
         }
       }
       touchStartRef.current = null;
@@ -877,31 +738,29 @@ export function TelemetryChart({
         xRange: [...getEffectiveXRange()] as [number, number],
       };
     }
-  }, [getEffectiveXRange, xToTime, onCursorTimeChange, leftMargin, rightMargin, syncCursorAttrs]);
+  }, [getEffectiveXRange, xToTime, onCursorTimeChange, leftMargin, rightMargin, placeCursorAt]);
 
-  // ─── Reset zoom from toolbar ──────────────────────────────────────────
   const resetZoom = useCallback(() => {
-    xRangeRef.current = null;
     cursorXRef.current = null;
     cursor2XRef.current = null;
+    clickedXRef.current = null;
+    emitCursorNow(null);
     syncCursorAttrs();
-    emitViewRange(null);
-    requestDraw();
-  }, [emitViewRange, syncCursorAttrs]);
+    commitXRange(null);
+  }, [commitXRange, emitCursorNow, syncCursorAttrs]);
 
   const closeDelta = useCallback(() => setDeltaMode(false), []);
 
-  // ─── Toggle delta mode ────────────────────────────────────────────────
   const toggleDelta = useCallback(() => {
     setDeltaMode(prev => !prev);
   }, []);
 
-  // ─── Save image: snapshot the current view for the export renderer ────
+  // Save image: snapshot the current view for the export renderer.
   const openImageExport = useCallback(() => {
     const spec: ChartExportSpec = {
       fileName,
       metadata: session.metadata,
-      channels: visibleChannels.flatMap(ac => {
+      channels: activeChannels.flatMap(ac => {
         const data = channelDataMap.get(ac.channelId);
         if (!data) return [];
         return [{
@@ -919,12 +778,11 @@ export function TelemetryChart({
       exportedAt: new Date(),
     };
     setImageExportSpec(spec);
-  }, [fileName, session, visibleChannels, channelDataMap, getEffectiveXRange, sessionDuration, chartMode, compareLaps]);
+  }, [fileName, session, activeChannels, channelDataMap, getEffectiveXRange, sessionDuration, chartMode, compareLaps]);
 
   const closeImageExport = useCallback(() => setImageExportSpec(null), []);
 
-  // ─── Empty state ──────────────────────────────────────────────────────
-  if (visibleChannels.length === 0) {
+  if (activeChannels.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center h-full gap-3 text-muted-foreground">
         <svg width="48" height="48" viewBox="0 0 48 48" fill="none">
@@ -937,7 +795,6 @@ export function TelemetryChart({
 
   return (
     <div className="flex flex-col h-full relative" data-testid="chart-container">
-      {/* Toolbar */}
       <div ref={toolbarRef} className="flex items-center justify-between px-3 py-1.5 border-b border-border flex-shrink-0">
         <div className="flex items-center gap-2">
           {compareLaps ? (
@@ -1031,15 +888,13 @@ export function TelemetryChart({
       </div>
 
       {deltaMode && (
-        <DeltaPanel store={deltaStore} channels={visibleChannels} channelDataMap={channelDataMap} onClose={closeDelta} />
+        <DeltaPanel store={deltaStore} channels={activeChannels} channelDataMap={channelDataMap} onClose={closeDelta} />
       )}
 
       {unitMenu && (() => {
         const chans = unitMenu.channelIds.flatMap(id => {
-          const sc = session.channels.get(id);
-          const dc = derivedChannels?.find(d => d.id === id);
-          const shortName = sc?.shortName ?? dc?.name;
-          return shortName === undefined ? [] : [{ shortName, rawUnit: sc?.units ?? dc?.units ?? '' }];
+          const chan = resolveChannel(id, session, derivedChannels);
+          return chan ? [{ shortName: chan.shortName, rawUnit: chan.units }] : [];
         });
         if (chans.length === 0) return null;
         const first = chans[0];

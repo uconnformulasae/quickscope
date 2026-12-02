@@ -143,6 +143,11 @@ describe('SessionInfoModal', () => {
     expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(3);
   });
 
+  it('carries a duration that rounds up to a whole minute into the minutes', () => {
+    render(<SessionInfoModal {...props} durationMs={119_996} onClose={() => {}} />);
+    expect(screen.getByText('2:00.00')).toBeTruthy();
+  });
+
   it('renames the session file', async () => {
     fetchMock.mockResolvedValue(jsonResponse({ id: 's1', filename: 'new.xrk' }));
     const onFileRenamed = vi.fn();
@@ -210,11 +215,11 @@ describe('SessionHeader', () => {
         session={makeSession({
           durationMs: 61_234,
           lapMarkers: [{ timestamp: 0, lapNumber: 0 }, { timestamp: 30_000, lapNumber: 1 }, { timestamp: 60_000, lapNumber: 2 }],
+          totalSamples: 12345,
         })}
         fileName="run.xrk"
         leftOpen
         rightOpen={false}
-        totalSamples={12345}
         theme="dark"
         viewMode="chart"
         {...handlers}

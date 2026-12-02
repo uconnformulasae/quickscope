@@ -1,9 +1,12 @@
-import { useEffect, useRef } from 'react';
+import { useRef } from 'react';
 import type { XRKSession, ChannelSample } from '../../lib/xrk-parser';
 import type { ActiveChannel, DerivedChannel } from '../../lib/useXRKStore';
-import { resolveChannel, resolveSamples, ensurePlotly, getPlotlyColors } from './analysis-helpers';
+import { getPlotlyColors } from './analysis-helpers';
+import { resolveChannel, resolveSamples } from '../../lib/resolve-channel';
+import { usePlotlyChart } from './usePlotlyChart';
 import { useDisplaySamples } from '../../lib/useDisplaySamples';
-import { sampleLowerBound } from '../../lib/binary-search';
+import { pairByNearestTime } from '../../lib/binary-search';
+import type { Theme } from '../../lib/useTheme';
 
 export function XYPlotTab({ session, activeChannels, xChannelId, yChannelId, onChannelChange, derivedChannels, derivedSamplesMap, theme }: {
   session: XRKSession;
@@ -13,11 +16,10 @@ export function XYPlotTab({ session, activeChannels, xChannelId, yChannelId, onC
   onChannelChange: (xId: number | null, yId: number | null) => void;
   derivedChannels?: DerivedChannel[];
   derivedSamplesMap?: Map<number, ChannelSample[]>;
-  theme?: 'dark' | 'light';
+  theme?: Theme;
 }) {
   const display = useDisplaySamples();
   const chartRef = useRef<HTMLDivElement>(null);
-  const plottedEl = useRef<HTMLDivElement | null>(null);
 
   const activeChannelIdsWithData = activeChannels
     .filter(ac => resolveSamples(ac.channelId, session, derivedSamplesMap, display, derivedChannels).length > 0)
@@ -31,70 +33,29 @@ export function XYPlotTab({ session, activeChannels, xChannelId, yChannelId, onC
   const yChan = effectiveYId != null ? resolveChannel(effectiveYId, session, derivedChannels, display) : null;
   const yAc = activeChannels.find(ac => ac.channelId === effectiveYId);
 
-  useEffect(() => {
-    if (!chartRef.current || !xChan || !yChan) return;
+  usePlotlyChart(chartRef, xChan && yChan ? () => {
+    const pc = getPlotlyColors();
 
-    // Plotly loads lazily; if the tab unmounts (or deps change) before it
-    // arrives, don't render into the detached node -- that leaks a chart
-    // (and, for scattergl, a WebGL context) that nothing will ever purge.
-    let cancelled = false;
-    const render = () => {
-      const Plotly = (window as any).Plotly;
-      if (cancelled || !Plotly || !chartRef.current) return;
+    const xSamples = resolveSamples(xChan.index, session, derivedSamplesMap, display, derivedChannels);
+    const ySamples = resolveSamples(yChan.index, session, derivedSamplesMap, display, derivedChannels);
+    if (xSamples.length === 0 || ySamples.length === 0) return null;
 
-      const pc = getPlotlyColors();
+    const yDuration = ySamples[ySamples.length - 1].timestamp - ySamples[0].timestamp;
+    const yMeanDt = ySamples.length > 1 && yDuration > 0 ? yDuration / (ySamples.length - 1) : 1000;
+    const { xs, ys } = pairByNearestTime(xSamples, ySamples, Math.max(100, yMeanDt * 2.5));
 
-      const xSamplesRaw = resolveSamples(xChan.index, session, derivedSamplesMap, display, derivedChannels);
-      const ySamplesRaw = resolveSamples(yChan.index, session, derivedSamplesMap, display, derivedChannels);
-      if (xSamplesRaw.length === 0 || ySamplesRaw.length === 0) return;
+    const trace = {
+      type: 'scattergl',
+      mode: 'markers',
+      x: xs,
+      y: ys,
+      marker: { color: yAc?.color || '#4361ee', size: 3, opacity: 0.6 },
+      hovertemplate: `${xChan.shortName}: %{x:.2f}<br>${yChan.shortName}: %{y:.2f}<extra></extra>`,
+    };
 
-      const xSamples = xSamplesRaw;
-      const ySamples = ySamplesRaw;
-
-      const yDuration = ySamples[ySamples.length - 1].timestamp - ySamples[0].timestamp;
-      const yMeanDt = ySamples.length > 1 && yDuration > 0 ? yDuration / (ySamples.length - 1) : 1000;
-      const maxDeltaMs = Math.max(100, yMeanDt * 2.5);
-
-      const xs: number[] = [];
-      const ys: number[] = [];
-
-      for (const xs_sample of xSamples) {
-        const ts = xs_sample.timestamp;
-        const lo = sampleLowerBound(ySamples, ts);
-
-        let bestIdx = -1;
-        let minDiff = Infinity;
-        if (lo < ySamples.length) {
-          const diff = Math.abs(ySamples[lo].timestamp - ts);
-          if (diff < minDiff) {
-            minDiff = diff;
-            bestIdx = lo;
-          }
-        }
-        if (lo > 0) {
-          const diff = Math.abs(ySamples[lo - 1].timestamp - ts);
-          if (diff < minDiff) {
-            minDiff = diff;
-            bestIdx = lo - 1;
-          }
-        }
-
-        if (bestIdx !== -1 && minDiff <= maxDeltaMs) {
-          xs.push(xs_sample.value);
-          ys.push(ySamples[bestIdx].value);
-        }
-      }
-
-      const trace = {
-        type: 'scattergl',
-        mode: 'markers',
-        x: xs,
-        y: ys,
-        marker: { color: yAc?.color || '#4361ee', size: 3, opacity: 0.6 },
-        hovertemplate: `${xChan.shortName}: %{x:.2f}<br>${yChan.shortName}: %{y:.2f}<extra></extra>`,
-      };
-
-      const layout = {
+    return {
+      data: [trace],
+      layout: {
         paper_bgcolor: 'transparent',
         plot_bgcolor: 'transparent',
         xaxis: {
@@ -116,34 +77,18 @@ export function XYPlotTab({ session, activeChannels, xChannelId, yChannelId, onC
           font: { color: pc.hoverText, family: 'JetBrains Mono', size: 11 },
           bordercolor: pc.borderColor,
         },
-      };
-
-      Plotly.react(chartRef.current, [trace], layout, {
-        responsive: true, displayModeBar: false, displaylogo: false,
-      });
-      plottedEl.current = chartRef.current;
+      },
     };
-
-    ensurePlotly(render);
-
-    // Also runs on unmount, releasing the chart's WebGL/DOM resources.
-    return () => {
-      cancelled = true;
-      const Plotly = (window as any).Plotly;
-      if (Plotly && plottedEl.current) {
-        Plotly.purge(plottedEl.current);
-        plottedEl.current = null;
-      }
-    };
+  } : null,
   // xChan/yChan are rebuilt each render when units convert; key on identity fields.
-  }, [session, xChan?.index, xChan?.units, yChan?.index, yChan?.units, yAc, theme, display]);
+  [session, xChan?.index, xChan?.units, yChan?.index, yChan?.units, yAc, theme, display]);
 
-  const chanOptions = activeChannels.map(ac => {
+  const chanOptions = activeChannels.flatMap(ac => {
     const c = resolveChannel(ac.channelId, session, derivedChannels, display);
     const count = resolveSamples(ac.channelId, session, derivedSamplesMap, display, derivedChannels).length;
-    if (!c) return null;
-    return { id: ac.channelId, label: `${c.shortName}${c.units ? ` (${c.units})` : ''}${count === 0 ? ' \u2014 no data' : ''}`, disabled: count === 0 };
-  }).filter(Boolean) as { id: number; label: string; disabled: boolean }[];
+    if (!c) return [];
+    return [{ id: ac.channelId, label: `${c.shortName}${c.units ? ` (${c.units})` : ''}${count === 0 ? ' \u2014 no data' : ''}`, disabled: count === 0 }];
+  });
 
   const xHasData = effectiveXId != null ? resolveSamples(effectiveXId, session, derivedSamplesMap, display, derivedChannels).length > 0 : false;
   const yHasData = effectiveYId != null ? resolveSamples(effectiveYId, session, derivedSamplesMap, display, derivedChannels).length > 0 : false;

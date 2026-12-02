@@ -3,9 +3,9 @@
  * Manages parsed XRK session data and UI state
  */
 import { useState, useCallback, useMemo, useRef } from 'react';
-import type { XRKSession, ChannelSample, ParseProgress } from './xrk-parser';
-import { evaluateFormula, extractChannelNames } from './formula-engine';
-import { API_BASE, fetchChannelData } from './api';
+import { toColumns, toSamples, type XRKSession, type ChannelSample, type ChannelData, type ParseProgress } from './xrk-parser';
+import { evaluateFormula, extractChannelNames, type ChannelMap } from './formula-engine';
+import { evaluatePython, fetchChannelData } from './api';
 import { createCursorStore } from './cursorStore';
 
 export interface ActiveChannel {
@@ -77,8 +77,6 @@ const DERIVED_CHART_COLORS = [
   '#a855f7', '#22d3ee', '#facc15', '#ec4899', '#10b981',
 ];
 
-let derivedIdCounter = 10000;
-
 const SESSION_CHANGED = 'Session changed during evaluation';
 
 /** State that refers to the loaded session's channels or timeline, and so
@@ -101,8 +99,8 @@ function buildChannelDataMap(
   existingDerivedSamples: Map<number, ChannelSample[]>,
   excludeId?: number,
   extraSamples?: Map<number, ChannelSample[]>,
-): Record<string, { timestamps: number[]; values: number[] }> {
-  const cache = new Map<string, { timestamps: number[]; values: number[] }>();
+): ChannelMap {
+  const cache = new Map<string, ChannelData>();
   const resolvers = new Map<string, () => ChannelSample[] | undefined>();
 
   for (const [id, chanDef] of session.channels) {
@@ -113,17 +111,7 @@ function buildChannelDataMap(
     resolvers.set(dc.name, () => existingDerivedSamples.get(dc.id));
   }
 
-  function samplesTo(samps: ChannelSample[]): { timestamps: number[]; values: number[] } {
-    const timestamps = new Array<number>(samps.length);
-    const values = new Array<number>(samps.length);
-    for (let i = 0; i < samps.length; i++) {
-      timestamps[i] = samps[i].timestamp;
-      values[i] = samps[i].value;
-    }
-    return { timestamps, values };
-  }
-
-  return new Proxy({} as Record<string, { timestamps: number[]; values: number[] }>, {
+  return new Proxy({} as ChannelMap, {
     get(_target, prop: string | symbol) {
       if (typeof prop !== 'string') return undefined;
       if (cache.has(prop)) return cache.get(prop);
@@ -131,7 +119,7 @@ function buildChannelDataMap(
       if (!resolver) return undefined;
       const samps = resolver();
       if (!samps || samps.length === 0) return undefined;
-      const converted = samplesTo(samps);
+      const converted = toColumns(samps);
       cache.set(prop, converted);
       return converted;
     },
@@ -165,7 +153,7 @@ async function fetchMissingChannels(
     if (!def) continue; // unknown name — let the evaluator throw its own error
     const existing = session.samples.get(def.index);
     if (existing && existing.length > 0) continue;
-    if ((def.fileSampleCount ?? 0) === 0) continue; // device recorded no data for this channel
+    if (def.fileSampleCount === 0) continue; // device recorded no data for this channel
     missing.push({ id: def.index, name });
   }
   if (missing.length === 0) return out;
@@ -174,20 +162,9 @@ async function fetchMissingChannels(
   for (const { id, name } of missing) {
     const data = dataMap.get(name);
     if (!data) continue;
-    const samps: ChannelSample[] = data.timestamps.map((t, i) => ({ timestamp: t, value: data.values[i] }));
-    out.set(id, samps);
+    out.set(id, toSamples(data));
   }
   return out;
-}
-
-/** Evaluate a formula expression synchronously */
-function computeFormulaSamples(
-  expression: string,
-  channelData: Record<string, { timestamps: number[]; values: number[] }>,
-): ChannelSample[] | string {
-  const result = evaluateFormula(expression, channelData);
-  if (typeof result === 'string') return result;
-  return result.timestamps.map((t, i) => ({ timestamp: t, value: result.values[i] }));
 }
 
 /** Channel names a Python script refers to. Scripts read channels as
@@ -204,27 +181,17 @@ function pythonReferencedNames(expression: string, names: Iterable<string>): str
 /** Evaluate a Python expression via the backend */
 async function computePythonSamples(
   expression: string,
-  channelData: Record<string, { timestamps: number[]; values: number[] }>,
+  channelData: ChannelMap,
 ): Promise<ChannelSample[] | string> {
   // Send only the channels the script uses. Serialising the whole lazy map
   // would materialise every loaded channel into one huge JSON body.
-  const payload: Record<string, { timestamps: number[]; values: number[] }> = {};
+  const payload: ChannelMap = {};
   for (const name of pythonReferencedNames(expression, Object.keys(channelData))) {
     const data = channelData[name];
     if (data) payload[name] = data;
   }
   try {
-    const resp = await fetch(`${API_BASE}/api/derived/evaluate`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ expression, channels: payload }),
-    });
-    if (!resp.ok) {
-      const body = await resp.json().catch(() => ({ message: resp.statusText }));
-      return body.detail || body.message || `Server error: ${resp.status}`;
-    }
-    const result = await resp.json();
-    return result.timestamps.map((t: number, i: number) => ({ timestamp: t, value: result.values[i] }));
+    return toSamples(await evaluatePython(expression, payload));
   } catch (err) {
     return err instanceof Error ? err.message : String(err);
   }
@@ -240,9 +207,22 @@ async function computeDerivedSamples(
 ): Promise<ChannelSample[] | string> {
   const channelData = buildChannelDataMap(session, existingDerived, existingDerivedSamples, def.id, extraSamples);
   if (def.mode === 'formula') {
-    return computeFormulaSamples(def.expression, channelData);
+    const result = evaluateFormula(def.expression, channelData);
+    return typeof result === 'string' ? result : toSamples(result);
   }
   return computePythonSamples(def.expression, channelData);
+}
+
+/** A copy of the derived samples map with id set to samples, or dropped for null. */
+function withDerivedSamples(
+  map: Map<number, ChannelSample[]>,
+  id: number,
+  samples: ChannelSample[] | null,
+): Map<number, ChannelSample[]> {
+  const next = new Map(map);
+  if (samples) next.set(id, samples);
+  else next.delete(id);
+  return next;
 }
 
 export function useAppState() {
@@ -261,7 +241,7 @@ export function useAppState() {
     xyYChannelId: null,
     chartMode: 'separate',
     selectedLaps: [],
-    viewMode: 'chart' as ViewMode,
+    viewMode: 'chart',
     leftSidebarOpen: true,
     rightSidebarOpen: true,
     channelSearch: '',
@@ -277,6 +257,9 @@ export function useAppState() {
   // are reused between sessions, so a result that lands late would otherwise
   // be written into whichever session is on screen by then.
   const sessionGenRef = useRef(0);
+  // Derived ids start at 10000, clear of channel indices. The colour is
+  // picked by id, so restarting on clearSession gives the same colours again.
+  const nextDerivedIdRef = useRef(10000);
   const sessionMetadataRef = useRef<XRKSession['metadata'] | null>(null);
 
   const getSessionGeneration = useCallback(() => sessionGenRef.current, []);
@@ -307,13 +290,8 @@ export function useAppState() {
     setDerivedSamplesMap(new Map());
   }, [cursorStore]);
 
-  const setLoading = useCallback((loading: boolean, progress?: ParseProgress) => {
-    setState(prev => ({
-      ...prev,
-      isLoading: loading,
-      parseProgress: progress || prev.parseProgress,
-      loadError: loading ? null : prev.loadError,
-    }));
+  const beginLoading = useCallback(() => {
+    setState(prev => ({ ...prev, isLoading: true, loadError: null }));
   }, []);
 
   const setError = useCallback((error: string) => {
@@ -399,8 +377,8 @@ export function useAppState() {
 
   /** Store fetched samples. Pass the generation captured before the fetch so
    *  data that arrives after a session switch is dropped; returns false then. */
-  const setChannelSamples = useCallback((channelId: number, samples: ChannelSample[], generation?: number) => {
-    if (generation !== undefined && generation !== sessionGenRef.current) return false;
+  const setChannelSamples = useCallback((channelId: number, samples: ChannelSample[], generation: number) => {
+    if (generation !== sessionGenRef.current) return false;
     setState(prev => {
       if (!prev.session) return prev;
       const newSamples = new Map(prev.session.samples);
@@ -438,7 +416,7 @@ export function useAppState() {
       loadError: null,
     }));
     setDerivedSamplesMap(new Map());
-    derivedIdCounter = 10000; // reset to avoid unbounded growth
+    nextDerivedIdRef.current = 10000;
   }, [cursorStore]);
 
   // ─── Derived channel actions ──────────────────────────────────────────────
@@ -468,23 +446,31 @@ export function useAppState() {
     return fetched;
   }, []);
 
+  /** Load the channels def refers to, then evaluate it: its samples, an error
+   *  message, or SESSION_CHANGED when another session loaded meanwhile. */
+  const evaluateDerived = useCallback(async (
+    session: XRKSession,
+    def: DerivedChannel,
+  ): Promise<ChannelSample[] | string> => {
+    // `state.session` here is this render's value and can never differ from
+    // `session`; only the generation ref sees a switch that happened meanwhile.
+    const generation = sessionGenRef.current;
+    const extraSamples = await ensureExpressionChannelsLoaded(session, def);
+    if (generation !== sessionGenRef.current) return SESSION_CHANGED;
+    const result = await computeDerivedSamples(def, session, state.derivedChannels, derivedSamplesMap, extraSamples);
+    return generation !== sessionGenRef.current ? SESSION_CHANGED : result;
+  }, [state.derivedChannels, derivedSamplesMap, ensureExpressionChannelsLoaded]);
+
   const addDerivedChannel = useCallback(async (
     def: Omit<DerivedChannel, 'id' | 'color'>
   ): Promise<{ error: string } | { id: number }> => {
     const session = state.session;
     if (!session) return { error: 'No session loaded' };
 
-    const id = derivedIdCounter++;
+    const id = nextDerivedIdRef.current++;
     const color = DERIVED_CHART_COLORS[id % DERIVED_CHART_COLORS.length];
     const newDef: DerivedChannel = { ...def, id, color };
-
-    // `state.session` here is this render's value and can never differ from
-    // `session`; only the generation ref sees a switch that happened meanwhile.
-    const generation = sessionGenRef.current;
-    const extraSamples = await ensureExpressionChannelsLoaded(session, def);
-    if (generation !== sessionGenRef.current) return { error: SESSION_CHANGED };
-    const result = await computeDerivedSamples(newDef, session, state.derivedChannels, derivedSamplesMap, extraSamples);
-    if (generation !== sessionGenRef.current) return { error: SESSION_CHANGED };
+    const result = await evaluateDerived(session, newDef);
     if (typeof result === 'string') return { error: result };
 
     setState(prev => ({
@@ -492,15 +478,9 @@ export function useAppState() {
       derivedChannels: [...prev.derivedChannels, newDef],
       activeChannels: [...prev.activeChannels, { channelId: id, color }],
     }));
-
-    setDerivedSamplesMap(prev => {
-      const next = new Map(prev);
-      next.set(id, result);
-      return next;
-    });
-
+    setDerivedSamplesMap(prev => withDerivedSamples(prev, id, result));
     return { id };
-  }, [state.session, state.derivedChannels, derivedSamplesMap, ensureExpressionChannelsLoaded]);
+  }, [state.session, evaluateDerived]);
 
   const removeDerivedChannel = useCallback((id: number) => {
     setState(prev => ({
@@ -508,11 +488,7 @@ export function useAppState() {
       derivedChannels: prev.derivedChannels.filter(d => d.id !== id),
       activeChannels: prev.activeChannels.filter(c => c.channelId !== id),
     }));
-    setDerivedSamplesMap(prev => {
-      const next = new Map(prev);
-      next.delete(id);
-      return next;
-    });
+    setDerivedSamplesMap(prev => withDerivedSamples(prev, id, null));
   }, []);
 
   const updateDerivedChannel = useCallback(async (
@@ -526,26 +502,16 @@ export function useAppState() {
     if (!existing) return { error: 'Channel not found' };
 
     const updated: DerivedChannel = { ...existing, ...def };
-    const generation = sessionGenRef.current;
-    const extraSamples = await ensureExpressionChannelsLoaded(session, def);
-    if (generation !== sessionGenRef.current) return { error: SESSION_CHANGED };
-    const result = await computeDerivedSamples(updated, session, state.derivedChannels, derivedSamplesMap, extraSamples);
-    if (generation !== sessionGenRef.current) return { error: SESSION_CHANGED };
+    const result = await evaluateDerived(session, updated);
     if (typeof result === 'string') return { error: result };
 
     setState(prev => ({
       ...prev,
       derivedChannels: prev.derivedChannels.map(d => d.id === id ? updated : d),
     }));
-
-    setDerivedSamplesMap(prev => {
-      const next = new Map(prev);
-      next.set(id, result);
-      return next;
-    });
-
+    setDerivedSamplesMap(prev => withDerivedSamples(prev, id, result));
     return { id };
-  }, [state.session, state.derivedChannels, derivedSamplesMap, ensureExpressionChannelsLoaded]);
+  }, [state.session, state.derivedChannels, evaluateDerived]);
 
   /**
    * Preview derived channel (evaluate but don't commit to state)
@@ -553,30 +519,21 @@ export function useAppState() {
   const previewDerivedChannel = useCallback(async (
     def: Omit<DerivedChannel, 'id' | 'color'>,
     existingId?: number,
-  ): Promise<{ timestamps: number[]; values: number[] } | string> => {
+  ): Promise<ChannelData | string> => {
     const session = state.session;
     if (!session) return 'No session loaded';
 
     const tempDef: DerivedChannel = { ...def, id: existingId ?? -1, color: '#ffffff' };
-    const generation = sessionGenRef.current;
-    const extraSamples = await ensureExpressionChannelsLoaded(session, def);
-    if (generation !== sessionGenRef.current) return SESSION_CHANGED;
-    const result = await computeDerivedSamples(tempDef, session, state.derivedChannels, derivedSamplesMap, extraSamples);
-    if (generation !== sessionGenRef.current) return SESSION_CHANGED;
-    if (typeof result === 'string') return result;
-
-    return {
-      timestamps: result.map(s => s.timestamp),
-      values: result.map(s => s.value),
-    };
-  }, [state.session, state.derivedChannels, derivedSamplesMap, ensureExpressionChannelsLoaded]);
+    const result = await evaluateDerived(session, tempDef);
+    return typeof result === 'string' ? result : toColumns(result);
+  }, [state.session, evaluateDerived]);
 
   return {
     state,
     derivedSamplesMap,
     cursorStore,
     setSession,
-    setLoading,
+    beginLoading,
     setError,
     setProgress,
     toggleChannel,

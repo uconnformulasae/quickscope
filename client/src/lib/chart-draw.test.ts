@@ -31,7 +31,7 @@ function recordingContext() {
 
 const colors = {
   grid: 'grid', text: 'text', cursor: 'c', cursorPill: 'p', cursorPillText: 'pt', deltaFill: 'df', deltaLine: 'dl',
-  deltaPanel: 'dp', deltaAccent: 'da', separator: 'sep', hoverLine: 'h', lapMarker: 'lm', lapText: 'lt',
+  separator: 'sep', hoverLine: 'h', lapMarker: 'lm', lapText: 'lt',
 } as ChartColors;
 
 const lap = (offset: number): ChannelSample[] =>
@@ -46,7 +46,7 @@ function makeDc(chartMode: 'separate' | 'overlay') {
     strips: [strip],
     channelDataMap: new Map([[1, { def: { shortName: 'RPM', units: 'rpm', color: '#ff0000' }, allSamples: lapA }]]),
     chartMode, sharedYRanges: new Map(),
-    timeToX: (t: number, xr: [number, number], pw: number) => 60 + ((t - xr[0]) / (xr[1] - xr[0])) * pw,
+    timeToX: (t: number) => dc.lm + ((t - dc.xRange[0]) / (dc.xRange[1] - dc.xRange[0])) * dc.plotW,
     overlayAxisLayout: { unitAxes: new Map([['rpm', { side: 'left' as const, sideIndex: 0 }]]), axisCount: 1 },
     session: { lapMarkers: [], logStartMs: null } as unknown as XRKSession,
     smoothedYRanges: new Map(), needsDrawRef: { current: false }, colors, fontScale: 1,

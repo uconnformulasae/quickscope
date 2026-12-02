@@ -2,6 +2,7 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeSession } from '../test-fixtures';
+import { createCursorStore } from '../lib/cursorStore';
 
 const api = vi.hoisted(() => ({ fetchGPS: vi.fn() }));
 vi.mock('../lib/api', async (importOriginal) => ({ ...(await importOriginal<object>()), ...api }));
@@ -19,6 +20,13 @@ const baseProps = {
   xyXChannelId: null,
   xyYChannelId: null,
   onXYChannelChange: () => {},
+  derivedChannels: [],
+  derivedSamplesMap: new Map(),
+  cursorStore: createCursorStore(),
+  theme: 'dark' as const,
+  selectedLaps: [],
+  onToggleLap: () => {},
+  onSetSelectedLaps: () => {},
 };
 
 beforeEach(() => {

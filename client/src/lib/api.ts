@@ -1,10 +1,7 @@
-/**
- * QuickScope API Client
- * Communicates with the Python/libxrk backend
- */
+/** Client for the QuickScope backend's HTTP and WebSocket API. */
 
 import { filenameFromContentDisposition } from './contentDisposition';
-import type { LapSource } from './xrk-parser';
+import type { ChannelData, LapSource, SessionMetadata } from './xrk-parser';
 
 export type { LapSource };
 
@@ -22,10 +19,11 @@ export const API_BASE =
   (typeof window !== 'undefined' && window.__QUICKSCOPE_BACKEND__) ||
   `${isHttps ? 'https' : 'http'}://${typeof window !== 'undefined' ? window.location.hostname : 'localhost'}:8000`;
 
-/** The server's own explanation (`detail`) when it sent one, else `<fallback>: <status>`. */
+/** The server's own explanation (`detail`) when it sent one, else `<fallback>: <status>`.
+ *  FastAPI's validation errors put a list in `detail`, which is not a message. */
 async function detailError(res: Response, fallback: string): Promise<Error> {
   const err = await res.json().catch(() => ({ detail: res.statusText }));
-  return new Error(err.detail || `${fallback}: ${res.status}`);
+  return new Error((typeof err.detail === 'string' && err.detail) || `${fallback}: ${res.status}`);
 }
 
 // The session this window is showing. Sent with every data request so the
@@ -45,15 +43,7 @@ function dataSessionParam(prefix: '?' | '&'): string {
 // ─── Types ──────────────────────────────────────────────────────────────────
 
 export interface SessionInfo {
-  metadata: {
-    vehicle: string;
-    driver: string;
-    date: string;
-    time: string;
-    venue: string;
-    championship: string;
-    sessionType: string;
-  };
+  metadata: SessionMetadata;
   channels: {
     name: string;
     units: string;
@@ -66,15 +56,6 @@ export interface SessionInfo {
   totalSamples: number;
   lapCount: number;
   recordedAt?: string | null;
-  /** Set by the upload endpoint: id of the stored session. */
-  sessionId?: string;
-}
-
-export interface ChannelDataResponse {
-  [channelName: string]: {
-    timestamps: number[];
-    values: number[];
-  };
 }
 
 export interface GPSData {
@@ -255,14 +236,11 @@ export async function updateSettings(settings: Partial<Settings>): Promise<Setti
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(settings),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(typeof err.detail === 'string' ? err.detail : `Failed to update settings: ${res.status}`);
-  }
+  if (!res.ok) throw await detailError(res, 'Failed to update settings');
   return res.json();
 }
 
-// ─── Analysis (existing — operate on loaded session) ────────────────────────
+// ─── Analysis ───────────────────────────────────────────────────────────────
 
 export interface UploadProgress {
   loaded: number;
@@ -276,16 +254,15 @@ export interface UploadProgress {
 /**
  * Upload an .xrk/.xrz file with progress reporting.
  *
- * Uses XMLHttpRequest because the standard `fetch` API has no upload-progress
- * event in browsers. This is critical for diagnosing the "phone uploads were
- * slow and never showed up" report — we now show byte progress + rate +
- * ETA in the UI, and a stalled connection becomes obvious instead of
- * looking like a hung tab.
+ * Uses XMLHttpRequest because `fetch` has no upload-progress event in
+ * browsers. The UI shows bytes, rate and ETA, so a slow or stalled upload
+ * (from a phone at the track, say) is visible instead of looking like a
+ * hung tab.
  */
 export async function uploadFile(
   file: File,
   onProgress?: (p: UploadProgress) => void,
-): Promise<SessionInfo> {
+): Promise<SessionInfo & { sessionId: string }> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `${API_BASE}/api/upload`, true);
@@ -365,7 +342,7 @@ export async function fetchUploadLog(): Promise<UploadLogEntry[]> {
 
 export async function fetchChannelData(
   channels: string[],
-): Promise<Map<string, { timestamps: number[]; values: number[] }>> {
+): Promise<Map<string, ChannelData>> {
   if (channels.length === 0) return new Map();
 
   const res = await fetch(
@@ -376,12 +353,19 @@ export async function fetchChannelData(
     throw new Error(`Failed to fetch channel data: ${res.status}`);
   }
 
-  const data: ChannelDataResponse = await res.json();
-  const map = new Map<string, { timestamps: number[]; values: number[] }>();
-  for (const [name, channelData] of Object.entries(data)) {
-    map.set(name, channelData);
-  }
-  return map;
+  const data: Record<string, ChannelData> = await res.json();
+  return new Map(Object.entries(data));
+}
+
+/** Run a derived channel's Python script on the backend against `channels`. */
+export async function evaluatePython(expression: string, channels: Record<string, ChannelData>): Promise<ChannelData> {
+  const res = await fetch(`${API_BASE}/api/derived/evaluate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ expression, channels }),
+  });
+  if (!res.ok) throw await detailError(res, 'Server error');
+  return res.json();
 }
 
 export async function fetchGPS(): Promise<GPSData | null> {
@@ -537,16 +521,6 @@ export async function fetchLiveChannels(vehicle: 'ev' | 'ic'): Promise<LiveChann
 
 /** Per-channel display-unit conversion for the CSV: value * scale + offset. */
 export type ExportConversions = Record<string, { unit: string; scale: number; offset: number }>;
-
-export async function exportCSV(channels: string[], convert?: ExportConversions): Promise<Blob> {
-  const params = new URLSearchParams({ channels: channels.join(',') });
-  if (convert && Object.keys(convert).length > 0) params.set('convert', JSON.stringify(convert));
-  const res = await fetch(`${API_BASE}/api/export?${params.toString()}`);
-  if (!res.ok) {
-    throw new Error(`Export failed: ${res.status}`);
-  }
-  return res.blob();
-}
 
 export async function exportSessionCSV(
   sessionId: string,

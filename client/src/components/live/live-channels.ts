@@ -104,7 +104,6 @@ export const BOOL_CHANNELS: BoolChannelMeta[] = [
   { name: 'CANCommandLost',      label: 'CAN Cmd Lost',        kind: 'fault' },
 ];
 
-// ── Vehicle profile ─────────────────────────────────────────────────────────
 // The logger's discovery reply names the car ("UConn-EV" / "UConn-IC"). The
 // channel set differs completely between them (the IC layout is 85 channels
 // with an ECU "S8_*" block; the EV layout is the 113-channel Orion/Cascadia

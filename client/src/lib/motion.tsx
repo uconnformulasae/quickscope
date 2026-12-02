@@ -11,6 +11,9 @@ export function prefersReducedMotion(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+// React 18 has no typed `inert` prop; an empty-string attribute is passed through.
+const INERT = { inert: '' } as Record<string, string>;
+
 /**
  * Keeps a conditionally rendered overlay mounted for `exitMs` after `show`
  * turns false, so CSS can play its exit (`[data-presence="closing"] …`).
@@ -19,9 +22,6 @@ export function prefersReducedMotion(): boolean {
  * mid-exit returns straight to open. Purely visual: callers' state changes
  * and callbacks happen exactly when they did before.
  */
-// React 18 has no typed `inert` prop; an empty-string attribute is passed through.
-const INERT = { inert: '' } as Record<string, string>;
-
 export function Presence({ show, exitMs = 150, children }: { show: boolean; exitMs?: number; children: ReactNode }) {
   const cached = useRef<ReactNode>(children);
   const wasShown = useRef(show);

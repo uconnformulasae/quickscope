@@ -22,13 +22,17 @@ export function quickscopeSessionExportBaseName(displayName: string): string {
   return trimmed.replace(/\.(xrk|xrz)$/i, '') || trimmed;
 }
 
+/** `s` with runs of characters unsafe in file names turned into single
+ *  dashes and leading/trailing dashes and dots trimmed. May be empty. */
+export function sanitizeFilePart(s: string): string {
+  return s
+    .replace(/[^A-Za-z0-9._+-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^[-.]+|[-.]+$/g, '');
+}
+
 export function sanitizeExportFilePart(name: string): string {
-  return (
-    name
-      .replace(/[^A-Za-z0-9._+-]+/g, '-')
-      .replace(/-{2,}/g, '-')
-      .replace(/^[-.]+|[-.]+$/g, '') || 'export'
-  );
+  return sanitizeFilePart(name) || 'export';
 }
 
 export function quickscopeSessionExportFileBase(

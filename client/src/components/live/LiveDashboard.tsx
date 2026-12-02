@@ -1,8 +1,6 @@
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Responsive, WidthProvider, type Layout, type Layouts } from 'react-grid-layout';
 import { Pencil, X } from 'lucide-react';
-import 'react-grid-layout/css/styles.css';
-import 'react-resizable/css/styles.css';
 import { extractChannelNames } from '../../lib/formula-engine';
 import { type Snapshot } from './live-channels';
 import { GRID_COLS, usedChannels, type GridItem, type LiveLayout, type WidgetConfig } from './layout-schema';

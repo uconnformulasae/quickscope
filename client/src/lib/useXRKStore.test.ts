@@ -88,7 +88,10 @@ describe('basic state', () => {
     const { result } = setup();
     act(() => result.current.toggleChannel(1, '#f00'));
     act(() => result.current.setViewRange({ startMs: 0, endMs: 10 }));
-    act(() => result.current.setLoading(true, { stage: 'parse', percent: 50 }));
+    act(() => {
+      result.current.beginLoading();
+      result.current.setProgress({ stage: 'parse', percent: 50 });
+    });
     const session = makeSession();
     act(() => result.current.setSession(session, 'run.xrk'));
 
@@ -105,13 +108,16 @@ describe('basic state', () => {
 
   it('tracks loading, progress and errors', () => {
     const { result } = setup();
-    act(() => result.current.setLoading(true, { stage: 'upload', percent: 10 }));
+    act(() => {
+      result.current.beginLoading();
+      result.current.setProgress({ stage: 'upload', percent: 10 });
+    });
     expect(result.current.state.parseProgress).toEqual({ stage: 'upload', percent: 10 });
     act(() => result.current.setProgress({ stage: 'parse', percent: 60 }));
     expect(result.current.state.parseProgress).toEqual({ stage: 'parse', percent: 60 });
     act(() => result.current.setError('boom'));
     expect(result.current.state).toMatchObject({ isLoading: false, loadError: 'boom', parseProgress: null });
-    act(() => result.current.setLoading(true));
+    act(() => result.current.beginLoading());
     expect(result.current.state.loadError).toBeNull();
   });
 
@@ -146,11 +152,11 @@ describe('basic state', () => {
 
   it('setChannelSamples stores samples on the session and is a no-op without one', () => {
     const { result } = setup();
-    act(() => result.current.setChannelSamples(3, samples([5])));
+    act(() => result.current.setChannelSamples(3, samples([5]), result.current.getSessionGeneration()));
     expect(result.current.state.session).toBeNull();
 
     act(() => result.current.setSession(makeSession(), 'run.xrk'));
-    act(() => result.current.setChannelSamples(3, samples([5])));
+    act(() => result.current.setChannelSamples(3, samples([5]), result.current.getSessionGeneration()));
     expect(result.current.state.session?.samples.get(3)).toEqual(samples([5]));
   });
 

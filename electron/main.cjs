@@ -36,8 +36,6 @@ let backendProcess = null;
 let backendPort = null;
 let mainWindow = null;
 
-// ─── Utilities ────────────────────────────────────────────────────────────────
-
 /** Find a free TCP port on localhost. */
 function findFreePort() {
   return new Promise((resolve, reject) => {
@@ -76,8 +74,7 @@ function resolveBackendExecutable() {
 /** Poll the backend's health route until it answers as QuickScope, or the timeout elapses.
  *
  *  The port was picked a moment before the backend bound it, so another
- *  program can get there first. Any reply at all used to count as "ready";
- *  now only the backend's own answer does. */
+ *  program can get there first; only the backend's own answer counts. */
 function waitForBackend(port, timeoutMs = 30000) {
   const deadline = Date.now() + timeoutMs;
   return new Promise((resolve, reject) => {
@@ -123,8 +120,6 @@ function waitForBackend(port, timeoutMs = 30000) {
   });
 }
 
-// ─── Backend lifecycle ────────────────────────────────────────────────────────
-
 async function startBackend() {
   const exe = resolveBackendExecutable();
   if (!exe || !fs.existsSync(exe)) {
@@ -147,8 +142,9 @@ async function startBackend() {
     QUICKSCOPE_HOST: BACKEND_HOST,
     QUICKSCOPE_PORT: String(backendPort),
     QUICKSCOPE_DATA_DIR: dataDir,
-    // The backend exits when its stdin closes (see backend/entry.py). That is
-    // the only signal it gets if this process dies without running any quit
+    // The backend exits when this process goes away (see backend/entry.py:
+    // stdin EOF on POSIX, the parent process handle on Windows). That is the
+    // only signal it gets if this process dies without running any quit
     // handler: a crash, a force-kill, or a Windows logoff.
     QUICKSCOPE_EXIT_WITH_PARENT: '1',
   };
@@ -202,8 +198,6 @@ function stopBackend() {
   }
 }
 
-// ─── Renderer protocol ────────────────────────────────────────────────────────
-
 /** Serve files under RENDERER_DIR for app://quickscope/<path>; nothing else. */
 function registerAppProtocol() {
   protocol.handle(APP_SCHEME, (request) => {
@@ -218,8 +212,6 @@ function registerAppProtocol() {
     return electronNet.fetch(pathToFileURL(filePath).toString());
   });
 }
-
-// ─── Window ───────────────────────────────────────────────────────────────────
 
 const SAFE_EXTERNAL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
 
@@ -298,8 +290,6 @@ function createWindow() {
   });
 }
 
-// ─── App lifecycle ────────────────────────────────────────────────────────────
-
 app.on('before-quit', () => {
   app.isQuitting = true;
   stopBackend();
@@ -325,7 +315,6 @@ app.on('activate', () => {
 });
 
 app.whenReady().then(async () => {
-  // Standard app menu (copy/paste/DevTools/etc.)
   Menu.setApplicationMenu(Menu.buildFromTemplate(buildMenuTemplate()));
   registerAppProtocol();
 

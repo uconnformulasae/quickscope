@@ -25,6 +25,7 @@ import { GPSThumbnail } from './GPSThumbnail';
 import { ExportDialog } from './ExportDialog';
 import { formatBytes, formatRate } from '../lib/format-bytes';
 import { formatAgo } from '../lib/time-format';
+import type { Theme } from '../lib/useTheme';
 
 interface SessionBrowserProps {
   onSessionLoaded: (
@@ -36,7 +37,7 @@ interface SessionBrowserProps {
   ) => void | Promise<void>;
   onOpenSettings: () => void;
   onOpenLive: (device: AimStatus['device']) => void;
-  theme: 'dark' | 'light';
+  theme: Theme;
   onToggleTheme: () => void;
 }
 
@@ -69,6 +70,9 @@ const SOURCE_CONFIG = {
   aim_device: { icon: Radio, label: 'AiM' },
 } as const;
 
+/** The rename field's starting text; submitting it unchanged renames nothing. */
+const renameDefault = (s: LocalSession) => s.aim_session_id || pathStem(s.filename);
+
 /** Rendered height of the two-item export menu plus its gap, for choosing up/down. */
 const EXPORT_MENU_HEIGHT_PX = 80;
 
@@ -86,10 +90,9 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
   const [uploadProgress, setUploadProgress] = useState<{
     loaded: number; total: number; ratePerSec: number;
   } | null>(null);
-  const [uploadLog, setUploadLog] = useState<UploadLogEntry[]>([]);
-  const [aimPullLog, setAimPullLog] = useState<AimPullLogEntry[]>([]);
+  const [activityLog, setActivityLog] = useState<ActivityLog>({ uploads: [], aimPulls: [] });
   const [showActivityLog, setShowActivityLog] = useState(false);
-  const [activityTab, setActivityTab] = useState<'uploads' | 'aim'>('uploads');
+  const [activityTab, setActivityTab] = useState<ActivityTab>('uploads');
   const fileInputRef = useRef<HTMLInputElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
   // Enter commits and then the input's blur fires too; only the first counts.
@@ -100,7 +103,6 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
   const [exportBusyId, setExportBusyId] = useState<string | null>(null);
   const [csvExport, setCsvExport] = useState<{
     sessionId: string;
-    fileName: string;
     exportBaseName: string;
     channels: { id: number; name: string; units: string; sampleCount: number }[];
   } | null>(null);
@@ -113,6 +115,15 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
       console.error('Failed to list sessions:', e);
     } finally {
       setSessionsLoading(false);
+    }
+  }, []);
+
+  const refreshActivityLog = useCallback(async () => {
+    try {
+      const [uploads, aimPulls] = await Promise.all([fetchUploadLog(), fetchAimPullLog()]);
+      setActivityLog({ uploads, aimPulls });
+    } catch {
+      setActivityLog({ uploads: [], aimPulls: [] });
     }
   }, []);
 
@@ -148,10 +159,6 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
     document.addEventListener('mousedown', onDocumentMouseDown);
     return () => document.removeEventListener('mousedown', onDocumentMouseDown);
   }, [exportMenuSessionId]);
-
-  const handleAimPickerDownloaded = useCallback(() => {
-    refreshSessions();
-  }, [refreshSessions]);
 
   // The backend has one active session, and channel data is fetched from
   // whichever that is. Two loads in flight can pair one session's metadata
@@ -215,7 +222,6 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
       }
       setCsvExport({
         sessionId: session.id,
-        fileName: session.filename,
         exportBaseName: quickscopeSessionExportFileBase(session),
         channels,
       });
@@ -257,7 +263,7 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
     e.stopPropagation();
     renameDoneRef.current = false;
     setRenamingId(session.id);
-    setRenameValue(session.aim_session_id || pathStem(session.filename));
+    setRenameValue(renameDefault(session));
     setTimeout(() => renameInputRef.current?.select(), 0);
   }, []);
 
@@ -269,7 +275,7 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
     setRenamingId(null);
     if (!id || !value) return;
     const current = sessions.find(s => s.id === id);
-    if (current && value === (current.aim_session_id || pathStem(current.filename))) return;
+    if (current && value === renameDefault(current)) return;
     try {
       await renameSession(id, value);
       await refreshSessions();
@@ -295,9 +301,7 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
       });
       const updated = await listSessions();
       setSessions(updated);
-      const newest = info.sessionId
-        ? updated.find(s => s.id === info.sessionId)
-        : updated.find(s => s.filename === file.name);
+      const newest = updated.find(s => s.id === info.sessionId);
       if (newest) {
         await onSessionLoaded(
           info,
@@ -306,7 +310,7 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
           newest.source,
           quickscopeSessionDisplayName(newest),
         );
-      } else if (info.sessionId) {
+      } else {
         await onSessionLoaded(info, info.sessionId, file.name, 'manual_upload', pathStem(file.name));
       }
     } catch (err) {
@@ -419,19 +423,7 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
 
         <button
           onClick={async () => {
-            if (!showActivityLog) {
-              try {
-                const [uploads, aimPulls] = await Promise.all([
-                  fetchUploadLog(),
-                  fetchAimPullLog(),
-                ]);
-                setUploadLog(uploads);
-                setAimPullLog(aimPulls);
-              } catch {
-                setUploadLog([]);
-                setAimPullLog([]);
-              }
-            }
+            if (!showActivityLog) await refreshActivityLog();
             setShowActivityLog(v => !v);
           }}
           className={`flex items-center gap-1.5 h-8 px-3 rounded-lg text-[13px] font-medium transition-colors ${
@@ -448,7 +440,6 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
 
         <div className="flex-1" />
 
-        {/* Search */}
         <div className="relative">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
           <input
@@ -486,7 +477,6 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
         </button>
       </header>
 
-      {/* Error banner */}
       {error && (
         <div className="mx-4 mt-2 px-3 py-2 rounded-md text-xs bg-red-500/10 text-red-500 dark:text-red-400 border border-red-500/20">
           {error}
@@ -494,7 +484,6 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
         </div>
       )}
 
-      {/* Upload progress banner */}
       {uploadProgress && (
         <div className="mx-4 mt-2 px-3 py-2 rounded-md text-xs bg-primary/10 border border-primary/20">
           <div className="flex items-center justify-between mb-1.5">
@@ -513,135 +502,10 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
         </div>
       )}
 
-      {/* Activity log panel */}
       {showActivityLog && (
-        <div className="mx-4 mt-2 rounded-md border border-border/50 bg-card/50 overflow-hidden">
-          <div className="flex items-center justify-between px-3 py-2 border-b border-border/50">
-            <div className="flex items-center gap-2 text-xs font-medium">
-              <FileClock className="w-3.5 h-3.5 text-primary-text" />
-              Activity (server-side log)
-              <div className="flex rounded-md border border-border/50 overflow-hidden ml-2">
-                <button
-                  onClick={() => setActivityTab('uploads')}
-                  className={`px-2 py-0.5 text-[10px] ${activityTab === 'uploads' ? 'bg-primary/20 text-primary-text' : 'text-muted-foreground hover:bg-muted/50'}`}
-                >
-                  Uploads
-                </button>
-                <button
-                  onClick={() => setActivityTab('aim')}
-                  className={`px-2 py-0.5 text-[10px] ${activityTab === 'aim' ? 'bg-primary/20 text-primary-text' : 'text-muted-foreground hover:bg-muted/50'}`}
-                >
-                  AiM Pulls
-                </button>
-              </div>
-            </div>
-            <button
-              onClick={async () => {
-                try {
-                  const [uploads, aimPulls] = await Promise.all([
-                    fetchUploadLog(),
-                    fetchAimPullLog(),
-                  ]);
-                  setUploadLog(uploads);
-                  setAimPullLog(aimPulls);
-                } catch {
-                  setUploadLog([]);
-                  setAimPullLog([]);
-                }
-              }}
-              className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted/50"
-              title="Refresh"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <div className="max-h-48 overflow-y-auto">
-            {activityTab === 'uploads' ? (
-              uploadLog.length === 0 ? (
-                <p className="text-xs text-muted-foreground px-3 py-3">No uploads recorded since the backend started.</p>
-              ) : (
-                <table className="w-full text-xs">
-                  <thead className="text-muted-foreground bg-muted/30">
-                    <tr>
-                      <th className="text-left px-3 py-1.5 font-medium">When</th>
-                      <th className="text-left px-3 py-1.5 font-medium">File</th>
-                      <th className="text-right px-3 py-1.5 font-medium">Size</th>
-                      <th className="text-right px-3 py-1.5 font-medium">Time</th>
-                      <th className="text-right px-3 py-1.5 font-medium">Rate</th>
-                      <th className="text-left px-3 py-1.5 font-medium">From</th>
-                      <th className="text-left px-3 py-1.5 font-medium">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {uploadLog.map((e, i) => (
-                      <tr key={i} className="border-t border-border/30 hover:bg-muted/20">
-                        <td className="px-3 py-1.5 text-muted-foreground tabular">{formatRelativeTime(e.ts)}</td>
-                        <td className="px-3 py-1.5 font-mono truncate max-w-[200px]" title={e.filename}>{e.filename}</td>
-                        <td className="px-3 py-1.5 text-right tabular">{formatBytes(e.size)}</td>
-                        <td className="px-3 py-1.5 text-right tabular">{e.duration_s.toFixed(2)}s</td>
-                        <td className="px-3 py-1.5 text-right tabular">
-                          {e.duration_s > 0 ? formatRate(e.size / e.duration_s) : '—'}
-                        </td>
-                        <td className="px-3 py-1.5 font-mono text-muted-foreground">{e.client_ip}</td>
-                        <td className="px-3 py-1.5">
-                          <span className={
-                            e.status === 'ok'
-                              ? 'text-emerald-500 dark:text-emerald-400'
-                              : 'text-red-500 dark:text-red-400'
-                          } title={e.error}>
-                            {e.status}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )
-            ) : aimPullLog.length === 0 ? (
-              <p className="text-xs text-muted-foreground px-3 py-3">No AiM list/pull attempts recorded since the backend started.</p>
-            ) : (
-              <table className="w-full text-xs">
-                <thead className="text-muted-foreground bg-muted/30">
-                  <tr>
-                    <th className="text-left px-3 py-1.5 font-medium">When</th>
-                    <th className="text-left px-3 py-1.5 font-medium">Action</th>
-                    <th className="text-left px-3 py-1.5 font-medium">File</th>
-                    <th className="text-right px-3 py-1.5 font-medium">Size</th>
-                    <th className="text-right px-3 py-1.5 font-medium">Time</th>
-                    <th className="text-left px-3 py-1.5 font-medium">Device</th>
-                    <th className="text-left px-3 py-1.5 font-medium">Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {aimPullLog.map((e, i) => (
-                    <tr key={i} className="border-t border-border/30 hover:bg-muted/20">
-                      <td className="px-3 py-1.5 text-muted-foreground tabular">{formatRelativeTime(e.ts)}</td>
-                      <td className="px-3 py-1.5">{e.action}</td>
-                      <td className="px-3 py-1.5 font-mono truncate max-w-[160px]" title={e.filename}>
-                        {e.filename || (e.session_count != null ? `${e.session_count} sessions` : '—')}
-                      </td>
-                      <td className="px-3 py-1.5 text-right tabular">{e.size > 0 ? formatBytes(e.size) : '—'}</td>
-                      <td className="px-3 py-1.5 text-right tabular">{e.duration_s > 0 ? `${e.duration_s.toFixed(2)}s` : '—'}</td>
-                      <td className="px-3 py-1.5 font-mono text-muted-foreground">{e.device_ip || '—'}</td>
-                      <td className="px-3 py-1.5">
-                        <span className={
-                          e.status === 'ok' || e.status === 'list_ok'
-                            ? 'text-emerald-500 dark:text-emerald-400'
-                            : 'text-red-500 dark:text-red-400'
-                        } title={e.error}>
-                          {e.status}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </div>
+        <ActivityLogPanel log={activityLog} tab={activityTab} onTabChange={setActivityTab} onRefresh={refreshActivityLog} />
       )}
 
-      {/* Session list */}
       <div id="session-list-scroll" className="flex-1 overflow-y-auto px-4 py-3">
         {sessionsLoading ? (
           <div className="flex flex-col items-center justify-center h-full gap-3 text-muted-foreground">
@@ -695,14 +559,12 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
                   }}
                   className={`w-full flex items-center gap-3 px-3.5 py-2.5 first:rounded-t-xl last:rounded-b-xl text-left hover:bg-[hsl(225,35%,93%)] dark:hover:bg-muted/70 focus-visible:bg-muted/70 transition-colors group ${isLoading ? 'opacity-60' : 'cursor-pointer'}`}
                 >
-                  {/* GPS thumbnail (only for sessions with a local file) */}
                   {session.local_path ? (
                     <GPSThumbnail sessionId={session.id} size={36} />
                   ) : (
                     <div aria-hidden className="w-9 h-9 rounded-md bg-muted/50 flex-shrink-0" />
                   )}
 
-                  {/* Main info */}
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       {renamingId === session.id ? (
@@ -724,7 +586,7 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
                         />
                       ) : (
                         <span className="text-sm font-medium text-foreground truncate">
-                          {session.aim_session_id || session.filename}
+                          {quickscopeSessionDisplayName(session)}
                         </span>
                       )}
                     </div>
@@ -741,7 +603,6 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
                     </div>
                   </div>
 
-                  {/* Meta pills */}
                   <div className="hidden sm:flex items-center gap-4 flex-shrink-0 text-[13px] text-muted-foreground">
                     {session.index_status === 'pending' ? (
                       <span
@@ -762,7 +623,6 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
                     </span>
                   </div>
 
-                  {/* Actions */}
                   <div className="flex items-center gap-1 flex-shrink-0">
                     {isLoading ? (
                       <Loader2 className="w-4 h-4 text-primary-text animate-spin" />
@@ -837,7 +697,6 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
         )}
       </div>
 
-      {/* Drag overlay */}
       {isDragOver && (
         <div className="absolute inset-0 bg-primary/10 border-2 border-dashed border-primary/50 flex items-center justify-center z-10 rounded-lg">
           <div className="bg-card/90 rounded-xl px-6 py-4 text-center">
@@ -847,12 +706,11 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
         </div>
       )}
 
-      {/* AiM Session Picker */}
       <Presence show={aimPickerOpen}>
         {aimPickerOpen && (
         <AimSessionPicker
           onClose={() => setAimPickerOpen(false)}
-          onDownloaded={handleAimPickerDownloaded}
+          onDownloaded={refreshSessions}
         />
         )}
       </Presence>
@@ -862,13 +720,11 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
           key={csvExport.sessionId}
           sessionId={csvExport.sessionId}
           browserChannels={csvExport.channels}
-          fileName={csvExport.fileName}
           exportBaseName={csvExport.exportBaseName}
           onClose={() => setCsvExport(null)}
         />
       )}
 
-      {/* Footer */}
       <div className="px-4 py-2 border-t border-border/50 bg-card/30 text-xs text-muted-foreground">
         {sessionsLoading
           ? 'Loading sessions…'
@@ -878,4 +734,130 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
   );
 }
 
+type ActivityTab = 'uploads' | 'aim';
+interface ActivityLog {
+  uploads: UploadLogEntry[];
+  aimPulls: AimPullLogEntry[];
+}
 
+function ActivityLogPanel({ log, tab, onTabChange, onRefresh }: {
+  log: ActivityLog;
+  tab: ActivityTab;
+  onTabChange: (tab: ActivityTab) => void;
+  onRefresh: () => void;
+}) {
+  return (
+    <div className="mx-4 mt-2 rounded-md border border-border/50 bg-card/50 overflow-hidden">
+      <div className="flex items-center justify-between px-3 py-2 border-b border-border/50">
+        <div className="flex items-center gap-2 text-xs font-medium">
+          <FileClock className="w-3.5 h-3.5 text-primary-text" />
+          Activity (server-side log)
+          <div className="flex rounded-md border border-border/50 overflow-hidden ml-2">
+            <button
+              onClick={() => onTabChange('uploads')}
+              className={`px-2 py-0.5 text-[10px] ${tab === 'uploads' ? 'bg-primary/20 text-primary-text' : 'text-muted-foreground hover:bg-muted/50'}`}
+            >
+              Uploads
+            </button>
+            <button
+              onClick={() => onTabChange('aim')}
+              className={`px-2 py-0.5 text-[10px] ${tab === 'aim' ? 'bg-primary/20 text-primary-text' : 'text-muted-foreground hover:bg-muted/50'}`}
+            >
+              AiM Pulls
+            </button>
+          </div>
+        </div>
+        <button
+          onClick={onRefresh}
+          className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted/50"
+          title="Refresh"
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
+        </button>
+      </div>
+      <div className="max-h-48 overflow-y-auto">
+        {tab === 'uploads' ? (
+          log.uploads.length === 0 ? (
+            <p className="text-xs text-muted-foreground px-3 py-3">No uploads recorded since the backend started.</p>
+          ) : (
+            <table className="w-full text-xs">
+              <thead className="text-muted-foreground bg-muted/30">
+                <tr>
+                  <th className="text-left px-3 py-1.5 font-medium">When</th>
+                  <th className="text-left px-3 py-1.5 font-medium">File</th>
+                  <th className="text-right px-3 py-1.5 font-medium">Size</th>
+                  <th className="text-right px-3 py-1.5 font-medium">Time</th>
+                  <th className="text-right px-3 py-1.5 font-medium">Rate</th>
+                  <th className="text-left px-3 py-1.5 font-medium">From</th>
+                  <th className="text-left px-3 py-1.5 font-medium">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {log.uploads.map((e, i) => (
+                  <tr key={i} className="border-t border-border/30 hover:bg-muted/20">
+                    <td className="px-3 py-1.5 text-muted-foreground tabular">{formatRelativeTime(e.ts)}</td>
+                    <td className="px-3 py-1.5 font-mono truncate max-w-[200px]" title={e.filename}>{e.filename}</td>
+                    <td className="px-3 py-1.5 text-right tabular">{formatBytes(e.size)}</td>
+                    <td className="px-3 py-1.5 text-right tabular">{e.duration_s.toFixed(2)}s</td>
+                    <td className="px-3 py-1.5 text-right tabular">
+                      {e.duration_s > 0 ? formatRate(e.size / e.duration_s) : '—'}
+                    </td>
+                    <td className="px-3 py-1.5 font-mono text-muted-foreground">{e.client_ip}</td>
+                    <td className="px-3 py-1.5">
+                      <span className={
+                        e.status === 'ok'
+                          ? 'text-emerald-500 dark:text-emerald-400'
+                          : 'text-red-500 dark:text-red-400'
+                      } title={e.error}>
+                        {e.status}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )
+        ) : log.aimPulls.length === 0 ? (
+          <p className="text-xs text-muted-foreground px-3 py-3">No AiM list/pull attempts recorded since the backend started.</p>
+        ) : (
+          <table className="w-full text-xs">
+            <thead className="text-muted-foreground bg-muted/30">
+              <tr>
+                <th className="text-left px-3 py-1.5 font-medium">When</th>
+                <th className="text-left px-3 py-1.5 font-medium">Action</th>
+                <th className="text-left px-3 py-1.5 font-medium">File</th>
+                <th className="text-right px-3 py-1.5 font-medium">Size</th>
+                <th className="text-right px-3 py-1.5 font-medium">Time</th>
+                <th className="text-left px-3 py-1.5 font-medium">Device</th>
+                <th className="text-left px-3 py-1.5 font-medium">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {log.aimPulls.map((e, i) => (
+                <tr key={i} className="border-t border-border/30 hover:bg-muted/20">
+                  <td className="px-3 py-1.5 text-muted-foreground tabular">{formatRelativeTime(e.ts)}</td>
+                  <td className="px-3 py-1.5">{e.action}</td>
+                  <td className="px-3 py-1.5 font-mono truncate max-w-[160px]" title={e.filename}>
+                    {e.filename || (e.session_count != null ? `${e.session_count} sessions` : '—')}
+                  </td>
+                  <td className="px-3 py-1.5 text-right tabular">{e.size > 0 ? formatBytes(e.size) : '—'}</td>
+                  <td className="px-3 py-1.5 text-right tabular">{e.duration_s > 0 ? `${e.duration_s.toFixed(2)}s` : '—'}</td>
+                  <td className="px-3 py-1.5 font-mono text-muted-foreground">{e.device_ip || '—'}</td>
+                  <td className="px-3 py-1.5">
+                    <span className={
+                      e.status === 'ok' || e.status === 'list_ok'
+                        ? 'text-emerald-500 dark:text-emerald-400'
+                        : 'text-red-500 dark:text-red-400'
+                    } title={e.error}>
+                      {e.status}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}

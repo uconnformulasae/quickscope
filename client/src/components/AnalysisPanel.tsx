@@ -1,15 +1,14 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
 import type { XRKSession } from '../lib/xrk-parser';
 import type { ActiveChannel, AnalysisTab, TimeRange, DerivedChannel } from '../lib/useXRKStore';
 import type { ChannelSample } from '../lib/xrk-parser';
-import { BarChart3, Activity, ScatterChart, Timer, MapPin } from 'lucide-react';
-import { GPSMapView } from './GPSMapView';
+import { BarChart3, Activity, ScatterChart, Timer, MapPin, type LucideIcon } from 'lucide-react';
 import { StatsTab } from './analysis/StatsTab';
 import { LapAnalysisTab } from './analysis/LapAnalysisTab';
 import { HistogramTab } from './analysis/HistogramTab';
 import { XYPlotTab } from './analysis/XYPlotTab';
 import { useCursorTime, type CursorStore } from '../lib/cursorStore';
-import type { ComponentProps } from 'react';
+import type { Theme } from '../lib/useTheme';
 
 interface AnalysisPanelProps {
   session: XRKSession;
@@ -22,17 +21,18 @@ interface AnalysisPanelProps {
   xyXChannelId: number | null;
   xyYChannelId: number | null;
   onXYChannelChange: (xId: number | null, yId: number | null) => void;
-  derivedChannels?: DerivedChannel[];
-  derivedSamplesMap?: Map<number, ChannelSample[]>;
+  derivedChannels: DerivedChannel[];
+  derivedSamplesMap: Map<number, ChannelSample[]>;
   onNavigateToTime?: (timestampMs: number) => void;
-  cursorTime?: number | null;
   /** Live chart cursor; only the GPS marker subscribes to it. */
-  cursorStore?: CursorStore;
-  theme?: 'dark' | 'light';
-  selectedLaps?: number[];
-  onToggleLap?: (index: number) => void;
-  onSetSelectedLaps?: (indices: number[]) => void;
+  cursorStore: CursorStore;
+  theme: Theme;
+  selectedLaps: number[];
+  onToggleLap: (index: number) => void;
+  onSetSelectedLaps: (indices: number[]) => void;
 }
+
+const GPSMapView = lazy(() => import('./GPSMapView').then(m => ({ default: m.GPSMapView })));
 
 /** GPS map that follows the live cursor. Subscribing here, and not in the
  *  panel, keeps a mouse move over the chart from re-rendering the other tabs. */
@@ -40,7 +40,7 @@ function LiveCursorGPSMap({ cursorStore, ...rest }: { cursorStore: CursorStore }
   return <GPSMapView {...rest} cursorTime={useCursorTime(cursorStore)} />;
 }
 
-const TABS: { id: AnalysisTab; label: string; icon: any }[] = [
+const TABS: { id: AnalysisTab; label: string; icon: LucideIcon }[] = [
   { id: 'stats', label: 'Stats', icon: Activity },
   { id: 'lapanalysis', label: 'Laps', icon: Timer },
   { id: 'histogram', label: 'Histogram', icon: BarChart3 },
@@ -62,7 +62,6 @@ export function AnalysisPanel({
   derivedChannels,
   derivedSamplesMap,
   onNavigateToTime,
-  cursorTime,
   cursorStore,
   theme,
   selectedLaps,
@@ -88,7 +87,6 @@ export function AnalysisPanel({
 
   return (
     <div className="flex flex-col h-full bg-card border-l border-border overflow-hidden">
-      {/* Tab bar */}
       <div ref={barRef} className="relative flex-shrink-0 flex border-b border-border">
         {TABS.map(tab => {
           const Icon = tab.icon;
@@ -119,7 +117,6 @@ export function AnalysisPanel({
         )}
       </div>
 
-      {/* Tab content */}
       <div className="flex-1 overflow-y-auto overscroll-contain">
         <div key={analysisTab} className="qs-fade-in h-full">
         {analysisTab === 'stats' && (
@@ -160,11 +157,9 @@ export function AnalysisPanel({
           />
         )}
         {analysisTab === 'gps' && (
-          cursorStore ? (
+          <Suspense fallback={null}>
             <LiveCursorGPSMap cursorStore={cursorStore} sessionKey={session.metadata} lapMarkers={session.lapMarkers} selectedLaps={selectedLaps} />
-          ) : (
-            <GPSMapView sessionKey={session.metadata} cursorTime={cursorTime} lapMarkers={session.lapMarkers} selectedLaps={selectedLaps} />
-          )
+          </Suspense>
         )}
         </div>
       </div>
