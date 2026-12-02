@@ -68,6 +68,24 @@ function strokeTrace(dc: DrawContext, ds: ChannelSample[], valToY: (v: number) =
   ctx.stroke();
 }
 
+/** Pad [min, max] by 8% and ease the range stored under `key` toward it, so
+ *  the axis glides instead of jumping. Asks for another frame until it lands. */
+function smoothRange(dc: DrawContext, key: string, min: number, max: number): [number, number] {
+  const pad = (max - min) * 0.08 || 0.5;
+  const targetMin = min - pad;
+  const targetMax = max + pad;
+  const prev = dc.smoothedYRanges.get(key);
+  const range: [number, number] = prev
+    ? [prev[0] + (targetMin - prev[0]) * LERP_RATE, prev[1] + (targetMax - prev[1]) * LERP_RATE]
+    : [targetMin, targetMax];
+  dc.smoothedYRanges.set(key, range);
+  const span = Math.abs(targetMax - targetMin) || 1;
+  if (Math.abs(range[0] - targetMin) / span > 0.001 || Math.abs(range[1] - targetMax) / span > 0.001) {
+    dc.needsDrawRef.current = true;
+  }
+  return range;
+}
+
 /** Compute smoothed Y-range for overlay mode shared axes */
 export function computeOverlayYRanges(dc: DrawContext): void {
   if (dc.chartMode !== 'overlay') return;
@@ -87,25 +105,7 @@ export function computeOverlayYRanges(dc: DrawContext): void {
     }
   }
   for (const [units, { min, max }] of unitMinMax) {
-    const pad = (max - min) * 0.08 || 0.5;
-    const targetMin = min - pad;
-    const targetMax = max + pad;
-    const key = `overlay:${units}`;
-    const prev = dc.smoothedYRanges.get(key);
-    let sMin: number, sMax: number;
-    if (prev) {
-      sMin = prev[0] + (targetMin - prev[0]) * LERP_RATE;
-      sMax = prev[1] + (targetMax - prev[1]) * LERP_RATE;
-    } else {
-      sMin = targetMin;
-      sMax = targetMax;
-    }
-    dc.smoothedYRanges.set(key, [sMin, sMax]);
-    dc.sharedYRanges.set(units, [sMin, sMax]);
-    const span = Math.abs(targetMax - targetMin) || 1;
-    if (Math.abs(sMin - targetMin) / span > 0.001 || Math.abs(sMax - targetMax) / span > 0.001) {
-      dc.needsDrawRef.current = true;
-    }
+    dc.sharedYRanges.set(units, smoothRange(dc, `overlay:${units}`, min, max));
   }
 }
 
@@ -118,25 +118,7 @@ function computeStripYRange(
 
   let [tMin, tMax] = channelValueRange(dc, strip.channelId, allSamples);
   if (!isFinite(tMin)) { tMin = 0; tMax = 1; }
-  const yPad = (tMax - tMin) * 0.08 || 0.5;
-  const targetMin = tMin - yPad;
-  const targetMax = tMax + yPad;
-  const key = `ch:${strip.channelId}`;
-  const prev = dc.smoothedYRanges.get(key);
-  let yMin: number, yMax: number;
-  if (prev) {
-    yMin = prev[0] + (targetMin - prev[0]) * LERP_RATE;
-    yMax = prev[1] + (targetMax - prev[1]) * LERP_RATE;
-  } else {
-    yMin = targetMin;
-    yMax = targetMax;
-  }
-  dc.smoothedYRanges.set(key, [yMin, yMax]);
-  const span = Math.abs(targetMax - targetMin) || 1;
-  if (Math.abs(yMin - targetMin) / span > 0.001 || Math.abs(yMax - targetMax) / span > 0.001) {
-    dc.needsDrawRef.current = true;
-  }
-  return [yMin, yMax];
+  return smoothRange(dc, `ch:${strip.channelId}`, tMin, tMax);
 }
 
 /** Draw all strip content: grid, traces, min/max markers, y-axes, labels */
