@@ -818,9 +818,9 @@ class AimLiveClient:
     async def _autorespond_drain(
         self,
         *,
-        idle_s: float = 0.4,
-        overall_timeout: float = 5.0,
-        label: str = "drain",
+        idle_s: float,
+        overall_timeout: float,
+        label: str,
         respond_stcp_control: bool = True,
     ) -> None:
         """Read and auto-ack server frames until the stream goes idle."""

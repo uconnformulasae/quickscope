@@ -322,7 +322,6 @@ async def list_aim_sessions():
     device = await _find_device(trust_cache=True)
     device_ip = device["ip"] if device else ""
 
-    sessions = []
     try:
         hub = get_aim_primary_hub()
         sessions = await hub.list_sessions(device_ip or None)

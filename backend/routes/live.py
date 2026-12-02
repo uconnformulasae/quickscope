@@ -1,7 +1,7 @@
 """Live-data WebSocket endpoint.
 
-Wraps the shared primary ``AimLiveClient`` (same TCP as session list). One WebSocket
-client at a time; log download uses a separate TCP via ``aim_connector``.
+Wraps the shared primary ``AimLiveClient``, the same TCP that lists and downloads
+sessions (``aim_primary_hub``). One WebSocket client at a time.
 """
 
 from __future__ import annotations
