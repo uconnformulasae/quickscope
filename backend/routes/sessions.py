@@ -443,7 +443,7 @@ def _pull_lock() -> asyncio.Lock:
 
 
 async def _run_pull(hub, filenames: list[str], batch: "_PullBatch", device_ip: str) -> dict:  # noqa: ANN001
-    aim_pull_progress.begin_pull(filenames)
+    aim_pull_progress.begin_pull()
     try:
         try:
             primary = await hub.download_sessions(
