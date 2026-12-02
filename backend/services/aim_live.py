@@ -780,10 +780,10 @@ class AimLiveClient:
             )
             raise TimeoutError(f"enumeration pass 0x{sub_cmd:08x} did not receive device blob")
 
-    async def _ingest_stcp_control_frame(self, frame: Frame) -> bool:
+    def _ingest_stcp_control_frame(self, frame: Frame) -> bool:
         """Consume a Q/I/E/4B control frame during handshake drains without
-        acking it (`_autorespond_drain(respond_stcp_control=False)` -- setup
-        STNCs, aux enum pass, pre/post-poll sync). Steady-state polling uses
+        acking it (`_autorespond_drain(respond_stcp_control=False)`: the setup
+        STNCs and the aux enum pass). Steady-state polling uses
         `_reader_loop`/`_pay_micro_if_owed` instead; this is handshake-only.
         """
         if frame.cmd != b"STCP":
@@ -831,7 +831,7 @@ class AimLiveClient:
                 continue
             pl = frame.payload
             if not respond_stcp_control:
-                if await self._ingest_stcp_control_frame(frame):
+                if self._ingest_stcp_control_frame(frame):
                     continue
                 if is_layout_blob(pl):
                     self._ingest_channel_layout(pl, phase=label)
@@ -869,10 +869,11 @@ class AimLiveClient:
                 return frame
 
     def _log_rx_frame(self, frame: Frame, *, phase: str) -> None:
+        if self._handshake_done:
+            return
         summary = _describe_frame(frame)
-        if not self._handshake_done:
-            logger.debug("AiM live RX [%s]: %s", phase, summary)
-            self._emit_trace("rx", phase=phase, summary=summary)
+        logger.debug("AiM live RX [%s]: %s", phase, summary)
+        self._emit_trace("rx", phase=phase, summary=summary)
 
     async def _read_one_frame(self) -> Frame:
         assert self._reader is not None
