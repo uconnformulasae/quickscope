@@ -120,6 +120,27 @@ describe('TelemetryChart delta cursor drag', () => {
   });
 });
 
+describe('TelemetryChart touch', () => {
+  const touches = (x: number) => [{ clientX: x, clientY: 50 }];
+  function timeAt(x: number) { return ((x - 60) / (1000 - 60 - 12)) * 10; }
+  const tap = (canvas: HTMLElement, x: number) => {
+    fireEvent.touchStart(canvas, { touches: touches(x) });
+    fireEvent.touchEnd(canvas, { touches: [], changedTouches: touches(x) });
+  };
+
+  it('places cursor B with a tap in delta mode, as a click does', () => {
+    fakeLayout({ width: 1000, height: 300 });
+    renderChart();
+    fireEvent.click(screen.getByTestId('delta-toggle'));
+    const canvas = screen.getByTestId('telemetry-canvas');
+
+    tap(canvas, 300);
+    tap(canvas, 600);
+    expect(Number(canvas.dataset.cursorA)).toBeCloseTo(timeAt(300), 2);
+    expect(Number(canvas.dataset.cursorB)).toBeCloseTo(timeAt(600), 2);
+  });
+});
+
 describe('TelemetryChart delta readout', () => {
   const at = (x: number) => ({ clientX: x, clientY: 50, button: 0 });
   const place = (canvas: HTMLElement, x: number) => {

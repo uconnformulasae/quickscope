@@ -654,6 +654,26 @@ export function TelemetryChart({
     }
   }, [sessionDuration, getEffectiveXRange, xToTime, emitViewRange, leftMargin, rightMargin, onCursorTimeChange, moveDraggedCursor, cursorAtX, labelChannelsAt]);
 
+  /** Place a cursor where the user clicked or tapped. In delta mode the first
+   *  goes to A and later ones move B (shift moves A); otherwise it is the cursor. */
+  const placeCursorAt = useCallback((t: number, shift: boolean) => {
+    if (deltaModeRef.current && !shift && cursorXRef.current !== null) {
+      cursor2XRef.current = t;
+    } else {
+      cursorXRef.current = t;
+      // Publish the placed cursor right away (GPS marker, etc.) instead
+      // of waiting on the hover throttle, and remember it for mouse leave.
+      clickedXRef.current = t;
+      if (cursorEmitTimer.current) {
+        clearTimeout(cursorEmitTimer.current);
+        cursorEmitTimer.current = null;
+      }
+      onCursorTimeChange?.(t);
+    }
+    syncCursorAttrs();
+    requestDraw();
+  }, [onCursorTimeChange, syncCursorAttrs]);
+
   const handleMouseUp = useCallback((e: React.MouseEvent) => {
     if (dragCursorRef.current) {
       // End of a cursor drag — never a click/re-place.
@@ -676,40 +696,11 @@ export function TelemetryChart({
         // This was a click, not a drag
         const plotW = canvasSizeRef.current.w - leftMargin - rightMargin;
         const xRange = getEffectiveXRange();
-        const t = clamp(xToTime(mouseX, xRange, plotW), xRange[0], xRange[1]);
-
-        let placedA = true;
-        if (deltaModeRef.current) {
-          if (e.shiftKey) {
-            // Shift+Click → move cursor A
-            cursorXRef.current = t;
-          } else if (cursorXRef.current === null) {
-            // First click in delta → set cursor A
-            cursorXRef.current = t;
-          } else {
-            // Subsequent clicks → set/move cursor B
-            cursor2XRef.current = t;
-            placedA = false;
-          }
-        } else {
-          cursorXRef.current = t;
-        }
-        if (placedA) {
-          // Publish the placed cursor right away (GPS marker, etc.) instead
-          // of waiting on the hover throttle, and remember it for mouse leave.
-          clickedXRef.current = t;
-          if (cursorEmitTimer.current) {
-            clearTimeout(cursorEmitTimer.current);
-            cursorEmitTimer.current = null;
-          }
-          onCursorTimeChange?.(t);
-        }
-        syncCursorAttrs();
-        requestDraw();
+        placeCursorAt(clamp(xToTime(mouseX, xRange, plotW), xRange[0], xRange[1]), e.shiftKey);
       }
     }
     dragStartRef.current = null;
-  }, [getEffectiveXRange, xToTime, leftMargin, rightMargin, onCursorTimeChange, syncCursorAttrs]);
+  }, [getEffectiveXRange, xToTime, leftMargin, rightMargin, onCursorTimeChange, placeCursorAt]);
 
   const handleMouseLeave = useCallback(() => {
     isDraggingRef.current = false;
@@ -856,11 +847,7 @@ export function TelemetryChart({
           // Tap → place cursor
           const plotW = canvasSizeRef.current.w - leftMargin - rightMargin;
           const xRange = getEffectiveXRange();
-          const t = clamp(xToTime(endX, xRange, plotW), xRange[0], xRange[1]);
-          cursorXRef.current = t;
-          if (onCursorTimeChange) onCursorTimeChange(t);
-          syncCursorAttrs();
-          requestDraw();
+          placeCursorAt(clamp(xToTime(endX, xRange, plotW), xRange[0], xRange[1]), e.shiftKey);
         }
       }
       touchStartRef.current = null;
@@ -877,7 +864,7 @@ export function TelemetryChart({
         xRange: [...getEffectiveXRange()] as [number, number],
       };
     }
-  }, [getEffectiveXRange, xToTime, onCursorTimeChange, leftMargin, rightMargin, syncCursorAttrs]);
+  }, [getEffectiveXRange, xToTime, onCursorTimeChange, leftMargin, rightMargin, placeCursorAt]);
 
   // ─── Reset zoom from toolbar ──────────────────────────────────────────
   const resetZoom = useCallback(() => {
