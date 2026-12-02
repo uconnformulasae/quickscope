@@ -62,7 +62,7 @@ All endpoints prefixed with `/api/`. The backend keeps one *active* session (the
 
 GPS timecodes are session time, the same clock as every other channel: libxrk's wall-clock GPS timecodes are rebased once at parse time (`parsers/libxrk_fixup.py`), and `/api/gps` and GPS lap detection return them as-is, so the map cursor and GPS-detected laps line up with the chart even when GPS gets its first fix late.
 
-**Local only:** `origins.LocalOnlyMiddleware` rejects any request whose `Host` is not this machine or whose `Origin` is not the local UI. Set `QUICKSCOPE_ALLOWED_HOSTS` (comma-separated hostnames/IPs) to serve other machines.
+**Local only:** `origins.LocalOnlyMiddleware` rejects any request whose `Host` is not this machine or whose `Origin` is not the local UI. `Origin: null` is deliberately not trusted. Set `QUICKSCOPE_ALLOWED_HOSTS` (comma-separated hostnames/IPs) to serve other machines.
 
 ## Frontend key patterns
 
@@ -190,6 +190,13 @@ npm run build
 - GPS data quality depends on GPS fix; primary DLL path uses AiM's GPS computations, fallback libxrk derives lat/lon from ECEF
 - Derived channels recompute from scratch each time (no incremental updates)
 - Export CSV interpolates all channels to the highest-rate channel's timebase, which can produce very large files
+
+## Gotchas
+
+- `sessions.json` `local_path` values can be stale absolute paths from another OS. Find session files through `session_store.resolve_session_path` (or `repair_session_path`, which also rewrites the stale index entry), never by reading `local_path`.
+- AiM file dates are US month/day. `state.parse_recorded_at` is month-first by default and day-first only for device timestamps (`day_first=True`). Don't flip the default.
+- CAN-decoded `Torque_Feedback` and `LVCU_Torque_Req` wrap to ~6553 (uint16/10) when negative (regen); use `Torque_Command`, `MCU_DC_Current` or `Pack_Current` for the regen sign. `Motor_Temp` is ×10 (275 = 27.5 °C).
+- `docs/protocol/captures/parse_aim_stream.py` mislabels client and device frames in the Live 2 captures; `docs/protocol/captures/analysis/lib_frames.py` has the corrected logic.
 
 ## Style conventions
 

@@ -7,8 +7,6 @@
 | [aim-device.md](aim-device.md) | Contributors & operators | AiM WiFi connectivity, TCP model, logs, troubleshooting |
 | [protocol/README.md](protocol/README.md) | Protocol work | Reverse-engineered AiM wire format, captures, test workflow |
 
-Historical feature design notes from agent sessions live under [archive/planning/](archive/planning/) and are not kept in sync with the app.
-
 ## Backend layout (high level)
 
 ```
