@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import type { XRKSession } from '../lib/xrk-parser';
 import type { ActiveChannel, AnalysisTab, TimeRange, DerivedChannel } from '../lib/useXRKStore';
 import type { ChannelSample } from '../lib/xrk-parser';
-import { BarChart3, Activity, ScatterChart, Timer, MapPin } from 'lucide-react';
+import { BarChart3, Activity, ScatterChart, Timer, MapPin, type LucideIcon } from 'lucide-react';
 import { GPSMapView } from './GPSMapView';
 import { StatsTab } from './analysis/StatsTab';
 import { LapAnalysisTab } from './analysis/LapAnalysisTab';
@@ -23,16 +23,15 @@ interface AnalysisPanelProps {
   xyXChannelId: number | null;
   xyYChannelId: number | null;
   onXYChannelChange: (xId: number | null, yId: number | null) => void;
-  derivedChannels?: DerivedChannel[];
-  derivedSamplesMap?: Map<number, ChannelSample[]>;
+  derivedChannels: DerivedChannel[];
+  derivedSamplesMap: Map<number, ChannelSample[]>;
   onNavigateToTime?: (timestampMs: number) => void;
-  cursorTime?: number | null;
   /** Live chart cursor; only the GPS marker subscribes to it. */
-  cursorStore?: CursorStore;
-  theme?: Theme;
-  selectedLaps?: number[];
-  onToggleLap?: (index: number) => void;
-  onSetSelectedLaps?: (indices: number[]) => void;
+  cursorStore: CursorStore;
+  theme: Theme;
+  selectedLaps: number[];
+  onToggleLap: (index: number) => void;
+  onSetSelectedLaps: (indices: number[]) => void;
 }
 
 /** GPS map that follows the live cursor. Subscribing here, and not in the
@@ -41,7 +40,7 @@ function LiveCursorGPSMap({ cursorStore, ...rest }: { cursorStore: CursorStore }
   return <GPSMapView {...rest} cursorTime={useCursorTime(cursorStore)} />;
 }
 
-const TABS: { id: AnalysisTab; label: string; icon: any }[] = [
+const TABS: { id: AnalysisTab; label: string; icon: LucideIcon }[] = [
   { id: 'stats', label: 'Stats', icon: Activity },
   { id: 'lapanalysis', label: 'Laps', icon: Timer },
   { id: 'histogram', label: 'Histogram', icon: BarChart3 },
@@ -63,7 +62,6 @@ export function AnalysisPanel({
   derivedChannels,
   derivedSamplesMap,
   onNavigateToTime,
-  cursorTime,
   cursorStore,
   theme,
   selectedLaps,
@@ -161,11 +159,7 @@ export function AnalysisPanel({
           />
         )}
         {analysisTab === 'gps' && (
-          cursorStore ? (
-            <LiveCursorGPSMap cursorStore={cursorStore} sessionKey={session.metadata} lapMarkers={session.lapMarkers} selectedLaps={selectedLaps} />
-          ) : (
-            <GPSMapView sessionKey={session.metadata} cursorTime={cursorTime} lapMarkers={session.lapMarkers} selectedLaps={selectedLaps} />
-          )
+          <LiveCursorGPSMap cursorStore={cursorStore} sessionKey={session.metadata} lapMarkers={session.lapMarkers} selectedLaps={selectedLaps} />
         )}
         </div>
       </div>

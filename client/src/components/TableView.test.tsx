@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TableView } from './TableView';
 import { AnalysisPanel } from './AnalysisPanel';
 import { makeChannel, makeSamples, makeSession } from '../test-fixtures';
+import { createCursorStore } from '../lib/cursorStore';
 
 beforeEach(() => {
   // jsdom has no layout; give the scroll container a size so the virtualizer renders rows.
@@ -116,6 +117,13 @@ describe('AnalysisPanel', () => {
     xyXChannelId: null,
     xyYChannelId: null,
     onXYChannelChange: () => {},
+    derivedChannels: [],
+    derivedSamplesMap: new Map(),
+    cursorStore: createCursorStore(),
+    theme: 'dark' as const,
+    selectedLaps: [],
+    onToggleLap: () => {},
+    onSetSelectedLaps: () => {},
   };
 
   it('renders the stats tab and switches tabs', () => {
