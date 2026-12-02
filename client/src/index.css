@@ -265,7 +265,7 @@
 }
 
 /* =========================================================
-   Motion layer — see docs/superpowers/specs/2026-11-01-ui-motion-polish-design.md
+   Motion layer
    Critically damped feel, no overshoot; exits ~70% of enters.
    Never applied to live data values or chart interaction.
    ========================================================= */

@@ -72,8 +72,6 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 
 Docker always uses the **libxrk** parser (`QUICKSCOPE_PARSER=libxrk`). The AiM DLL cannot run inside Linux containers. For DLL testing on Windows, use the native start scripts below.
 
-CI uses the same backend image for libxrk regression. Parser fixture downloads require a one-time `fixtures-v1` release — see [docs/CI.md](docs/CI.md).
-
 **Parser flags** (native start scripts, optional):
 
 ```bash
@@ -168,33 +166,4 @@ The connection uses the AiM binary TCP protocol (port 2000) with UDP discovery (
 
 ## Project Structure
 
-```
-backend/
-  main.py                  # FastAPI app -- session management + analysis endpoints
-  services/
-    session_store.py       # JSON-backed local session index
-    settings_store.py      # Persistent settings
-    aim_connector.py       # AiM device protocol (UDP discovery + TCP session list/download)
-    aim_download_trace.py  # JSONL download traces for debugging truncated pulls
-
-docs/protocol/             # Reverse-engineered AiM WiFi protocol notes + Wireshark analysis
-
-client/src/
-  App.tsx                  # Root -- view routing (session browser vs analysis)
-  lib/
-    api.ts                 # Backend API client
-    useXRKStore.ts         # React state management
-    xrk-parser.ts          # Types, downsampling, formatting helpers
-    formula-engine.ts      # Derived channel expression evaluator
-  components/
-    SessionBrowser.tsx     # Session list, sync, upload, AiM pull
-    TelemetryChart.tsx     # Canvas chart engine
-    ChannelSidebar.tsx     # Channel picker
-    AnalysisPanel.tsx      # Stats, laps, histogram, XY plot, GPS tabs
-    AimSessionPicker.tsx   # AiM device session browser/downloader
-    SettingsDialog.tsx     # AiM device configuration
-    SessionHeader.tsx      # Top bar with metadata and controls
-    DerivedChannelDialog.tsx  # Formula/JS expression editor
-    ExportDialog.tsx       # CSV export channel selector
-    GPSMapView.tsx         # Leaflet map with speed-colored track
-```
+See the folder map in [AGENT.md](AGENT.md#folder-map).

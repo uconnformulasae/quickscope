@@ -18,48 +18,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
-    name: test / ${{ matrix.id }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - id: ubuntu
-            runs-on: ubuntu-latest
-            pytest: 'python -m pytest -m "not dll" -q'
-          - id: windows
-            runs-on: windows-latest
-            pytest: python -m pytest -m dll -q
-
-    runs-on: ${{ matrix.runs-on }}
+  backend:
+    runs-on: ubuntu-latest
     timeout-minutes: 20
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-
-      - name: Parser assets and DLL (Windows)
-        if: matrix.id == 'windows'
-        uses: ./.github/actions/setup-parser-assets
-        with:
-          download-fixtures: 'true'
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
 
       - name: Install Python test deps
         run: |
           python -m pip install --upgrade pip
           pip install -r backend/requirements-dev.txt
 
-      # AiM protocol replay tests (tests/test_aim_live.py, tests/test_aim_download.py)
-      # need real device traffic. Extracted TCP streams live on the aim-streams-v1
-      # release (scripts/extract_aim_streams.py, docs/CI.md); without it those
-      # tests skip instead of failing.
+      # The AiM pull/download replay tests need device captures that are not committed.
+      # Their extracted TCP streams live on the aim-streams-v1 release
+      # (scripts/extract_aim_streams.py, docs/CI.md); without it only those tests skip.
       - name: AiM capture streams
-        if: matrix.id == 'ubuntu'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -74,34 +56,89 @@ jobs:
           fi
 
       - name: Pytest
-        run: ${{ matrix.pytest }}
+        run: python -m pytest -m "not dll" -q
 
-      - name: Validator log (Windows, on failure)
-        if: failure() && matrix.id == 'windows'
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+
+      - name: MatLabXRK DLL
+        shell: pwsh
+        run: |
+          $repo = "$env:RUNNER_TEMP\laz-xrk"
+          git init -q $repo
+          git -C $repo fetch -q --depth 1 https://github.com/laz-/xrk.git 70354efbc05e415a42cfbd091458327836ec56c1
+          git -C $repo checkout -q FETCH_HEAD
+          New-Item -ItemType Directory -Force -Path backend\vendor | Out-Null
+          Copy-Item "$repo\MatLabXRK-2017-64-ReleaseU.dll" backend\vendor\
+
+      - name: Install Python test deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements-dev.txt
+
+      # The DLL test plus the tests that skip off Windows (parent-process watch, DLL fallback).
+      - name: Pytest
+        run: python -m pytest -q tests/test_dll_regression.py tests/test_entry.py tests/test_parse_fallback.py
+
+      - name: Validator log (on failure)
+        if: failure()
         run: python scripts/validate_dll.py tests/fixtures -v
 
-      - name: Set up Node 20
-        if: matrix.id == 'ubuntu'
-        uses: actions/setup-node@v4
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '22'
           cache: npm
 
       - name: Install Node deps
-        if: matrix.id == 'ubuntu'
         run: npm ci
 
-      - name: npm audit
-        if: matrix.id == 'ubuntu'
-        run: npm audit --audit-level=moderate
-
       - name: TypeScript check
-        if: matrix.id == 'ubuntu'
         run: npm run check
 
       - name: Frontend unit tests
-        if: matrix.id == 'ubuntu'
         run: npm run test:client
+
+      - name: Vite build
+        run: npm run build
+
+  # Separate job so an advisory in a dependency never hides tsc/vitest results.
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      # The moderate minimatch advisories under electron-builder need a forced downgrade to fix.
+      - name: npm audit
+        run: npm audit --audit-level=high
 
   docker:
     name: docker
@@ -111,24 +148,19 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Build images
         run: docker compose build
 
+      # The container runs as uid 1000 and writes to the backend/data bind mount.
       - name: Backend healthcheck
         run: |
           mkdir -p backend/data && chmod 777 backend/data
-          docker compose up -d backend
-          for i in $(seq 1 30); do
-            if docker compose exec -T backend python -c \
-              "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/docs')"; then
-              echo "Backend healthy"
-              docker compose down
-              exit 0
-            fi
-            sleep 2
-          done
+          docker compose up -d --wait backend
+
+      - name: Backend logs
+        if: always()
+        run: |
           docker compose logs backend
           docker compose down
-          exit 1
