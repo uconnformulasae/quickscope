@@ -41,7 +41,7 @@ def test_libxrk_parses_fixture_sanity(libxrk_env: None):
         pytest.skip("No .xrk/.xrz in tests/fixtures (add locally or run CI fixture download)")
 
     log = parse_xrk(xrk)
-    info = extract_session_info(log, xrk.name)
+    info = extract_session_info(log)
 
     assert len(info["channels"]) >= _MIN_CHANNEL_COUNT
     assert info["durationMs"] >= _MIN_DURATION_MS

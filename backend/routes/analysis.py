@@ -128,7 +128,7 @@ async def upload_file(
             raise HTTPException(400, "Not a valid XRK/XRZ file")
         raise HTTPException(500, "Failed to parse file")
 
-    info = await asyncio.to_thread(extract_session_info, log, filename)
+    info = await asyncio.to_thread(extract_session_info, log)
     meta = info["metadata"]
 
     fields = dict(

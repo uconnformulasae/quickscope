@@ -126,7 +126,7 @@ def test_aim_pull_downloads_indexes_and_logs(
     monkeypatch.setattr("services.aim_pull_indexer.parse_file", _fake_parse)
     monkeypatch.setattr(
         "services.aim_pull_indexer.extract_session_info",
-        lambda log, filename: {
+        lambda log: {
             "metadata": {},
             "durationMs": 0,
             "lapCount": 0,

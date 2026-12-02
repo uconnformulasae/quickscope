@@ -72,7 +72,7 @@ async def load_session(session_id: str):
         session_cache.set_active(session_id)
         state.filename = entry["filename"]
 
-    info = await asyncio.to_thread(extract_session_info, log, entry["filename"])
+    info = await asyncio.to_thread(extract_session_info, log)
     if entry.get("source") == "aim_device" and entry.get("recorded_at"):
         info = apply_stored_recorded_at(info, entry["recorded_at"])
     return info

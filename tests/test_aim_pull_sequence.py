@@ -29,7 +29,7 @@ def pull_env(tmp_path, monkeypatch, fake_keepalive):
     )
     monkeypatch.setattr(
         "services.aim_pull_indexer.extract_session_info",
-        lambda log, filename: {"metadata": {}, "durationMs": 0, "lapCount": 0},
+        lambda log: {"metadata": {}, "durationMs": 0, "lapCount": 0},
     )
     monkeypatch.setattr("services.aim_pull_indexer.parse_file", lambda path, *a, **k: object())
 

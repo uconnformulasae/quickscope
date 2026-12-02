@@ -83,7 +83,7 @@ def _setup_pull_mocks(
     monkeypatch.setattr("services.aim_pull_indexer.parse_file", _fake_parse)
     monkeypatch.setattr(
         "services.aim_pull_indexer.extract_session_info",
-        lambda log, filename: {
+        lambda log: {
             "metadata": {
                 "vehicle": "V",
                 "driver": "D",

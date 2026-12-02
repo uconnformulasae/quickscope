@@ -170,27 +170,27 @@ def test_session_info_duration_ignores_gps_and_sentinel_timestamps():
             "Weird": ([0, 50_000_000], [0.0, 1.0], ""),  # > 10 h, treated as bogus
         }
     )
-    info = extract_session_info(log, "x.xrk")
+    info = extract_session_info(log)
     assert info["durationMs"] == 2000
 
 
 def test_session_info_sample_rate_and_counts():
     ts = list(range(0, 1001, 10))  # 101 samples over 1 s
     log = make_log({"RPM": (ts, [1.0] * len(ts), "rpm")})
-    ch = extract_session_info(log, "x.xrk")["channels"][0]
+    ch = extract_session_info(log)["channels"][0]
     assert ch["sampleCount"] == 101
     assert ch["sampleRateHz"] == pytest.approx(100.0)
 
 
 def test_session_info_handles_empty_and_single_sample_channels():
     log = make_log({"One": ([5], [1.0], ""), "Empty": ([], [], "")})
-    info = extract_session_info(log, "x.xrk")
+    info = extract_session_info(log)
     assert {c["name"]: c["sampleRateHz"] for c in info["channels"]} == {"One": 0, "Empty": 0}
 
 
 def test_session_info_with_missing_metadata_and_no_laps():
     log = make_log({"RPM": ([0, 10], [1.0, 2.0], "")}, metadata={"Vehicle": "Car"})
-    info = extract_session_info(log, "x.xrk")
+    info = extract_session_info(log)
     assert info["metadata"]["vehicle"] == "Car"
     assert info["metadata"]["driver"] == ""
     assert info["lapCount"] == 0
@@ -199,7 +199,7 @@ def test_session_info_with_missing_metadata_and_no_laps():
 
 def test_session_info_channels_sorted_and_colored():
     log = make_log({n: ([0, 1], [0.0, 1.0], "") for n in ("b", "a", "c")})
-    info = extract_session_info(log, "x.xrk")
+    info = extract_session_info(log)
     assert [c["name"] for c in info["channels"]] == ["a", "b", "c"]
     assert [c["index"] for c in info["channels"]] == [0, 1, 2]
     assert all(c["color"].startswith("#") for c in info["channels"])

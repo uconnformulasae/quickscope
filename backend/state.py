@@ -151,7 +151,7 @@ def parse_file(file_path: str | Path, priority: int | None = None):
     return parse_xrk(file_path, priority=priority)
 
 
-def extract_session_info(log, filename: str) -> dict:
+def extract_session_info(log) -> dict:
     meta = log.metadata or {}
     metadata = {
         "vehicle": meta.get("Vehicle", ""),

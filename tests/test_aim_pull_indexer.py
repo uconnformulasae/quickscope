@@ -43,7 +43,7 @@ def fake_parser(monkeypatch):
         return object()
 
     monkeypatch.setattr(aim_pull_indexer, "parse_file", _parse)
-    monkeypatch.setattr(aim_pull_indexer, "extract_session_info", lambda log, filename: _INFO)
+    monkeypatch.setattr(aim_pull_indexer, "extract_session_info", lambda log: _INFO)
     monkeypatch.setattr(aim_pull_indexer.gps_preview, "warm_from_log", lambda *a, **k: None)
     return calls
 
