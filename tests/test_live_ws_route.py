@@ -130,8 +130,8 @@ class _BrokenIdentityClient(_FakeLiveClient):
 
 
 def test_live_ws_releases_the_hub_when_setup_fails_after_acquire(api_client):
-    """The release used to sit in a `finally` that only began 140 lines after
-    the acquire, so a failure in between wedged the hub lock forever."""
+    """A failure between acquiring the hub and streaming must still release
+    it, or the hub lock is wedged for good."""
     hub = _RecordingHub(_BrokenIdentityClient())
     with patch("routes.live.get_aim_primary_hub", return_value=hub):
         try:
@@ -149,8 +149,8 @@ class _DroppingLiveClient(_FakeLiveClient):
 
 
 def test_live_ws_delivers_the_device_drop_error_before_closing(api_client, monkeypatch):
-    """The pump's error frame used to be cancelled along with the sender, so
-    the browser only saw a bare socket close."""
+    """The pump's error frame must reach the browser before the socket
+    closes, not be cancelled along with the sender."""
     from starlette.websockets import WebSocket
 
     # A real network send yields to the event loop; the test client's doesn't,

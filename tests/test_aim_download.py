@@ -138,16 +138,14 @@ def test_prompt_next_batch_sends_progress_ack_at_exact_batch_boundary():
 
 
 def test_prompt_next_batch_acks_boundary_not_overshoot():
-    # Arrange: one large recv() carried the contiguous prefix past the boundary.
+    # One large recv() carried the contiguous prefix past the boundary.
     sock = _RecordingSocket()
     overshoot = _BATCH_PAYLOAD_BYTES + 32_744
 
-    # Act
     acked, sent = _prompt_next_batch(
         sock, extracted_size=overshoot, acked_through=0, trace=None
     )
 
-    # Assert
     assert (acked, sent) == (_BATCH_PAYLOAD_BYTES, 1)
     assert [_ack_payload_bytes(item) for item in sock.sent] == [_BATCH_PAYLOAD_BYTES]
 
@@ -332,8 +330,7 @@ class _FixedChunkReplaySocket:
 
 @pytest.mark.parametrize("chunk_size", [536, 1072])
 def test_receive_file_data_incremental_matches_legacy_reassembly(chunk_size):
-    """Regression test for the incremental reassembler (perf fix): feed a
-    synthetic multi-batch STCP file stream through `_receive_file_data()` in
+    """Feed a synthetic multi-batch STCP file stream through `_receive_file_data()` in
     small chunks whose boundaries don't line up with frame boundaries, and
     check the result is byte-identical to the file the blocks encode.
     """
@@ -386,16 +383,14 @@ def test_receive_file_data_replays_wireshark_a0116_server_stream():
 
 
 def test_receive_file_data_ignores_blocks_after_file_complete():
-    # Arrange: one read carries the whole file *and* a following offset-0 block
+    # One read carries the whole file *and* a following offset-0 block
     # (RS3 asks for the session list on the same TCP right after the download).
     file = b"F" * 1000
     trailing_session_list = _file_block(0, b"name,size,date,hour," + b"L" * 200)
     sock = _FixedChunkReplaySocket(_file_block(0, file) + trailing_session_list, 65_536)
 
-    # Act
     result = _receive_file_data(sock, len(file), trace=None)
 
-    # Assert
     assert result == file
 
 
@@ -461,16 +456,14 @@ _COMPLETE_PULLS = [
 @pytest.mark.parametrize("chunk_size", [1072, 262_144])
 @pytest.mark.parametrize("capture,expected_size,sha1_prefix", _COMPLETE_PULLS)
 def test_receive_file_data_replays_rs3_pull_captures(capture, expected_size, sha1_prefix, chunk_size):
-    # Arrange
     stream, device_size = _download_phase(_load_pcap_server_stream(capture))
     sock = _OffsetReplaySocket(stream, chunk_size)
     boundaries = list(range(_BATCH_PAYLOAD_BYTES, expected_size, _BATCH_PAYLOAD_BYTES))
     next_batch_at = _block_stream_offsets(stream)
 
-    # Act
     file_data = _receive_file_data(sock, device_size, trace=None)
 
-    # Assert: same bytes RS3 saved, and ACKs exactly where RS3 sent them.
+    # Same bytes RS3 saved, and ACKs exactly where RS3 sent them.
     assert device_size == expected_size
     assert len(file_data) == expected_size
     assert hashlib.sha1(file_data).hexdigest().startswith(sha1_prefix)

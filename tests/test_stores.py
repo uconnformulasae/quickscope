@@ -256,7 +256,7 @@ def test_update_drops_legacy_keys_already_in_the_file():
 
 @pytest.mark.parametrize("contents", ["", "{not json", "[1, 2]"])
 def test_update_recovers_from_a_corrupt_settings_file(contents):
-    """PUT /api/settings used to 500 on a damaged file; it must recover the
+    """PUT /api/settings must not 500 on a damaged file; it recovers the
     same way load() does: keep the bad file aside and start from defaults."""
     settings_store.SETTINGS_FILE.write_text(contents)
     out = settings_store.update({"aim_device_ip": "3.3.3.3"})

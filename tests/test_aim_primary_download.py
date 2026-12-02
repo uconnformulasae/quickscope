@@ -138,7 +138,7 @@ def test_file_size_from_info_payload_reads_q_size():
 
 
 def test_file_receiver_with_buffered_sink_queues_batch_ack_and_keeps_trailing_bytes(monkeypatch):
-    # Arrange: scaled-down batch so a 1,200 B file needs one boundary ack.
+    # Scaled-down batch so a 1,200 B file needs one boundary ack.
     monkeypatch.setattr("services.aim_connector._BATCH_PAYLOAD_BYTES", 600)
     data = bytes(range(200)) * 6
     trailing = _control(STNC_GET_SESSIONS, "I")
@@ -147,12 +147,10 @@ def test_file_receiver_with_buffered_sink_queues_batch_ack_and_keeps_trailing_by
 
     blocks = [_block(off, data[off : off + 100]) for off in range(0, 1200, 100)]
 
-    # Act
     receiver.feed(b"".join(blocks[:6]))
     first_ack = sink.take()
     receiver.feed(b"".join(blocks[6:]) + trailing)
 
-    # Assert
     ack, _ = decode_frame(first_ack)
     assert struct.unpack("<I", ack.payload)[0] == 600
     assert sink.take() == b""  # no ack owed for the final batch
@@ -163,16 +161,14 @@ def test_file_receiver_with_buffered_sink_queues_batch_ack_and_keeps_trailing_by
 
 @pytest.mark.parametrize("capture,expected_size,sha1_prefix", _COMPLETE_PULLS[:1] + _COMPLETE_PULLS[2:])
 def test_download_file_replays_rs3_pull_on_primary_tcp(tmp_path, capture, expected_size, sha1_prefix):
-    # Arrange
     server = _file_request_reply_onward(_load_pcap_server_stream(capture))
     filename = "a_0241.xrz" if "241" in capture else "a_0242.xrz"
 
-    # Act
     path, writer = _run_on_primary(
         server, lambda client: client.download_file(filename, tmp_path, expected_size)
     )
 
-    # Assert: same file RS3 saved, and the same client frames RS3 sent.
+    # Same file RS3 saved, and the same client frames RS3 sent.
     data = path.read_bytes()
     assert len(data) == expected_size
     assert hashlib.sha1(data).hexdigest().startswith(sha1_prefix)
@@ -182,7 +178,7 @@ def test_download_file_replays_rs3_pull_on_primary_tcp(tmp_path, capture, expect
 
 
 def test_download_file_twice_on_one_stream_keeps_files_separate(tmp_path):
-    # Arrange: two files back to back on the same socket.
+    # Two files back to back on the same socket.
     first, second = b"A" * 1000, b"B" * 700
 
     async def both(client):
@@ -190,12 +186,10 @@ def test_download_file_twice_on_one_stream_keeps_files_separate(tmp_path):
         two = await client.download_file("a_0002.xrz", tmp_path)
         return one, two
 
-    # Act
     (one, two), _writer = _run_on_primary(
         _file_reply(first) + _file_reply(second), both, eof=False,
     )
 
-    # Assert
     assert one.read_bytes() == first
     assert two.read_bytes() == second
 
@@ -220,16 +214,15 @@ def test_download_file_reuses_complete_local_file_without_touching_the_socket(tm
 
 
 def test_session_list_finishes_as_soon_as_announced_csv_length_arrives():
-    # Arrange: socket stays open (no EOF) -- the old code waited out a 2 s idle.
+    # The socket stays open (no EOF): the list must end on the announced
+    # length, not after an idle timeout.
     csv = b"name,size,date,hour,\na_0241.xrz,3149824,01/09/2026,14:30:00,\n"
     server = _control(STNC_GET_SESSIONS, "I") + _control(STNC_GET_SESSIONS, "Q", len(csv)) + _block(0, csv)
-    # Act
     started = time.monotonic()
     rows, _writer = _run_on_primary(
         server, lambda client: client.fetch_session_list(timeout=15), eof=False
     )
 
-    # Assert
     assert time.monotonic() - started < 1.0
     assert [r["filename"] for r in rows] == ["a_0241.xrz"]
 

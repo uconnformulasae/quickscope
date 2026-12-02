@@ -50,13 +50,10 @@ def fake_parser(monkeypatch):
 
 
 def test_index_one_fills_metadata_and_prefers_device_date(tmp_path, fake_parser):
-    # Arrange
     job = _job(tmp_path, device_date="01/09/2026", device_hour="14:30:00")
 
-    # Act
     ok = aim_pull_indexer.index_one(job)
 
-    # Assert
     assert ok is True
     stored = session_store.get_session(job.session_id)
     assert stored["index_status"] == "ok"
@@ -109,15 +106,12 @@ def test_indexing_a_session_deleted_meanwhile_caches_nothing(tmp_path, monkeypat
 
 @pytest.mark.real_aim_indexer
 def test_enqueue_parses_on_the_background_worker(tmp_path, fake_parser):
-    # Arrange
     jobs = [_job(tmp_path, "a_0241.xrz"), _job(tmp_path, "a_0242.xrz")]
 
-    # Act
     for job in jobs:
         aim_pull_indexer.enqueue(job)
     finished = aim_pull_indexer.wait_idle(timeout=5)
 
-    # Assert
     assert finished
     assert [c[2] for c in fake_parser] == ["aim-pull-indexer", "aim-pull-indexer"]
     assert aim_pull_progress.snapshot()["indexing"] == {"a_0241.xrz": "ok", "a_0242.xrz": "ok"}

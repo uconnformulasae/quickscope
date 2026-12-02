@@ -44,8 +44,8 @@ def test_normalize_libxrk_timestamps_rebases_epoch_gps():
 
 
 def test_epoch_rebase_uses_one_offset_for_all_gps_channels():
-    """The offset used to come from whichever GPS channel dict order visited
-    first; a channel that started earlier then went negative."""
+    """One offset for every GPS channel: taking it from whichever channel
+    comes first in dict order sends an earlier-starting channel negative."""
     late = _EPOCH_GPS_MS + 5_000
     log = LogFile(
         channels={

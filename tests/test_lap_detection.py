@@ -56,7 +56,7 @@ def _paddock_start_session(n_laps=3, lap_s=30, hz=10, park_s=60):
 
 def test_gps_detection_from_a_paddock_start_finds_the_track_laps():
     """The first fix is the pit box, which the car never returns to while
-    lapping -- using it as start/finish used to find zero laps."""
+    lapping -- using it as start/finish finds zero laps."""
     ts, lat, lon = _paddock_start_session(n_laps=3, lap_s=30)
     laps = ld.from_gps(ts, lat, lon)
     assert len(laps) >= 2

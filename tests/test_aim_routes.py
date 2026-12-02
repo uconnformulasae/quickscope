@@ -230,7 +230,7 @@ def test_aim_pull_records_parse_failure_without_failing_the_download(
 
 
 def test_a_pulled_file_stored_under_a_suffix_is_its_own_session(isolated_data_dir):
-    # Arrange: a manual upload already owns the logger's file name.
+    # A manual upload already owns the logger's file name.
     sessions_dir = isolated_data_dir / "sessions"
     sessions_dir.mkdir(parents=True, exist_ok=True)
     (sessions_dir / "a_0001.xrz").write_bytes(b"manual")
@@ -242,11 +242,10 @@ def test_a_pulled_file_stored_under_a_suffix_is_its_own_session(isolated_data_di
     pulled.write_bytes(b"x" * 500)
     batch = sessions_route._PullBatch("10.0.0.1")
 
-    # Act
     batch.complete("a_0001.xrz", pulled, 0.1, {"size": 500})
     aim_pull_indexer.wait_idle(5)
 
-    # Assert: the upload is untouched and the pull is a second entry; the
+    # The upload is untouched and the pull is a second entry; the
     # response still names the file the way the logger (and the picker) does.
     by_name = {s["filename"]: s for s in session_store.list_sessions()}
     assert set(by_name) == {"a_0001.xrz", "a_0001_2.xrz"}

@@ -333,15 +333,13 @@ def _two_sessions(api_client, monkeypatch):
 
 
 def test_data_routes_answer_for_the_named_session_not_the_last_loaded(api_client, monkeypatch):
-    # Arrange: "two" was loaded last, as if by another window.
+    # "two" was loaded last, as if by another window.
     ids = _two_sessions(api_client, monkeypatch)
 
-    # Act
     named = api_client.get("/api/data", params={"channels": "RPM,Speed", "session_id": ids["one.xrk"]})
     unnamed = api_client.get("/api/data", params={"channels": "RPM,Speed"})
     channels = api_client.get("/api/channels", params={"session_id": ids["one.xrk"]})
 
-    # Assert
     assert list(named.json()) == ["RPM"]
     assert list(unnamed.json()) == ["Speed"]  # no id: the active session, as before
     assert [c["name"] for c in channels.json()["channels"]] == ["RPM"]
@@ -766,8 +764,8 @@ def test_rename_moves_file_and_updates_index(client_with_synthetic_log, isolated
 def test_rename_keeps_the_cache_pointing_at_the_renamed_file(
     client_with_synthetic_log, isolated_data_dir
 ):
-    """Renaming used to leave the cache fingerprinted on the old path, so the
-    next lookup evicted the session and dropped it as the active one."""
+    """A cache entry left fingerprinted on the old path would make the next
+    lookup evict the session and drop it as the active one."""
     upload(client_with_synthetic_log)
     sid = client_with_synthetic_log.get("/api/sessions").json()[0]["id"]
 

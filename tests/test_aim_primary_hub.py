@@ -304,8 +304,8 @@ def test_failed_connect_releases_lock_and_propagates(monkeypatch):
 
 
 def test_second_live_viewer_is_rejected_instead_of_hanging(monkeypatch):
-    """A second live tab used to queue on the lock forever, then silently take
-    over the device when the first tab closed."""
+    """A second live tab is refused, not queued on the lock to take over the
+    device when the first tab closes."""
     async def scenario():
         hub = AimPrimaryHub()
         sentinel = object()

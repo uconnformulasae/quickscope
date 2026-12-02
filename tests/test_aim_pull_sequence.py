@@ -55,14 +55,12 @@ def _record_legacy_downloads(monkeypatch, hub, *, fail: bool = False):
 
 
 def test_pull_downloads_every_file_on_the_primary_tcp(api_client, monkeypatch, pull_env):
-    # Arrange
     hub = pull_env
     _record_legacy_downloads(monkeypatch, hub)
 
-    # Act
     res = api_client.post("/api/aim/pull", json={"filenames": ["a_0242.xrz", "a_0241.xrz"]})
 
-    # Assert: no release, no second TCP, no separate keepalive.
+    # No release, no second TCP, no separate keepalive.
     assert res.status_code == 200
     assert hub.calls == [
         "list_sessions",
@@ -76,16 +74,14 @@ def test_pull_downloads_every_file_on_the_primary_tcp(api_client, monkeypatch, p
 def test_pull_falls_back_to_legacy_tcp_for_files_left_after_primary_failure(
     api_client, monkeypatch, pull_env
 ):
-    # Arrange: first file lands on the primary, then the primary drops.
+    # First file lands on the primary, then the primary drops.
     hub = pull_env
     hub.primary_error = ConnectionError("AiM device closed the connection")
     hub.fail_primary_at = 2
     sizes = _record_legacy_downloads(monkeypatch, hub)
 
-    # Act
     res = api_client.post("/api/aim/pull", json={"filenames": ["a_0242.xrz", "a_0241.xrz"]})
 
-    # Assert
     assert res.status_code == 200
     assert hub.calls == [
         "list_sessions",
