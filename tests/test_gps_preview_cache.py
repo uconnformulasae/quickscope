@@ -14,7 +14,6 @@ from services import gps_preview, session_store
 @pytest.fixture
 def isolated_gps_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(session_store, "DATA_DIR", tmp_path)
-    gps_preview._cache.clear()
     return tmp_path
 
 
@@ -84,7 +83,6 @@ def test_warm_from_log_writes_disk(isolated_gps_cache):
     class _FakeLog:
         pass
 
-    gps_preview._cache.clear()
     original = gps_preview._preview_from_log
     gps_preview._preview_from_log = lambda _log: preview
     try:

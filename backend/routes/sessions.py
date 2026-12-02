@@ -208,7 +208,6 @@ def rename_session(session_id: str, body: RenameRequest):
     # active session's filename is read back from this entry.
     if new_path:
         session_cache.rebind_file(session_id, Path(new_path), new_filename)
-        gps_preview.evict(path=old_path)
     else:
         session_cache.rename(session_id, new_filename)
 
@@ -267,7 +266,7 @@ def delete_session(session_id: str):
     if state.session_id == session_id:
         state.clear()
     session_cache.evict(session_id)
-    gps_preview.evict(session_id, local_path)
+    gps_preview.evict(session_id)
 
     session_store.delete_session(session_id)
     return {"ok": True}
