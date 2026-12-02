@@ -53,7 +53,6 @@ from services.aim_discovery import (
     DEFAULT_DEVICE_IP,
     DISCOVERY_PORT,
     candidate_device_ips,
-    parse_discovery_text,
     probe_device_ips,
     remember_device,
     resolve_device_host,
@@ -339,47 +338,24 @@ class Identity:
     model: str = ""
     serial: str = ""
     vehicle: str = ""
-    raw: bytes = field(default_factory=bytes, repr=False)
 
 
-def parse_identity(addr_ip: str, data: bytes) -> Identity:
-    """Parse a 244-byte UDP discovery reply into an Identity."""
-    info = parse_discovery_text(addr_ip, data)
-    return Identity(
-        ip=addr_ip, model=info["model"], serial=info["serial"], vehicle=info["vehicle"], raw=data,
+async def discover(timeout: float = 2.0) -> Optional[Identity]:
+    """UDP probe across candidate IPs."""
+    logger.info(
+        "AiM live discovery: probing candidates %s (timeout=%.1fs)",
+        candidate_device_ips(),
+        timeout,
     )
-
-
-async def discover(timeout: float = 2.0, ip: str | None = None) -> Optional[Identity]:
-    """UDP probe across candidate IPs (or a single IP if `ip` is set)."""
-    if ip is not None:
-        logger.info("AiM live discovery: probing single IP %s (timeout=%.1fs)", ip, timeout)
-    else:
-        candidates = candidate_device_ips()
-        logger.info(
-            "AiM live discovery: probing candidates %s (timeout=%.1fs)",
-            candidates,
-            timeout,
-        )
-    loop = asyncio.get_running_loop()
-
-    def _probe() -> Optional[tuple[str, bytes]]:
-        if ip is not None:
-            from services.aim_discovery import udp_probe
-
-            data = udp_probe(ip, timeout=timeout)
-            return (ip, data) if data else None
-        return probe_device_ips(timeout=timeout)
-
-    result = await loop.run_in_executor(None, _probe)
+    result = await asyncio.get_running_loop().run_in_executor(None, probe_device_ips, timeout)
     if not result:
         logger.warning(
             "AiM live discovery: no UDP reply on port %d (check WiFi / hotspot / Settings IP)",
             DISCOVERY_PORT,
         )
         return None
-    remember_device(*result)
-    ident = parse_identity(*result)
+    info = remember_device(*result)
+    ident = Identity(ip=info["ip"], model=info["model"], serial=info["serial"], vehicle=info["vehicle"])
     logger.info(
         "AiM live discovery: device at %s model=%s serial=%s vehicle=%s",
         ident.ip,
