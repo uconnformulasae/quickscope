@@ -267,7 +267,7 @@ def get_gps(session_id: str | None = Query(None)):
     speed_name = next((n for n in ch if "gps" in n.lower() and "speed" in n.lower()), None)
 
     if not lat_name or not lon_name:
-        return {"gps": None}
+        return JSONResponse({"gps": None})
 
     ts, lat = channel_arrays(lat_name, ch[lat_name])
     _, lon = channel_arrays(lon_name, ch[lon_name])
@@ -278,7 +278,7 @@ def get_gps(session_id: str | None = Query(None)):
     with np.errstate(invalid="ignore"):
         valid = (np.abs(lat) > 0.1) & (np.abs(lon) > 0.1)
     if not valid.any():
-        return {"gps": None}
+        return JSONResponse({"gps": None})
     ts = ts[valid]
 
     speed = None
@@ -289,7 +289,8 @@ def get_gps(session_id: str | None = Query(None)):
         sts, svals = sts[finite], svals[finite]
         speed = np.interp(ts, sts, svals).tolist() if len(sts) else [0.0] * len(ts)
 
-    return {"gps": {
+    # Plain ints and finite floats: JSONResponse skips jsonable_encoder's walk.
+    return JSONResponse({"gps": {
         "timestamps": ts.tolist(),
         "lat": lat[valid].tolist(),
         "lon": lon[valid].tolist(),
@@ -297,7 +298,7 @@ def get_gps(session_id: str | None = Query(None)):
         # the client convert the trail colours.
         "speed": speed,
         "speedUnits": channel_meta(speed_name, ch[speed_name])["units"] if speed_name else "",
-    }}
+    }})
 
 
 # ─── Export ──────────────────────────────────────────────────────────────────
