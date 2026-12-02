@@ -177,17 +177,14 @@ def rename_session(session_id: str, body: RenameRequest):
     except ValueError:
         raise HTTPException(400, "Invalid filename")
 
-    # Preserve original extension if the user omitted it
     old_ext = Path(entry["filename"]).suffix
     if old_ext and not Path(new_filename).suffix:
         new_filename += old_ext
 
-    # Check for conflicts
     existing = session_store.find_by_filename(new_filename)
     if existing and existing["id"] != session_id:
         raise HTTPException(409, "A session with that filename already exists")
 
-    # Rename physical file on disk
     old_path = session_store.resolve_session_path(entry)
     new_path = None
     if old_path and old_path.exists():

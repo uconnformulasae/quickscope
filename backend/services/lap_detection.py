@@ -155,8 +155,6 @@ def from_gps(
             if dist > departure_m:
                 has_departed = True
         else:
-            # Look for a falling edge into the return-radius zone — i.e. the
-            # sample where we cross from outside RETURN_RADIUS to inside.
             if prev_dist > return_m and dist <= return_m:
                 if last_crossing_t is None:
                     last_crossing_t = t
@@ -251,7 +249,6 @@ def detect_laps(log, channel_data_fn) -> tuple[list[dict], str]:
     if device:
         return device, "device"
 
-    # GPS fallback
     ch_names = list(log.channels.keys())
     lat_name = next((n for n in ch_names if "latitude" in n.lower()), None)
     lon_name = next((n for n in ch_names if "longitude" in n.lower()), None)
@@ -278,7 +275,6 @@ def detect_laps(log, channel_data_fn) -> tuple[list[dict], str]:
                 if gps_laps:
                     return gps_laps, "gps_auto"
 
-    # Beacon-channel fallback
     beacon_name = next(
         (n for n in ch_names if "beacon" in n.lower()),
         None,

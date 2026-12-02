@@ -378,7 +378,6 @@ def evaluate_derived_channel(body: DerivedChannelRequest):
     ts_out = result["timestamps"]
     vals_out = result["values"]
 
-    # Convert numpy arrays to lists if needed
     if hasattr(ts_out, "tolist"):
         ts_out = ts_out.tolist()
     if hasattr(vals_out, "tolist"):
@@ -389,7 +388,6 @@ def evaluate_derived_channel(body: DerivedChannelRequest):
     if len(ts_out) != len(vals_out):
         raise HTTPException(400, "timestamps and values must have the same length")
 
-    # Filter non-finite values
     clean_ts = []
     clean_vals = []
     for t, v in zip(ts_out, vals_out):
