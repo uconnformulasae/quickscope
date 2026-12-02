@@ -12,11 +12,6 @@ import asyncio
 from unittest.mock import patch
 
 import pytest
-from fastapi.testclient import TestClient
-
-from main import app
-
-client = TestClient(app)
 
 
 class _FakeSnapshot:
@@ -60,9 +55,9 @@ class _FakeHub:
         return None
 
 
-def test_live_ws_batches_snapshots_that_outrun_the_sender():
+def test_live_ws_batches_snapshots_that_outrun_the_sender(api_client):
     with patch("routes.live.get_aim_primary_hub", return_value=_FakeHub()):
-        with client.websocket_connect("/api/live/ws") as ws:
+        with api_client.websocket_connect("/api/live/ws") as ws:
             connected = ws.receive_json()
             assert connected["type"] == "connected"
 
@@ -78,9 +73,9 @@ def test_live_ws_batches_snapshots_that_outrun_the_sender():
             ws.send_text("stop")
 
 
-def test_live_ws_omits_raw_by_default_and_includes_it_with_raw_flag():
+def test_live_ws_omits_raw_by_default_and_includes_it_with_raw_flag(api_client):
     with patch("routes.live.get_aim_primary_hub", return_value=_FakeHub()):
-        with client.websocket_connect("/api/live/ws?raw=1") as ws:
+        with api_client.websocket_connect("/api/live/ws?raw=1") as ws:
             ws.receive_json()  # connected
             msg = ws.receive_json()
             payloads = msg["messages"] if msg["type"] == "batch" else [msg]
@@ -113,13 +108,13 @@ class _BrokenIdentityClient(_FakeLiveClient):
         raise RuntimeError("socket died during handshake")
 
 
-def test_live_ws_releases_the_hub_when_setup_fails_after_acquire():
+def test_live_ws_releases_the_hub_when_setup_fails_after_acquire(api_client):
     """The release used to sit in a `finally` that only began 140 lines after
     the acquire, so a failure in between wedged the hub lock forever."""
     hub = _RecordingHub(_BrokenIdentityClient())
     with patch("routes.live.get_aim_primary_hub", return_value=hub):
         try:
-            with client.websocket_connect("/api/live/ws") as ws:
+            with api_client.websocket_connect("/api/live/ws") as ws:
                 ws.receive_json()
         except Exception:
             pass
@@ -132,7 +127,7 @@ class _DroppingLiveClient(_FakeLiveClient):
         raise ConnectionError("device closed TCP")
 
 
-def test_live_ws_delivers_the_device_drop_error_before_closing(monkeypatch):
+def test_live_ws_delivers_the_device_drop_error_before_closing(api_client, monkeypatch):
     """The pump's error frame used to be cancelled along with the sender, so
     the browser only saw a bare socket close."""
     from starlette.websockets import WebSocket
@@ -148,7 +143,7 @@ def test_live_ws_delivers_the_device_drop_error_before_closing(monkeypatch):
     monkeypatch.setattr(WebSocket, "send_json", slow_send_json)
     hub = _RecordingHub(_DroppingLiveClient())
     with patch("routes.live.get_aim_primary_hub", return_value=hub):
-        with client.websocket_connect("/api/live/ws") as ws:
+        with api_client.websocket_connect("/api/live/ws") as ws:
             assert ws.receive_json()["type"] == "connected"
             messages = []
             while not any(m.get("type") == "error" for m in messages):
@@ -159,7 +154,7 @@ def test_live_ws_delivers_the_device_drop_error_before_closing(monkeypatch):
     assert hub.closed_primary == 1 and hub.released == 1
 
 
-def test_live_ws_rejects_a_foreign_origin():
+def test_live_ws_rejects_a_foreign_origin(api_client):
     """CORS doesn't cover WebSockets: any page could otherwise drive the logger."""
     from starlette.websockets import WebSocketDisconnect
 
@@ -167,27 +162,27 @@ def test_live_ws_rejects_a_foreign_origin():
     with patch("routes.live.get_aim_primary_hub", return_value=hub):
         for origin in ("https://evil.example", "null"):
             with pytest.raises(WebSocketDisconnect) as exc:
-                with client.websocket_connect("/api/live/ws", headers={"origin": origin}):
+                with api_client.websocket_connect("/api/live/ws", headers={"origin": origin}):
                     pass
             assert exc.value.code == 1008
     assert hub.released == 0  # never got as far as the device
 
 
-def test_live_ws_accepts_the_app_and_dev_origins():
+def test_live_ws_accepts_the_app_and_dev_origins(api_client):
     for origin in ("app://quickscope", "http://localhost:5173", "http://127.0.0.1:8000"):
         with patch("routes.live.get_aim_primary_hub", return_value=_FakeHub()):
-            with client.websocket_connect("/api/live/ws", headers={"origin": origin}) as ws:
+            with api_client.websocket_connect("/api/live/ws", headers={"origin": origin}) as ws:
                 assert ws.receive_json()["type"] == "connected"
                 ws.send_text("stop")
 
 
-def test_live_ws_caches_seen_channel_names_for_the_offline_editor():
+def test_live_ws_caches_seen_channel_names_for_the_offline_editor(api_client):
     import time
 
     from services import live_channel_cache
 
     with patch("routes.live.get_aim_primary_hub", return_value=_FakeHub()):
-        with client.websocket_connect("/api/live/ws") as ws:
+        with api_client.websocket_connect("/api/live/ws") as ws:
             ws.receive_json()  # connected
             ws.receive_json()  # first snapshot / batch
             ws.send_text("stop")
@@ -202,9 +197,9 @@ def test_live_ws_caches_seen_channel_names_for_the_offline_editor():
     assert cached["serial"] == "123"
 
 
-def test_live_ws_sends_channel_units_once_per_layout():
+def test_live_ws_sends_channel_units_once_per_layout(api_client):
     with patch("routes.live.get_aim_primary_hub", return_value=_FakeHub()):
-        with client.websocket_connect("/api/live/ws") as ws:
+        with api_client.websocket_connect("/api/live/ws") as ws:
             ws.receive_json()  # connected
             msg = ws.receive_json()
             snaps = msg["messages"] if msg["type"] == "batch" else [msg]

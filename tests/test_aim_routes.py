@@ -3,27 +3,23 @@
 from __future__ import annotations
 
 import pytest
-from fastapi.testclient import TestClient
 
 from conftest import FakePullHub
-from main import app
 from services import aim_device_cache, aim_pull_log, session_store
 
-client = TestClient(app)
 
-
-def test_aim_status_reports_a_vanished_logger_as_disconnected(monkeypatch):
+def test_aim_status_reports_a_vanished_logger_as_disconnected(api_client, monkeypatch):
     """Status re-probes instead of trusting the remembered logger."""
     aim_device_cache.record_from_parsed({"ip": "10.0.0.5", "model": "EVO5"})
     monkeypatch.setattr("routes.sessions.aim_connector.discover_device", lambda: None)
 
-    res = client.get("/api/aim/status")
+    res = api_client.get("/api/aim/status")
 
     assert res.status_code == 200
     assert res.json() == {"connected": False, "device": None}
 
 
-def test_aim_sessions_succeeds_without_udp_probe(monkeypatch: pytest.MonkeyPatch):
+def test_aim_sessions_succeeds_without_udp_probe(api_client, monkeypatch: pytest.MonkeyPatch):
     """TCP list should work even when UDP discovery would fail."""
     monkeypatch.setattr(
         "routes.sessions.aim_connector.discover_device",
@@ -50,7 +46,7 @@ def test_aim_sessions_succeeds_without_udp_probe(monkeypatch: pytest.MonkeyPatch
         lambda: _FakeHub(),
     )
 
-    res = client.get("/api/aim/sessions")
+    res = api_client.get("/api/aim/sessions")
 
     assert res.status_code == 200
     body = res.json()
@@ -65,7 +61,7 @@ def test_aim_sessions_succeeds_without_udp_probe(monkeypatch: pytest.MonkeyPatch
     assert log[0]["session_count"] == 1
 
 
-def test_aim_sessions_returns_error_on_connection_failure(monkeypatch: pytest.MonkeyPatch):
+def test_aim_sessions_returns_error_on_connection_failure(api_client, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(
         "routes.sessions.aim_connector.discover_device",
         lambda: None,
@@ -80,7 +76,7 @@ def test_aim_sessions_returns_error_on_connection_failure(monkeypatch: pytest.Mo
         lambda: _FailHub(),
     )
 
-    res = client.get("/api/aim/sessions")
+    res = api_client.get("/api/aim/sessions")
     assert res.status_code == 200
     body = res.json()
     assert body["ok"] is False
@@ -91,7 +87,7 @@ def test_aim_sessions_returns_error_on_connection_failure(monkeypatch: pytest.Mo
 
 
 def test_aim_pull_downloads_indexes_and_logs(
-    monkeypatch: pytest.MonkeyPatch, fake_keepalive
+    api_client, monkeypatch: pytest.MonkeyPatch, fake_keepalive
 ):
     monkeypatch.setattr(
         "routes.sessions.aim_connector.discover_device",
@@ -120,7 +116,7 @@ def test_aim_pull_downloads_indexes_and_logs(
         },
     )
 
-    res = client.post(
+    res = api_client.post(
         "/api/aim/pull",
         json={"filenames": ["pull_test.xrk"]},
     )
@@ -144,13 +140,13 @@ def test_aim_pull_downloads_indexes_and_logs(
     assert log[0]["status"] == "ok"
     assert "railway_queued" not in log[0]
 
-    progress = client.get("/api/aim/pull/progress").json()
+    progress = api_client.get("/api/aim/pull/progress").json()
     assert progress["active"] is False
     assert progress["indexing"] == {"pull_test.xrk": "ok"}
 
 
 def test_aim_pull_records_parse_failure_without_failing_the_download(
-    monkeypatch: pytest.MonkeyPatch
+    api_client, monkeypatch: pytest.MonkeyPatch
 ):
     monkeypatch.setattr(
         "routes.sessions.aim_connector.discover_device",
@@ -163,7 +159,7 @@ def test_aim_pull_records_parse_failure_without_failing_the_download(
 
     monkeypatch.setattr("services.aim_pull_indexer.parse_file", _broken_parse)
 
-    res = client.post("/api/aim/pull", json={"filenames": ["bad.xrk"]})
+    res = api_client.post("/api/aim/pull", json={"filenames": ["bad.xrk"]})
 
     assert res.status_code == 200
     assert res.json()["downloaded"] == ["bad.xrk"]
@@ -172,14 +168,14 @@ def test_aim_pull_records_parse_failure_without_failing_the_download(
     assert aim_pull_log.list_recent()[0]["status"] == "parse_failed"
 
 
-def test_aim_pull_progress_endpoint_idle():
-    res = client.get("/api/aim/pull/progress")
+def test_aim_pull_progress_endpoint_idle(api_client):
+    res = api_client.get("/api/aim/pull/progress")
     assert res.status_code == 200
     body = res.json()
     assert body["active"] is False
 
 
-def test_aim_pull_log_endpoint():
+def test_aim_pull_log_endpoint(api_client):
     aim_pull_log.record(
         action="pull",
         status="ok",
@@ -190,7 +186,7 @@ def test_aim_pull_log_endpoint():
         session_id="abc-123",
     )
 
-    res = client.get("/api/aim/pull/log")
+    res = api_client.get("/api/aim/pull/log")
     assert res.status_code == 200
     entries = res.json()["entries"]
     assert len(entries) == 1

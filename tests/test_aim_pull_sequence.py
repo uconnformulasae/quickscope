@@ -9,13 +9,9 @@ open the legacy list TCP: the device ignores it while the primary is open.
 from __future__ import annotations
 
 import pytest
-from fastapi.testclient import TestClient
 
 from conftest import FakeKeepalive, FakePullHub
-from main import app
 from services import session_store
-
-client = TestClient(app)
 
 
 @pytest.fixture
@@ -58,13 +54,13 @@ def _record_legacy_downloads(monkeypatch, hub, *, fail: bool = False):
     return sizes
 
 
-def test_pull_downloads_every_file_on_the_primary_tcp(monkeypatch, pull_env):
+def test_pull_downloads_every_file_on_the_primary_tcp(api_client, monkeypatch, pull_env):
     # Arrange
     hub = pull_env
     _record_legacy_downloads(monkeypatch, hub)
 
     # Act
-    res = client.post("/api/aim/pull", json={"filenames": ["a_0242.xrz", "a_0241.xrz"]})
+    res = api_client.post("/api/aim/pull", json={"filenames": ["a_0242.xrz", "a_0241.xrz"]})
 
     # Assert: no release, no second TCP, no separate keepalive.
     assert res.status_code == 200
@@ -78,7 +74,7 @@ def test_pull_downloads_every_file_on_the_primary_tcp(monkeypatch, pull_env):
 
 
 def test_pull_falls_back_to_legacy_tcp_for_files_left_after_primary_failure(
-    monkeypatch, pull_env
+    api_client, monkeypatch, pull_env
 ):
     # Arrange: first file lands on the primary, then the primary drops.
     hub = pull_env
@@ -87,7 +83,7 @@ def test_pull_falls_back_to_legacy_tcp_for_files_left_after_primary_failure(
     sizes = _record_legacy_downloads(monkeypatch, hub)
 
     # Act
-    res = client.post("/api/aim/pull", json={"filenames": ["a_0242.xrz", "a_0241.xrz"]})
+    res = api_client.post("/api/aim/pull", json={"filenames": ["a_0242.xrz", "a_0241.xrz"]})
 
     # Assert
     assert res.status_code == 200
@@ -104,31 +100,31 @@ def test_pull_falls_back_to_legacy_tcp_for_files_left_after_primary_failure(
     assert keepalive.stopped
 
 
-def test_pull_stops_keepalive_even_when_legacy_download_fails(monkeypatch, pull_env):
+def test_pull_stops_keepalive_even_when_legacy_download_fails(api_client, monkeypatch, pull_env):
     hub = pull_env
     hub.primary_error = TimeoutError("no file size")
     _record_legacy_downloads(monkeypatch, hub, fail=True)
 
-    res = client.post("/api/aim/pull", json={"filenames": ["a_0242.xrz"]})
+    res = api_client.post("/api/aim/pull", json={"filenames": ["a_0242.xrz"]})
 
     assert res.status_code == 200
     assert res.json()["errors"]
     assert FakeKeepalive.instances[-1].stopped
 
 
-def test_pull_falls_back_when_primary_list_times_out(monkeypatch, pull_env):
+def test_pull_falls_back_when_primary_list_times_out(api_client, monkeypatch, pull_env):
     hub = pull_env
     hub.list_error = TimeoutError("no session CSV")
     sizes = _record_legacy_downloads(monkeypatch, hub)
 
-    res = client.post("/api/aim/pull", json={"filenames": ["a_0242.xrz"]})
+    res = api_client.post("/api/aim/pull", json={"filenames": ["a_0242.xrz"]})
 
     assert res.status_code == 200
     assert res.json()["downloaded"] == ["a_0242.xrz"]
     assert sizes == [0]
 
 
-def test_pull_refuses_while_live_view_owns_the_primary(monkeypatch, pull_env):
+def test_pull_refuses_while_live_view_owns_the_primary(api_client, monkeypatch, pull_env):
     from services.aim_primary_hub import AimLiveActiveError
 
     hub = pull_env
@@ -138,7 +134,7 @@ def test_pull_refuses_while_live_view_owns_the_primary(monkeypatch, pull_env):
 
     hub.download_sessions = _live_active
 
-    res = client.post("/api/aim/pull", json={"filenames": ["a_0242.xrz"]})
+    res = api_client.post("/api/aim/pull", json={"filenames": ["a_0242.xrz"]})
 
     assert res.status_code == 200
     body = res.json()
@@ -146,7 +142,7 @@ def test_pull_refuses_while_live_view_owns_the_primary(monkeypatch, pull_env):
     assert "live view" in body["error"]
 
 
-def test_legacy_fallback_proceeds_without_keepalive_when_udp_unavailable(monkeypatch, pull_env):
+def test_legacy_fallback_proceeds_without_keepalive_when_udp_unavailable(api_client, monkeypatch, pull_env):
     class _BrokenKeepalive(FakeKeepalive):
         async def start(self) -> None:
             raise OSError("address in use")
@@ -164,7 +160,7 @@ def test_legacy_fallback_proceeds_without_keepalive_when_udp_unavailable(monkeyp
 
     monkeypatch.setattr("routes.sessions.aim_connector.download_aim_session", _fake_download)
 
-    res = client.post("/api/aim/pull", json={"filenames": ["a_0242.xrz"]})
+    res = api_client.post("/api/aim/pull", json={"filenames": ["a_0242.xrz"]})
 
     assert res.status_code == 200
     assert downloads == ["a_0242.xrz"]

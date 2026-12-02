@@ -12,7 +12,6 @@ import sys
 import threading
 
 import pytest
-from fastapi.testclient import TestClient
 
 from conftest import make_log
 from main import app
@@ -23,8 +22,6 @@ from services.aim_connector import download_aim_session, pull_target_path
 from services.aim_live import AimLiveClient
 from services.aim_protocol import STNC_GET_SESSIONS, encode_frame
 from services.session_cache import SessionCache, session_cache
-
-client = TestClient(app)
 
 
 # ─── Pulling a file whose name is already used locally ───────────────────────
@@ -206,7 +203,7 @@ def test_primary_connection_uses_the_port_from_settings(monkeypatch):
 # ─── Data routes name their session ──────────────────────────────────────────
 
 
-def _two_sessions(monkeypatch):
+def _two_sessions(api_client, monkeypatch):
     logs = {
         "one.xrk": make_log({"RPM": ([0, 10], [1.0, 2.0], "rpm")}),
         "two.xrk": make_log({"Speed": ([0, 10], [7.0, 8.0], "km/h")}),
@@ -224,20 +221,20 @@ def _two_sessions(monkeypatch):
     ))
     ids = {}
     for name in logs:
-        res = client.post("/api/upload", files={"file": (name, b"bytes", "application/octet-stream")})
+        res = api_client.post("/api/upload", files={"file": (name, b"bytes", "application/octet-stream")})
         assert res.status_code == 200, res.text
         ids[name] = res.json()["sessionId"]
     return ids
 
 
-def test_data_routes_answer_for_the_named_session_not_the_last_loaded(monkeypatch):
+def test_data_routes_answer_for_the_named_session_not_the_last_loaded(api_client, monkeypatch):
     # Arrange: "two" was loaded last, as if by another window.
-    ids = _two_sessions(monkeypatch)
+    ids = _two_sessions(api_client, monkeypatch)
 
     # Act
-    named = client.get("/api/data", params={"channels": "RPM,Speed", "session_id": ids["one.xrk"]})
-    unnamed = client.get("/api/data", params={"channels": "RPM,Speed"})
-    channels = client.get("/api/channels", params={"session_id": ids["one.xrk"]})
+    named = api_client.get("/api/data", params={"channels": "RPM,Speed", "session_id": ids["one.xrk"]})
+    unnamed = api_client.get("/api/data", params={"channels": "RPM,Speed"})
+    channels = api_client.get("/api/channels", params={"session_id": ids["one.xrk"]})
 
     # Assert
     assert list(named.json()) == ["RPM"]
@@ -245,20 +242,20 @@ def test_data_routes_answer_for_the_named_session_not_the_last_loaded(monkeypatc
     assert [c["name"] for c in channels.json()["channels"]] == ["RPM"]
 
 
-def test_named_session_is_reparsed_when_it_left_the_cache(monkeypatch):
-    ids = _two_sessions(monkeypatch)
+def test_named_session_is_reparsed_when_it_left_the_cache(api_client, monkeypatch):
+    ids = _two_sessions(api_client, monkeypatch)
     session_cache.evict(ids["one.xrk"])
 
-    res = client.get("/api/laps", params={"session_id": ids["one.xrk"]})
+    res = api_client.get("/api/laps", params={"session_id": ids["one.xrk"]})
 
     assert res.status_code == 200
-    assert client.get("/api/data", params={"channels": "Speed"}).json() != {}  # "two" is still active
+    assert api_client.get("/api/data", params={"channels": "Speed"}).json() != {}  # "two" is still active
 
 
-def test_data_route_with_an_unknown_session_id_is_a_404(monkeypatch):
-    _two_sessions(monkeypatch)
+def test_data_route_with_an_unknown_session_id_is_a_404(api_client, monkeypatch):
+    _two_sessions(api_client, monkeypatch)
 
-    assert client.get("/api/gps", params={"session_id": "nope"}).status_code == 404
+    assert api_client.get("/api/gps", params={"session_id": "nope"}).status_code == 404
 
 
 # ─── Upload registers a session once ─────────────────────────────────────────
@@ -380,8 +377,8 @@ def test_pull_lock_is_shared_within_a_loop_and_separate_across_loops():
 # ─── Health route ────────────────────────────────────────────────────────────
 
 
-def test_health_route_identifies_the_backend():
-    res = client.get("/api/health")
+def test_health_route_identifies_the_backend(api_client):
+    res = api_client.get("/api/health")
 
     assert res.status_code == 200
     assert res.json() == {"app": "quickscope"}

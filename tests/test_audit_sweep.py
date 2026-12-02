@@ -9,15 +9,11 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from fastapi.testclient import TestClient
 
 from conftest import circuit_samples, make_log
-from main import app
 from services import lap_detection, session_store
 from services.session_cache import session_cache
 from state import state
-
-client = TestClient(app)
 
 
 def _upload(c, name="run1.xrk", content=b"bytes"):
@@ -28,21 +24,21 @@ def _upload(c, name="run1.xrk", content=b"bytes"):
 
 
 @pytest.mark.parametrize("host", ["evil.example", "evil.example:8000", "192.168.1.50:8000", ""])
-def test_http_rejects_a_foreign_host(host):
+def test_http_rejects_a_foreign_host(api_client, host):
     """DNS rebinding reaches the backend under the attacker's hostname."""
-    res = client.get("/api/sessions", headers={"Host": host})
+    res = api_client.get("/api/sessions", headers={"Host": host})
     assert res.status_code == 403
 
 
 @pytest.mark.parametrize("host", ["localhost:8000", "127.0.0.1:8000", "127.0.0.1", "[::1]:8000"])
-def test_http_accepts_this_machine(host):
-    assert client.get("/api/sessions", headers={"Host": host}).status_code == 200
+def test_http_accepts_this_machine(api_client, host):
+    assert api_client.get("/api/sessions", headers={"Host": host}).status_code == 200
 
 
 @pytest.mark.parametrize("origin", ["https://evil.example", "null", "http://localhost.evil.example"])
-def test_cross_site_upload_is_rejected_before_it_touches_disk(origin, isolated_data_dir):
+def test_cross_site_upload_is_rejected_before_it_touches_disk(api_client, origin, isolated_data_dir):
     """A multipart POST is a "simple" request: CORS never preflights it."""
-    res = client.post(
+    res = api_client.post(
         "/api/upload",
         files={"file": ("run1.xrk", b"bytes", "application/octet-stream")},
         headers={"Origin": origin},
@@ -52,22 +48,22 @@ def test_cross_site_upload_is_rejected_before_it_touches_disk(origin, isolated_d
 
 
 @pytest.mark.parametrize("origin", ["app://quickscope", "http://localhost:5173", "http://127.0.0.1:8000"])
-def test_requests_from_the_ui_origins_pass(origin):
-    assert client.get("/api/sessions", headers={"Origin": origin}).status_code == 200
+def test_requests_from_the_ui_origins_pass(api_client, origin):
+    assert api_client.get("/api/sessions", headers={"Origin": origin}).status_code == 200
 
 
-def test_allowed_hosts_env_opts_other_machines_in(monkeypatch):
+def test_allowed_hosts_env_opts_other_machines_in(api_client, monkeypatch):
     lan = {"Host": "192.168.1.50:8000", "Origin": "http://192.168.1.50:5173"}
-    assert client.get("/api/sessions", headers=lan).status_code == 403
+    assert api_client.get("/api/sessions", headers=lan).status_code == 403
     monkeypatch.setenv("QUICKSCOPE_ALLOWED_HOSTS", "testserver, 192.168.1.50")
-    assert client.get("/api/sessions", headers=lan).status_code == 200
+    assert api_client.get("/api/sessions", headers=lan).status_code == 200
 
 
-def test_live_ws_rejects_a_foreign_host():
+def test_live_ws_rejects_a_foreign_host(api_client):
     from starlette.websockets import WebSocketDisconnect
 
     with pytest.raises(WebSocketDisconnect) as exc:
-        with client.websocket_connect("/api/live/ws", headers={"host": "evil.example"}):
+        with api_client.websocket_connect("/api/live/ws", headers={"host": "evil.example"}):
             pass
     assert exc.value.code == 1008
 
@@ -172,11 +168,11 @@ def test_gps_laps_stay_on_session_time_when_gps_starts_late():
     assert laps[0]["endTime"] - laps[0]["startTime"] == pytest.approx(30_000, abs=1_500)
 
 
-def test_gps_trail_uses_session_time(monkeypatch):
+def test_gps_trail_uses_session_time(api_client, monkeypatch):
     log = _late_gps_log()
     state.activate("s1", log, "late.xrk")
 
-    gps = client.get("/api/gps").json()["gps"]
+    gps = api_client.get("/api/gps").json()["gps"]
 
     assert gps["timestamps"][0] == _GPS_START_MS
     assert len(gps["timestamps"]) == len(gps["lat"]) == len(gps["lon"]) == len(gps["speed"])
@@ -210,7 +206,9 @@ def test_non_ascii_session_name_exports_instead_of_500(client_with_synthetic_log
         (RuntimeError("live handshake must complete before session list"), "Could not connect"),
     ],
 )
-def test_aim_list_failures_are_reported_not_500(monkeypatch, exc, expected):
+
+
+def test_aim_list_failures_are_reported_not_500(api_client, monkeypatch, exc, expected):
     class _Hub:
         async def list_sessions(self, host=None):  # noqa: ANN001
             raise exc
@@ -218,13 +216,13 @@ def test_aim_list_failures_are_reported_not_500(monkeypatch, exc, expected):
     monkeypatch.setattr("routes.sessions.aim_connector.discover_device", lambda: None)
     monkeypatch.setattr("routes.sessions.get_aim_primary_hub", lambda: _Hub())
 
-    res = client.get("/api/aim/sessions")
+    res = api_client.get("/api/aim/sessions")
 
     assert res.status_code == 200
     assert res.json()["ok"] is False and expected in res.json()["error"]
 
 
-def test_aim_list_while_live_says_live_is_active_not_check_wifi(monkeypatch):
+def test_aim_list_while_live_says_live_is_active_not_check_wifi(api_client, monkeypatch):
     from services.aim_primary_hub import AimLiveActiveError
 
     class _Hub:
@@ -234,12 +232,12 @@ def test_aim_list_while_live_says_live_is_active_not_check_wifi(monkeypatch):
     monkeypatch.setattr("routes.sessions.aim_connector.discover_device", lambda: None)
     monkeypatch.setattr("routes.sessions.get_aim_primary_hub", lambda: _Hub())
 
-    error = client.get("/api/aim/sessions").json()["error"]
+    error = api_client.get("/api/aim/sessions").json()["error"]
 
     assert "live view is active" in error and "WiFi" not in error
 
 
-def test_aim_list_skips_udp_discovery_when_the_device_is_already_known(monkeypatch):
+def test_aim_list_skips_udp_discovery_when_the_device_is_already_known(api_client, monkeypatch):
     from services import aim_device_cache
 
     class _Hub:
@@ -254,8 +252,8 @@ def test_aim_list_skips_udp_discovery_when_the_device_is_already_known(monkeypat
     monkeypatch.setattr("routes.sessions.aim_connector.discover_device", lambda: probes.append(1))
     monkeypatch.setattr("routes.sessions.get_aim_primary_hub", lambda: hub)
     aim_device_cache.record_from_parsed({"ip": "10.0.0.7", "model": "EVO5"})
-    assert client.get("/api/aim/sessions").json()["ok"] is True
-    assert client.get("/api/aim/status").json()["device"]["ip"] == "10.0.0.7"
+    assert api_client.get("/api/aim/sessions").json()["ok"] is True
+    assert api_client.get("/api/aim/status").json()["device"]["ip"] == "10.0.0.7"
 
     assert probes == [] and hub.host == "10.0.0.7"
 
@@ -358,6 +356,8 @@ def test_download_handshake_frames_match_the_race_studio_capture():
     "noise",
     [b"garbage", b"<x<y<", b"<h bad header....", b"\x00" * 30 + b"<", b"<<<<hh<"],
 )
+
+
 def test_resync_lands_where_dropping_one_byte_at_a_time_would(noise):
     """Every reader skips noise with the same helper; it must reach the same
     frame the old byte-by-byte loop reached."""

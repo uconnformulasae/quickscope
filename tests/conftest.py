@@ -372,18 +372,29 @@ def synthetic_log():
 
 
 @pytest.fixture
-def client_with_synthetic_log(monkeypatch, synthetic_log):
-    """TestClient whose parser returns ``synthetic_log`` for any uploaded bytes.
-
-    Runs the full app lifespan (startup hooks included) like a real launch.
-    """
+def api_client():
+    """TestClient on the real app, startup hooks included, like a real launch."""
     from fastapi.testclient import TestClient
 
-    import state as state_module
     from main import app
 
-    monkeypatch.setattr(state_module, "parse_file", lambda *a, **k: synthetic_log)
-    for mod in ("routes.analysis", "routes.sessions"):
-        monkeypatch.setattr(f"{mod}.parse_file", lambda *a, **k: synthetic_log)
     with TestClient(app) as c:
         yield c
+
+
+@pytest.fixture
+def parser_returns(monkeypatch):
+    """``parser_returns(log)`` makes every parse of uploaded bytes return ``log``."""
+
+    def _returns(log):
+        for target in ("state.parse_file", "routes.analysis.parse_file", "routes.sessions.parse_file"):
+            monkeypatch.setattr(target, lambda *a, **k: log)
+
+    return _returns
+
+
+@pytest.fixture
+def client_with_synthetic_log(api_client, parser_returns, synthetic_log):
+    """``api_client`` whose parser returns ``synthetic_log`` for any uploaded bytes."""
+    parser_returns(synthetic_log)
+    return api_client

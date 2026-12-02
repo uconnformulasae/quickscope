@@ -2,31 +2,26 @@
 
 from __future__ import annotations
 
-from fastapi.testclient import TestClient
-
-from main import app
 from services import settings_store
 
-client = TestClient(app)
 
-
-def test_list_sessions_on_a_fresh_data_dir_is_empty():
-    res = client.get("/api/sessions")
+def test_list_sessions_on_a_fresh_data_dir_is_empty(api_client):
+    res = api_client.get("/api/sessions")
     assert res.status_code == 200
     assert res.json() == []  # isolated, empty data dir
 
 
-def test_settings_returns_exactly_the_defaults_on_a_fresh_data_dir():
-    res = client.get("/api/settings")
+def test_settings_returns_exactly_the_defaults_on_a_fresh_data_dir(api_client):
+    res = api_client.get("/api/settings")
     assert res.status_code == 200
     assert res.json() == settings_store.DEFAULTS
 
 
-def test_cors_trusts_the_local_ui_but_not_null_or_other_sites():
+def test_cors_trusts_the_local_ui_but_not_null_or_other_sites(api_client):
     """Origin: null comes from any site's sandboxed iframe, so it must not be
     trusted; the packaged app uses app://quickscope instead."""
     def allowed(origin):
-        res = client.get("/api/sessions", headers={"Origin": origin})
+        res = api_client.get("/api/sessions", headers={"Origin": origin})
         return res.headers.get("access-control-allow-origin") == origin
 
     assert allowed("app://quickscope")
@@ -37,9 +32,9 @@ def test_cors_trusts_the_local_ui_but_not_null_or_other_sites():
     assert not allowed("app://evil")
 
 
-def test_cors_preflight_answers_only_the_local_ui():
+def test_cors_preflight_answers_only_the_local_ui(api_client):
     def preflight(origin):
-        return client.options(
+        return api_client.options(
             "/api/derived/evaluate",
             headers={"Origin": origin, "Access-Control-Request-Method": "POST"},
         )
@@ -52,6 +47,6 @@ def test_cors_preflight_answers_only_the_local_ui():
     assert "access-control-allow-origin" not in refused.headers
 
 
-def test_channels_without_loaded_session():
-    res = client.get("/api/channels")
+def test_channels_without_loaded_session(api_client):
+    res = api_client.get("/api/channels")
     assert res.status_code == 400
