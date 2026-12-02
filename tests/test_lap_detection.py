@@ -6,11 +6,10 @@ import pytest
 
 from conftest import circuit_samples, make_log
 from services import lap_detection as ld
-from state import channel_data
 
 
 def _detect(log):
-    return ld.detect_laps(log, lambda n: channel_data(n, log.channels[n]) if n in log.channels else None)
+    return ld.detect_laps(log)
 
 
 def test_device_laps_win_over_everything():

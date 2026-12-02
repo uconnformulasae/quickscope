@@ -246,14 +246,7 @@ def get_channel_data(channels: str = Query(...), session_id: str | None = Query(
 
 @router.get("/laps")
 def get_laps(session_id: str | None = Query(None)):
-    log = _log_for(session_id)
-
-    def _channel_data(name: str):
-        if name in log.channels:
-            return channel_data(name, log.channels[name])
-        return None
-
-    laps, source = lap_detection.detect_laps(log, _channel_data)
+    laps, source = lap_detection.detect_laps(_log_for(session_id))
     return {"laps": laps, "source": source}
 
 

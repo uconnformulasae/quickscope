@@ -21,13 +21,12 @@ can label where each lap came from.
 
 from __future__ import annotations
 
-import logging
 import math
 from typing import Optional
 
 import numpy as np
 
-logger = logging.getLogger(__name__)
+from state import channel_arrays
 
 
 # GPS detection tuning — these defaults are chosen for FSAE-scale autocross
@@ -221,13 +220,8 @@ def from_beacon(
     return laps
 
 
-def detect_laps(log, channel_data_fn) -> tuple[list[dict], str]:
+def detect_laps(log) -> tuple[list[dict], str]:
     """Run the full fallback chain.
-
-    `channel_data_fn(name)` is a callable that returns
-    {'timestamps': [...], 'values': [...]} for a channel name (or None if
-    the channel does not exist). This lets callers pass in the existing
-    `channel_data` helper without us depending on libxrk types directly.
 
     Returns (laps, source) where source is one of:
         'device'        — device-reported markers (preferred)
@@ -239,45 +233,25 @@ def detect_laps(log, channel_data_fn) -> tuple[list[dict], str]:
     if device:
         return device, "device"
 
-    ch_names = list(log.channels.keys())
-    lat_name = next((n for n in ch_names if "latitude" in n.lower()), None)
-    lon_name = next((n for n in ch_names if "longitude" in n.lower()), None)
+    channels = log.channels
+    lat_name = next((n for n in channels if "latitude" in n.lower()), None)
+    lon_name = next((n for n in channels if "longitude" in n.lower()), None)
     if lat_name and lon_name:
-        try:
-            lat_data = channel_data_fn(lat_name)
-            lon_data = channel_data_fn(lon_name)
-        except Exception:
-            logger.exception("GPS channel read failed during lap detection")
-            lat_data = lon_data = None
-        if lat_data and lon_data and lat_data.get("timestamps") and lon_data.get("timestamps"):
-            n = min(
-                len(lat_data["timestamps"]),
-                len(lat_data["values"]),
-                len(lon_data["timestamps"]),
-                len(lon_data["values"]),
-            )
-            if n >= 10:
-                # Session time as-is: rebasing to the first GPS sample would
-                # shift every lap whenever GPS starts after t=0.
-                gps_laps = from_gps(
-                    lat_data["timestamps"][:n], lat_data["values"][:n], lon_data["values"][:n],
-                )
-                if gps_laps:
-                    return gps_laps, "gps_auto"
+        ts, lats = channel_arrays(lat_name, channels[lat_name])
+        _, lons = channel_arrays(lon_name, channels[lon_name])
+        n = min(len(lats), len(lons))
+        if n >= 10:
+            # Session time as-is: rebasing to the first GPS sample would
+            # shift every lap whenever GPS starts after t=0.
+            gps_laps = from_gps(ts[:n].tolist(), lats[:n].tolist(), lons[:n].tolist())
+            if gps_laps:
+                return gps_laps, "gps_auto"
 
-    beacon_name = next(
-        (n for n in ch_names if "beacon" in n.lower()),
-        None,
-    )
+    beacon_name = next((n for n in channels if "beacon" in n.lower()), None)
     if beacon_name:
-        try:
-            bd = channel_data_fn(beacon_name)
-        except Exception:
-            logger.exception("Beacon channel read failed during lap detection")
-            bd = None
-        if bd and bd.get("timestamps") and bd.get("values"):
-            beacon_laps = from_beacon(bd["timestamps"], bd["values"])
-            if beacon_laps:
-                return beacon_laps, "beacon_auto"
+        ts, values = channel_arrays(beacon_name, channels[beacon_name])
+        beacon_laps = from_beacon(ts.tolist(), values.tolist())
+        if beacon_laps:
+            return beacon_laps, "beacon_auto"
 
     return [], "none"
