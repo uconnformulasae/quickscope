@@ -88,44 +88,34 @@ def streaming_csv_response(
     ``conversions`` maps channel name -> ``(unit, scale, offset)``; matching
     columns are written as ``value * scale + offset`` under ``unit``.
     """
-    names = [n.strip() for n in channel_names if n and n.strip()]
-    ch_data = {}
-    for name in names:
+    series = {}
+    for name in channel_names:
         if name in log.channels:
             ts, vals = channel_arrays(name, log.channels[name])
             finite = np.isfinite(vals)  # sensor dropouts are not exported
-            ch_data[name] = {"timestamps": ts[finite], "values": vals[finite]}
+            series[name] = (ts[finite], vals[finite])
 
-    if not ch_data:
+    if not series:
         raise ValueError("None of the specified channels found")
 
     timebase = np.unique(np.concatenate([
-        np.asarray(cd["timestamps"], dtype=np.float64) for cd in ch_data.values()
+        np.asarray(ts, dtype=np.float64) for ts, _ in series.values()
     ]))
 
-    units_map = {}
-    for name in ch_data:
-        if name in log.channels:
-            cm = channel_meta(name, log.channels[name])
-            units_map[name] = cm["units"]
-
-    columns = [
-        _interp_on_timebase(cd["timestamps"], cd["values"], timebase)
-        for cd in ch_data.values()
-    ]
-    for idx, name in enumerate(ch_data):
+    headers = ["Time (s)"]
+    columns = []
+    for name, (ts, vals) in series.items():
+        unit = channel_meta(name, log.channels[name])["units"]
+        column = _interp_on_timebase(ts, vals, timebase)
         if conversions and name in conversions:
             unit, scale, offset = conversions[name]
-            columns[idx] = columns[idx] * scale + offset
-            units_map[name] = unit
+            column = column * scale + offset
+        headers.append(f"{name} ({unit})" if unit else name)
+        columns.append(column)
 
     def _csv_chunks():
         output = io.StringIO()
         writer = csv.writer(output)
-        headers = ["Time (s)"]
-        for name in ch_data:
-            u = units_map.get(name, "")
-            headers.append(f"{name} ({u})" if u else name)
         # Channel names and units come from the XRK file or the request; a
         # leading "=" would run as a formula when the CSV is opened in Excel.
         writer.writerow([csv_safe_cell(h) for h in headers])
