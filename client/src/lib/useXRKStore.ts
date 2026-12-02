@@ -77,8 +77,6 @@ const DERIVED_CHART_COLORS = [
   '#a855f7', '#22d3ee', '#facc15', '#ec4899', '#10b981',
 ];
 
-let derivedIdCounter = 10000;
-
 const SESSION_CHANGED = 'Session changed during evaluation';
 
 /** State that refers to the loaded session's channels or timeline, and so
@@ -180,16 +178,6 @@ async function fetchMissingChannels(
   return out;
 }
 
-/** Evaluate a formula expression synchronously */
-function computeFormulaSamples(
-  expression: string,
-  channelData: Record<string, { timestamps: number[]; values: number[] }>,
-): ChannelSample[] | string {
-  const result = evaluateFormula(expression, channelData);
-  if (typeof result === 'string') return result;
-  return result.timestamps.map((t, i) => ({ timestamp: t, value: result.values[i] }));
-}
-
 /** Channel names a Python script refers to. Scripts read channels as
  *  `channels['Name']` (see DerivedChannelDialog), so a name counts as used
  *  when it appears as a quoted string literal. */
@@ -240,7 +228,9 @@ async function computeDerivedSamples(
 ): Promise<ChannelSample[] | string> {
   const channelData = buildChannelDataMap(session, existingDerived, existingDerivedSamples, def.id, extraSamples);
   if (def.mode === 'formula') {
-    return computeFormulaSamples(def.expression, channelData);
+    const result = evaluateFormula(def.expression, channelData);
+    if (typeof result === 'string') return result;
+    return result.timestamps.map((t, i) => ({ timestamp: t, value: result.values[i] }));
   }
   return computePythonSamples(def.expression, channelData);
 }
@@ -277,6 +267,9 @@ export function useAppState() {
   // are reused between sessions, so a result that lands late would otherwise
   // be written into whichever session is on screen by then.
   const sessionGenRef = useRef(0);
+  // Derived ids start at 10000, clear of channel indices. The colour is
+  // picked by id, so restarting on clearSession gives the same colours again.
+  const nextDerivedIdRef = useRef(10000);
   const sessionMetadataRef = useRef<XRKSession['metadata'] | null>(null);
 
   const getSessionGeneration = useCallback(() => sessionGenRef.current, []);
@@ -307,13 +300,8 @@ export function useAppState() {
     setDerivedSamplesMap(new Map());
   }, [cursorStore]);
 
-  const setLoading = useCallback((loading: boolean, progress?: ParseProgress) => {
-    setState(prev => ({
-      ...prev,
-      isLoading: loading,
-      parseProgress: progress || prev.parseProgress,
-      loadError: loading ? null : prev.loadError,
-    }));
+  const beginLoading = useCallback(() => {
+    setState(prev => ({ ...prev, isLoading: true, loadError: null }));
   }, []);
 
   const setError = useCallback((error: string) => {
@@ -399,8 +387,8 @@ export function useAppState() {
 
   /** Store fetched samples. Pass the generation captured before the fetch so
    *  data that arrives after a session switch is dropped; returns false then. */
-  const setChannelSamples = useCallback((channelId: number, samples: ChannelSample[], generation?: number) => {
-    if (generation !== undefined && generation !== sessionGenRef.current) return false;
+  const setChannelSamples = useCallback((channelId: number, samples: ChannelSample[], generation: number) => {
+    if (generation !== sessionGenRef.current) return false;
     setState(prev => {
       if (!prev.session) return prev;
       const newSamples = new Map(prev.session.samples);
@@ -438,7 +426,7 @@ export function useAppState() {
       loadError: null,
     }));
     setDerivedSamplesMap(new Map());
-    derivedIdCounter = 10000; // reset to avoid unbounded growth
+    nextDerivedIdRef.current = 10000;
   }, [cursorStore]);
 
   // ─── Derived channel actions ──────────────────────────────────────────────
@@ -474,7 +462,7 @@ export function useAppState() {
     const session = state.session;
     if (!session) return { error: 'No session loaded' };
 
-    const id = derivedIdCounter++;
+    const id = nextDerivedIdRef.current++;
     const color = DERIVED_CHART_COLORS[id % DERIVED_CHART_COLORS.length];
     const newDef: DerivedChannel = { ...def, id, color };
 
@@ -576,7 +564,7 @@ export function useAppState() {
     derivedSamplesMap,
     cursorStore,
     setSession,
-    setLoading,
+    beginLoading,
     setError,
     setProgress,
     toggleChannel,

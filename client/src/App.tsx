@@ -39,7 +39,7 @@ export default function App() {
     derivedSamplesMap,
     cursorStore,
     setSession,
-    setLoading,
+    beginLoading,
     setError,
     setProgress,
     toggleChannel,
@@ -216,7 +216,7 @@ export default function App() {
     setLoadedSessionExportBase(
       sanitizeExportFilePart(quickscopeSessionExportBaseName(displayName)),
     );
-    setLoading(true);
+    beginLoading();
     setProgress({ stage: 'Building session...', percent: 50 });
     try {
       await buildAndSetSession(info, fileName, sessionId, generation);
@@ -227,12 +227,12 @@ export default function App() {
       // failure back so the session browser can show it.
       throw new Error(message);
     }
-  }, [buildAndSetSession, setLoading, setProgress, setError, beginSessionChange, isCurrentSession]);
+  }, [buildAndSetSession, beginLoading, setProgress, setError, beginSessionChange, isCurrentSession]);
 
   /** Called when user uploads a file from the analysis view header */
   const handleFileSelected = useCallback(async (file: File) => {
     const generation = beginSessionChange();
-    setLoading(true);
+    beginLoading();
     setProgress({ stage: 'Uploading to backend...', percent: 1 });
 
     try {
@@ -257,7 +257,7 @@ export default function App() {
       if (!isCurrentSession(generation)) return;
       setError(`Failed to upload XRK file: ${err instanceof Error ? err.message : String(err)}`);
     }
-  }, [setLoading, setProgress, buildAndSetSession, setError, beginSessionChange, isCurrentSession]);
+  }, [beginLoading, setProgress, buildAndSetSession, setError, beginSessionChange, isCurrentSession]);
 
   const handleBackToBrowser = useCallback(() => {
     setDataSession(null);
