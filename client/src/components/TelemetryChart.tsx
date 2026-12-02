@@ -64,7 +64,6 @@ export function TelemetryChart({
   const containerRef = useRef<HTMLDivElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const [deltaMode, setDeltaMode] = useState(false);
-  // Both delta cursors (seconds), mirrored from the refs for the docked readout.
   // Placed delta cursors (seconds), for the Δ readout. Not React state: they
   // change on every mouse move while a cursor is dragged.
   const deltaStore = useMemo(() => createValueStore<DeltaCursors | null>(null), []);
@@ -104,7 +103,6 @@ export function TelemetryChart({
     if (!rafIdRef.current) rafIdRef.current = requestAnimationFrame(frame);
   }, [frame]);
 
-  // Cache for global min/max per channel (recomputed when channelDataMap changes)
   // Traces, y-ranges and min/max per series, reused while the zoom is unchanged.
   const frameCache = useRef<ChartFrameCache>(new WeakMap());
   // Smoothed Y-ranges: lerp toward target to avoid jumps. Key is channelId or "overlay:units".
@@ -396,7 +394,6 @@ export function TelemetryChart({
 
     ctx.restore();
   }, [session, sessionDuration, channelDataMap, visibleChannels, computeStripLayouts, timeToX, leftMargin, rightMargin, chartMode, overlayAxisLayout, fontScale, compareLaps, compareSeries]);
-
 
   // ─── On-demand drawing ─────────────────────────────────────────────────
   useEffect(() => {

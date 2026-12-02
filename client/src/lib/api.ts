@@ -1,7 +1,4 @@
-/**
- * QuickScope API Client
- * Communicates with the Python/libxrk backend
- */
+/** Client for the QuickScope backend's HTTP and WebSocket API. */
 
 import { filenameFromContentDisposition } from './contentDisposition';
 import type { LapSource } from './xrk-parser';
@@ -263,7 +260,7 @@ export async function updateSettings(settings: Partial<Settings>): Promise<Setti
   return res.json();
 }
 
-// ─── Analysis (existing — operate on loaded session) ────────────────────────
+// ─── Analysis ───────────────────────────────────────────────────────────────
 
 export interface UploadProgress {
   loaded: number;
@@ -277,11 +274,10 @@ export interface UploadProgress {
 /**
  * Upload an .xrk/.xrz file with progress reporting.
  *
- * Uses XMLHttpRequest because the standard `fetch` API has no upload-progress
- * event in browsers. This is critical for diagnosing the "phone uploads were
- * slow and never showed up" report — we now show byte progress + rate +
- * ETA in the UI, and a stalled connection becomes obvious instead of
- * looking like a hung tab.
+ * Uses XMLHttpRequest because `fetch` has no upload-progress event in
+ * browsers. The UI shows bytes, rate and ETA, so a slow or stalled upload
+ * (from a phone at the track, say) is visible instead of looking like a
+ * hung tab.
  */
 export async function uploadFile(
   file: File,

@@ -1,6 +1,6 @@
 /**
- * Cursor and delta panel drawing for the telemetry chart.
- * Handles cursor lines, value readout pills, hover crosshair, and delta comparison panel.
+ * Cursor drawing for the telemetry chart: cursor lines, value pills, the hover
+ * crosshair and the shaded delta region, plus the values for the Δ readout.
  */
 import type { DrawContext, StripLayout } from './chart-utils';
 import {
@@ -226,7 +226,7 @@ export function computeDelta(
   return { deltaT: Math.abs(cursorB - cursorA), rows };
 }
 
-/** Draw all cursor overlays: cursor lines, value pills, hover, delta panel */
+/** Draw all cursor overlays: delta shading, cursor lines, value pills, hover. */
 export function drawCursors(dc: DrawContext, cursor: CursorState, axisY: number): void {
   const { ctx, lm, rm, w, xRange, plotW } = dc;
 

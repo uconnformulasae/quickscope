@@ -11,7 +11,6 @@
  */
 import { upperBound } from './binary-search';
 
-
 export interface ChannelData {
   timestamps: number[];
   values: number[];

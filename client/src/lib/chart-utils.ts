@@ -177,7 +177,6 @@ export function clamp(v: number, lo: number, hi: number) {
   return Math.max(lo, Math.min(hi, v));
 }
 
-/** Given a sorted-by-timestamp sample array, find the index of the nearest sample to `t`. */
 /** Interpolate value at time `t` given sorted samples.
  *  Finds the bracketing pair that `t` falls between and lerps. */
 export function interpolateValue(samples: ChannelSample[], tMs: number): number | null {
@@ -300,8 +299,7 @@ export interface SeriesScan {
 
 /**
  * Walk samples[start, end) once and produce the trace to draw, the value
- * range for the y-axis and the min/max markers. These used to be three
- * separate walks over the same samples on every frame.
+ * range for the y-axis and the min/max markers.
  *
  * The trace is the samples themselves when there are fewer than 4 per pixel;
  * otherwise each pixel column keeps its first, min, max and last sample, which

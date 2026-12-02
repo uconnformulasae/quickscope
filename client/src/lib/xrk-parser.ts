@@ -1,10 +1,7 @@
 /**
- * QuickScope — XRK Types & Client-Side Helpers
- *
- * Type interfaces for the XRK session data model.
- * Binary parsing has been moved to the Python/libxrk backend.
- * This file retains only the shared types, downsampling, and formatting helpers
- * that run client-side.
+ * The client's session data model (channels, samples, laps, metadata) and the
+ * stats and time-formatting helpers that work on it. The backend parses the
+ * XRK files; this file only holds what it returns.
  */
 
 export interface ChannelDef {
@@ -56,7 +53,6 @@ export interface ParseProgress {
   stage: string;
   percent: number;
 }
-
 
 export interface ChannelStats {
   min: number;

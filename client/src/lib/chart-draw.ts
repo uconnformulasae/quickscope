@@ -1,6 +1,5 @@
 /**
  * Chart drawing functions — grid, traces, axes, labels, legend, x-axis.
- * Separated from TelemetryChart.tsx for readability.
  */
 import type { ChannelSample } from './xrk-parser';
 import type { ChartSeriesCacheEntry, DrawContext, StripLayout } from './chart-utils';
@@ -154,7 +153,6 @@ export function drawStrips(dc: DrawContext): void {
     const series = seriesOf(dc, allSamples);
 
     const [yMin, yMax] = computeStripYRange(dc, strip, allSamples, def.units);
-    // Min-max per-pixel optimization for rendering (pixel-identical output)
     const ds = series.trace;
     const ySpan = yMax - yMin || 1;
     const valToY = (v: number) =>
@@ -217,7 +215,7 @@ export function drawStrips(dc: DrawContext): void {
       if (chartMode === 'overlay') gridDrawnForOverlay = true;
     }
 
-    // Line trace(s), clipped to the plot: getVisibleSamples pads past the
+    // Line trace(s), clipped to the plot: visibleSampleRange pads past the
     // window edges so lines run to the border, but must not draw past it.
     ctx.save();
     ctx.beginPath();
