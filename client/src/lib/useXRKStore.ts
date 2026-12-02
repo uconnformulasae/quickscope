@@ -235,6 +235,18 @@ async function computeDerivedSamples(
   return computePythonSamples(def.expression, channelData);
 }
 
+/** A copy of the derived samples map with id set to samples, or dropped for null. */
+function withDerivedSamples(
+  map: Map<number, ChannelSample[]>,
+  id: number,
+  samples: ChannelSample[] | null,
+): Map<number, ChannelSample[]> {
+  const next = new Map(map);
+  if (samples) next.set(id, samples);
+  else next.delete(id);
+  return next;
+}
+
 export function useAppState() {
   const [state, setState] = useState<AppState>({
     session: null,
@@ -456,6 +468,21 @@ export function useAppState() {
     return fetched;
   }, []);
 
+  /** Load the channels def refers to, then evaluate it: its samples, an error
+   *  message, or SESSION_CHANGED when another session loaded meanwhile. */
+  const evaluateDerived = useCallback(async (
+    session: XRKSession,
+    def: DerivedChannel,
+  ): Promise<ChannelSample[] | string> => {
+    // `state.session` here is this render's value and can never differ from
+    // `session`; only the generation ref sees a switch that happened meanwhile.
+    const generation = sessionGenRef.current;
+    const extraSamples = await ensureExpressionChannelsLoaded(session, def);
+    if (generation !== sessionGenRef.current) return SESSION_CHANGED;
+    const result = await computeDerivedSamples(def, session, state.derivedChannels, derivedSamplesMap, extraSamples);
+    return generation !== sessionGenRef.current ? SESSION_CHANGED : result;
+  }, [state.derivedChannels, derivedSamplesMap, ensureExpressionChannelsLoaded]);
+
   const addDerivedChannel = useCallback(async (
     def: Omit<DerivedChannel, 'id' | 'color'>
   ): Promise<{ error: string } | { id: number }> => {
@@ -465,14 +492,7 @@ export function useAppState() {
     const id = nextDerivedIdRef.current++;
     const color = DERIVED_CHART_COLORS[id % DERIVED_CHART_COLORS.length];
     const newDef: DerivedChannel = { ...def, id, color };
-
-    // `state.session` here is this render's value and can never differ from
-    // `session`; only the generation ref sees a switch that happened meanwhile.
-    const generation = sessionGenRef.current;
-    const extraSamples = await ensureExpressionChannelsLoaded(session, def);
-    if (generation !== sessionGenRef.current) return { error: SESSION_CHANGED };
-    const result = await computeDerivedSamples(newDef, session, state.derivedChannels, derivedSamplesMap, extraSamples);
-    if (generation !== sessionGenRef.current) return { error: SESSION_CHANGED };
+    const result = await evaluateDerived(session, newDef);
     if (typeof result === 'string') return { error: result };
 
     setState(prev => ({
@@ -480,15 +500,9 @@ export function useAppState() {
       derivedChannels: [...prev.derivedChannels, newDef],
       activeChannels: [...prev.activeChannels, { channelId: id, color }],
     }));
-
-    setDerivedSamplesMap(prev => {
-      const next = new Map(prev);
-      next.set(id, result);
-      return next;
-    });
-
+    setDerivedSamplesMap(prev => withDerivedSamples(prev, id, result));
     return { id };
-  }, [state.session, state.derivedChannels, derivedSamplesMap, ensureExpressionChannelsLoaded]);
+  }, [state.session, evaluateDerived]);
 
   const removeDerivedChannel = useCallback((id: number) => {
     setState(prev => ({
@@ -496,11 +510,7 @@ export function useAppState() {
       derivedChannels: prev.derivedChannels.filter(d => d.id !== id),
       activeChannels: prev.activeChannels.filter(c => c.channelId !== id),
     }));
-    setDerivedSamplesMap(prev => {
-      const next = new Map(prev);
-      next.delete(id);
-      return next;
-    });
+    setDerivedSamplesMap(prev => withDerivedSamples(prev, id, null));
   }, []);
 
   const updateDerivedChannel = useCallback(async (
@@ -514,26 +524,16 @@ export function useAppState() {
     if (!existing) return { error: 'Channel not found' };
 
     const updated: DerivedChannel = { ...existing, ...def };
-    const generation = sessionGenRef.current;
-    const extraSamples = await ensureExpressionChannelsLoaded(session, def);
-    if (generation !== sessionGenRef.current) return { error: SESSION_CHANGED };
-    const result = await computeDerivedSamples(updated, session, state.derivedChannels, derivedSamplesMap, extraSamples);
-    if (generation !== sessionGenRef.current) return { error: SESSION_CHANGED };
+    const result = await evaluateDerived(session, updated);
     if (typeof result === 'string') return { error: result };
 
     setState(prev => ({
       ...prev,
       derivedChannels: prev.derivedChannels.map(d => d.id === id ? updated : d),
     }));
-
-    setDerivedSamplesMap(prev => {
-      const next = new Map(prev);
-      next.set(id, result);
-      return next;
-    });
-
+    setDerivedSamplesMap(prev => withDerivedSamples(prev, id, result));
     return { id };
-  }, [state.session, state.derivedChannels, derivedSamplesMap, ensureExpressionChannelsLoaded]);
+  }, [state.session, state.derivedChannels, evaluateDerived]);
 
   /**
    * Preview derived channel (evaluate but don't commit to state)
@@ -546,18 +546,14 @@ export function useAppState() {
     if (!session) return 'No session loaded';
 
     const tempDef: DerivedChannel = { ...def, id: existingId ?? -1, color: '#ffffff' };
-    const generation = sessionGenRef.current;
-    const extraSamples = await ensureExpressionChannelsLoaded(session, def);
-    if (generation !== sessionGenRef.current) return SESSION_CHANGED;
-    const result = await computeDerivedSamples(tempDef, session, state.derivedChannels, derivedSamplesMap, extraSamples);
-    if (generation !== sessionGenRef.current) return SESSION_CHANGED;
+    const result = await evaluateDerived(session, tempDef);
     if (typeof result === 'string') return result;
 
     return {
       timestamps: result.map(s => s.timestamp),
       values: result.map(s => s.value),
     };
-  }, [state.session, state.derivedChannels, derivedSamplesMap, ensureExpressionChannelsLoaded]);
+  }, [state.session, evaluateDerived]);
 
   return {
     state,
