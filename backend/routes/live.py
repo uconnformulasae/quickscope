@@ -14,12 +14,11 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from origins import is_allowed_request_origin
 
 from services.aim_primary_hub import get_aim_primary_hub
-from services.aim_discovery import DEFAULT_DEVICE_IP, resolve_device_host
+from services.aim_discovery import resolve_device_host
 from services.aim_device_cache import get_cached
 from services import aim_live, live_channel_cache
 from services.aim_live import user_visible_error
 from services.aim_live_trace import AimLiveTrace
-from services.settings_store import load as load_settings
 
 logger = logging.getLogger(__name__)
 
@@ -45,14 +44,8 @@ async def live_ws(websocket: WebSocket) -> None:
         await websocket.close(code=1008)
         return
     await websocket.accept()
-    settings = load_settings()
-    cached = get_cached()
     host = resolve_device_host()
-    logger.info(
-        "Live WS: client connected (configured_host=%s cached=%s)",
-        settings.get("aim_device_ip", DEFAULT_DEVICE_IP),
-        cached.ip if cached else None,
-    )
+    logger.info("Live WS: client connected (host=%s)", host)
     trace = AimLiveTrace(configured_host=host)
     hub = get_aim_primary_hub()
     try:
