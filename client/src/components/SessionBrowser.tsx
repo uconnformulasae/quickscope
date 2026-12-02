@@ -149,10 +149,6 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
     return () => document.removeEventListener('mousedown', onDocumentMouseDown);
   }, [exportMenuSessionId]);
 
-  const handleAimPickerDownloaded = useCallback(() => {
-    refreshSessions();
-  }, [refreshSessions]);
-
   // The backend has one active session, and channel data is fetched from
   // whichever that is. Two loads in flight can pair one session's metadata
   // with another's data, so a second load waits until the first has finished
@@ -838,7 +834,7 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
         {aimPickerOpen && (
         <AimSessionPicker
           onClose={() => setAimPickerOpen(false)}
-          onDownloaded={handleAimPickerDownloaded}
+          onDownloaded={refreshSessions}
         />
         )}
       </Presence>
