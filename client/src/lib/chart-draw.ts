@@ -322,7 +322,7 @@ export function drawStrips(dc: DrawContext): void {
   }
 }
 
-export type VisibleMinMax = ChartSeriesCacheEntry['minMax'];
+type VisibleMinMax = ChartSeriesCacheEntry['minMax'];
 
 function minMaxText(mm: NonNullable<VisibleMinMax>, units: string): string {
   return `min ${formatValue(mm.min.value)} · max ${formatValue(mm.max.value)}${units ? ` ${units}` : ''}`;

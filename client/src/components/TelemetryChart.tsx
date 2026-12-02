@@ -5,7 +5,6 @@ import { RotateCcw, ImageDown, X } from 'lucide-react';
 import {
   type TelemetryChartProps, type StripLayout, type DrawContext, type ChartFrameCache,
   LEFT_MARGIN, RIGHT_MARGIN, BOTTOM_AXIS_HEIGHT, MIN_STRIP_HEIGHT, AXIS_WIDTH,
-  DEBOUNCE_MS,
   clamp, niceAxisTicks, getChartColors, toDarkChartColor,
 } from '../lib/chart-utils';
 import { computeOverlayYRanges, drawStrips, drawOverlayLegend, drawCompareLegend, drawXAxis, overlayLegendHeight } from '../lib/chart-draw';
@@ -24,6 +23,7 @@ import { createValueStore, useStoreValue, type ValueStore } from '../lib/cursorS
 
 /** Grab distance (px) for dragging a delta cursor. */
 const CURSOR_HIT_PX = 6;
+const VIEW_RANGE_DEBOUNCE_MS = 100;
 
 // ─── Main Component ─────────────────────────────────────────────────────────
 
@@ -287,7 +287,7 @@ export function TelemetryChart({
       } else {
         onViewRangeChange({ startMs: range[0] * 1000, endMs: range[1] * 1000 });
       }
-    }, DEBOUNCE_MS);
+    }, VIEW_RANGE_DEBOUNCE_MS);
   }, [onViewRangeChange]);
 
   // ─── Compute strip layout ─────────────────────────────────────────────

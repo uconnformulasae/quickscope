@@ -169,8 +169,6 @@ export function getChartColors(el: HTMLElement): ChartColors {
   };
 }
 
-export const DEBOUNCE_MS = 100;
-
 // ─── Pure Helpers ───────────────────────────────────────────────────────────
 
 export function clamp(v: number, lo: number, hi: number) {

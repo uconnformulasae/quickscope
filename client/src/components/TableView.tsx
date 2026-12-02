@@ -3,7 +3,8 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { Clock } from 'lucide-react';
 import type { XRKSession, ChannelSample } from '../lib/xrk-parser';
 import type { ActiveChannel, DerivedChannel } from '../lib/useXRKStore';
-import { buildTableData, findRowByTimestamp } from '../lib/table-data';
+import { buildTableData } from '../lib/table-data';
+import { nearestIndex } from '../lib/binary-search';
 import { useDisplaySamples } from '../lib/useDisplaySamples';
 import { formatValue } from '../lib/chart-utils';
 
@@ -86,7 +87,7 @@ export function TableView({
     const seconds = parseFloat(searchValue);
     if (isNaN(seconds)) return;
     const ms = seconds * 1000;
-    const idx = findRowByTimestamp(table.timestamps, ms);
+    const idx = nearestIndex(table.timestamps, ms);
     setHighlightedRow(idx);
     virtualizer.scrollToIndex(idx, { align: 'center' });
   }, [searchValue, table, virtualizer]);
