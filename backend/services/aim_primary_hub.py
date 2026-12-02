@@ -90,16 +90,16 @@ class AimPrimaryHub:
         if (
             self._client is not None
             and self._client.connected
-            and getattr(self._client, "_handshake_done", False)
+            and self._client.handshake_done
             and self._client.host == target
-            and getattr(self._client, "port", port) == port
+            and self._client.port == port
         ):
             if trace is not None:
                 # Rebind to the current WS session's trace -- the client
                 # itself is being reused (fast reconnect, TCP kept open),
                 # but its old trace file was already closed when the
                 # previous WS session ended.
-                self._client._session_trace = trace
+                self._client.trace = trace
             return self._client
 
         await self.close_primary()

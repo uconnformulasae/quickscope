@@ -1,6 +1,6 @@
 """Regression tests for the "I/O operation on closed file" live-connect crash.
 
-AimPrimaryHub keeps the underlying AimLiveClient (and its `_session_trace`
+AimPrimaryHub keeps the underlying AimLiveClient (and its `trace`
 reference) alive across WebSocket reconnects to skip re-handshaking, but
 each WS session's AimLiveTrace file is closed when that session ends
 (routes/live.py's `finally: trace.close(...)`). A late event from a client
@@ -49,8 +49,9 @@ class _FakeConnectedClient:
 
     def __init__(self, host: str) -> None:
         self.host = host
-        self._handshake_done = True
-        self._session_trace = None
+        self.port = 2000
+        self.handshake_done = True
+        self.trace = None
 
     @property
     def connected(self) -> bool:
@@ -69,14 +70,14 @@ def test_ensure_primary_rebinds_trace_on_reused_client(tmp_path, monkeypatch):
         hub._client = _FakeConnectedClient("10.0.0.1")
 
         old_trace = AimLiveTrace(configured_host="10.0.0.1")
-        hub._client._session_trace = old_trace
+        hub._client.trace = old_trace
         old_trace.close(outcome="normal")  # previous WS session ended
 
         new_trace = AimLiveTrace(configured_host="10.0.0.1")
         client = await hub.ensure_primary("10.0.0.1", trace=new_trace)
 
         assert client is hub._client
-        assert client._session_trace is new_trace
+        assert client.trace is new_trace
         new_trace.close(outcome="normal")
 
     asyncio.run(body())

@@ -239,8 +239,9 @@ class _FakePrimary:
         self.calls: list[str] = []
         self.fail_on = fail_on
         self.connected = True
-        self._handshake_done = True
+        self.handshake_done = True
         self.host = "10.0.0.1"
+        self.port = 2000
 
     async def fetch_session_list(self) -> list[dict]:
         self.calls.append("list")

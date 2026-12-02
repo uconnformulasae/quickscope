@@ -16,9 +16,10 @@ class FakeClient:
 
     def __init__(self, host, port=2000, trace=None):
         self.host = host
-        self._session_trace = trace
+        self.port = port
+        self.trace = trace
         self.connected = False
-        self._handshake_done = False
+        self.handshake_done = False
         self.closed = False
         self.stop_streaming_calls = 0
         FakeClient.instances.append(self)
@@ -27,7 +28,7 @@ class FakeClient:
         if FakeClient.fail_connect is not None:
             raise FakeClient.fail_connect
         self.connected = True
-        self._handshake_done = True
+        self.handshake_done = True
 
     async def close(self):
         self.closed = True
@@ -71,7 +72,7 @@ def test_ensure_primary_reuses_connected_client_and_rebinds_trace(fake_client):
 
     assert first is second
     assert len(fake_client.instances) == 1
-    assert second._session_trace == "trace-2"
+    assert second.trace == "trace-2"
 
 
 def test_ensure_primary_reconnects_when_host_changes(fake_client):

@@ -172,7 +172,7 @@ def test_primary_connection_uses_the_port_from_settings(monkeypatch):
 
     class _Client:
         connected = True
-        _handshake_done = True
+        handshake_done = True
 
         def __init__(self, host, port, trace=None):
             self.host, self.port = host, port

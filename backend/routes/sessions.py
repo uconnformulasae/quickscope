@@ -295,7 +295,7 @@ async def _find_device(*, trust_cache: bool) -> dict | None:
     still reported as gone.
     """
     hub = get_aim_primary_hub()
-    if trust_cache or getattr(hub, "primary_connected", False):
+    if trust_cache or hub.primary_connected:
         cached = aim_device_cache.get_cached()
         if cached is not None:
             return _cached_device_info(cached)

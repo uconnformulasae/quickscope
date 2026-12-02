@@ -290,8 +290,9 @@ def test_hub_drops_the_primary_after_a_failed_session_list():
 
     class _Client:
         connected = True
-        _handshake_done = True
+        handshake_done = True
         host = "10.0.0.1"
+        port = 2000
         closed = False
 
         async def fetch_session_list(self):

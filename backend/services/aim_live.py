@@ -399,7 +399,7 @@ class AimLiveClient:
         self.host = host
         self.port = port
         self.identity: Optional[Identity] = None
-        self._session_trace = trace
+        self.trace = trace
         self._reader: Optional[asyncio.StreamReader] = None
         self._writer: Optional[asyncio.StreamWriter] = None
         self._buf = bytearray()
@@ -440,6 +440,11 @@ class AimLiveClient:
         """Consecutive 2 s waits that ended without a live snapshot."""
         return self._poll_a_timeouts
 
+    @property
+    def handshake_done(self) -> bool:
+        """True once the live handshake finished on the current TCP."""
+        return self._handshake_done
+
     def _emit_status(self, state: str, **fields: object) -> None:
         if self.on_status is not None:
             try:
@@ -448,8 +453,8 @@ class AimLiveClient:
                 logger.debug("AiM live: on_status callback failed", exc_info=True)
 
     def _emit_trace(self, event: str, **fields: object) -> None:
-        if self._session_trace is not None:
-            self._session_trace.log(event, **fields)
+        if self.trace is not None:
+            self.trace.log(event, **fields)
 
     @property
     def connected(self) -> bool:
