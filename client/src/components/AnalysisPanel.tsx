@@ -87,7 +87,6 @@ export function AnalysisPanel({
 
   return (
     <div className="flex flex-col h-full bg-card border-l border-border overflow-hidden">
-      {/* Tab bar */}
       <div ref={barRef} className="relative flex-shrink-0 flex border-b border-border">
         {TABS.map(tab => {
           const Icon = tab.icon;
@@ -118,7 +117,6 @@ export function AnalysisPanel({
         )}
       </div>
 
-      {/* Tab content */}
       <div className="flex-1 overflow-y-auto overscroll-contain">
         <div key={analysisTab} className="qs-fade-in h-full">
         {analysisTab === 'stats' && (

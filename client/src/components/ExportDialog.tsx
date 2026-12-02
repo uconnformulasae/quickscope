@@ -90,7 +90,6 @@ export function ExportDialog({
 
   const selectedCount = selectedIds.size;
   const totalRows = useMemo(() => {
-    // Estimate based on maximum sample count among selected channels
     let max = 0;
     for (const ch of allChannels) {
       if (selectedIds.has(ch.id)) {
@@ -159,7 +158,6 @@ export function ExportDialog({
       className="w-full max-w-md mx-4 flex flex-col overflow-hidden"
       style={{ maxHeight: '80vh' }}
     >
-      {/* Header */}
       <div className="flex items-center justify-between px-4 py-3 border-b border-border flex-shrink-0">
         <div className="flex items-center gap-2">
           <Download className="w-4 h-4 text-primary-text" />
@@ -173,7 +171,6 @@ export function ExportDialog({
         </button>
       </div>
 
-      {/* Search + Select All/None */}
       <div className="px-4 pt-3 pb-2 flex-shrink-0 space-y-2">
         <div className="relative">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground pointer-events-none" />
@@ -202,7 +199,6 @@ export function ExportDialog({
         </div>
       </div>
 
-      {/* Channel list */}
       <div className="flex-1 overflow-y-auto px-4 pb-2 space-y-0.5 min-h-0">
         {filteredChannels.map(ch => {
           const isSelected = selectedIds.has(ch.id);
@@ -236,7 +232,6 @@ export function ExportDialog({
         )}
       </div>
 
-      {/* Footer */}
       <div className="flex items-center justify-between px-4 py-3 border-t border-border flex-shrink-0 bg-muted/10">
         <div className="text-xs text-muted-foreground">
           {exportError ? (

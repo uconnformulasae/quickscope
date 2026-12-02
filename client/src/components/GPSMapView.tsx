@@ -69,7 +69,6 @@ export function GPSMapView({ sessionKey, cursorTime, lapMarkers = NO_LAPS, selec
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Fetch GPS data
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -92,7 +91,6 @@ export function GPSMapView({ sessionKey, cursorTime, lapMarkers = NO_LAPS, selec
     return () => { cancelled = true; };
   }, [sessionKey]);
 
-  // Initialize map when data is ready
   useEffect(() => {
     if (!gpsData || !mapContainerRef.current) return;
 
@@ -121,7 +119,6 @@ export function GPSMapView({ sessionKey, cursorTime, lapMarkers = NO_LAPS, selec
 
       if (coords.length < 2) return;
 
-      // Create map
       const map = L.map(container, {
         zoomControl: true,
         attributionControl: true,
@@ -135,7 +132,6 @@ export function GPSMapView({ sessionKey, cursorTime, lapMarkers = NO_LAPS, selec
       const trail = L.layerGroup().addTo(map);
       map.createPane(CURSOR_PANE).style.zIndex = '450';
 
-      // Fit bounds
       const bounds = L.latLngBounds(coords);
       map.fitBounds(bounds, { padding: [20, 20] });
       // Tab panel may mount before layout settles; tiles stay blank without this.
@@ -144,7 +140,6 @@ export function GPSMapView({ sessionKey, cursorTime, lapMarkers = NO_LAPS, selec
         map.fitBounds(bounds, { padding: [20, 20] });
       });
 
-      // Cursor position marker
       const marker = L.circleMarker(coords[0], {
         pane: CURSOR_PANE,
         radius: 6,

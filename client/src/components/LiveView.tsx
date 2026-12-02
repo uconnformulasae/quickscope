@@ -184,7 +184,6 @@ export function LiveView({ onBack, aimDevice = null }: Props) {
 
         <div className="flex-1" />
 
-        {/* Device pill */}
         {device && (
           <div className="hidden sm:flex items-center gap-1.5 text-xs text-muted-foreground">
             <span className="font-mono">AiM {device.model}</span>

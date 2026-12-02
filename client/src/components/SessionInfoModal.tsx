@@ -101,7 +101,6 @@ export function SessionInfoModal({
 
   return (
     <Modal onClose={onClose} className="w-[520px] overflow-hidden">
-      {/* Header */}
       <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-border">
         <span className="text-[15px] font-semibold text-foreground">Session Info</span>
         <div className="flex items-center gap-2">
@@ -122,7 +121,6 @@ export function SessionInfoModal({
         </div>
       </div>
 
-      {/* Body */}
       <div className="px-6 py-2">
         {fields.map((field) => (
           <EditableRow
@@ -135,14 +133,12 @@ export function SessionInfoModal({
         ))}
       </div>
 
-      {/* Error */}
       {error && (
         <div className="mx-6 mb-2 px-3 py-2 rounded-md text-xs bg-red-500/10 text-red-500 dark:text-red-400 border border-red-500/20">
           {error}
         </div>
       )}
 
-      {/* Footer (edit mode only) */}
       {editing && (
         <div className="flex justify-end gap-2 px-6 pb-5 pt-3 border-t border-border">
           <button

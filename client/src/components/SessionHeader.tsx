@@ -73,7 +73,6 @@ export function SessionHeader({
 
   return (
     <header className="flex items-center gap-3 px-3 h-10 border-b border-border bg-card flex-shrink-0 overflow-visible relative z-[1100]">
-      {/* Back + Logo + toggle */}
       <div className="flex items-center gap-2">
         <button
           onClick={onBack}
@@ -92,7 +91,6 @@ export function SessionHeader({
         <QuickScopeLogo size={24} textClass="text-sm" />
       </div>
 
-      {/* Chart / Table segmented toggle */}
       {session && (
         <div className="relative grid grid-cols-2 bg-muted rounded-md p-0.5 border border-border/50">
           {/* Sliding highlight; retargets mid-slide when toggled quickly. */}
@@ -125,7 +123,6 @@ export function SessionHeader({
         </div>
       )}
 
-      {/* File name */}
       {fileName && (
         // The file is this window's title: plain, foreground, no container.
         <div className="hidden sm:flex items-center gap-1.5 min-w-0">
@@ -134,7 +131,6 @@ export function SessionHeader({
         </div>
       )}
 
-      {/* Session metadata pills */}
       {metadata && (
         <div className="flex items-center gap-3.5 overflow-hidden min-w-0">
           <MetaPill icon={<Car className="w-3 h-3" />} value={metadata.vehicle} />
@@ -152,7 +148,6 @@ export function SessionHeader({
         </div>
       )}
 
-      {/* Right controls */}
       <div className="flex items-center gap-1 ml-auto flex-shrink-0">
         {session && (
           <div className="hidden md:flex items-center gap-1 px-2 text-xs text-muted-foreground">
@@ -161,7 +156,6 @@ export function SessionHeader({
           </div>
         )}
 
-        {/* 3-dot dropdown menu */}
         <div className="relative" ref={menuRef}>
           <button
             onClick={() => setMenuOpen(!menuOpen)}
@@ -213,7 +207,6 @@ export function SessionHeader({
           </Presence>
         </div>
 
-        {/* Hidden file input */}
         <input
           ref={fileInputRef}
           type="file"

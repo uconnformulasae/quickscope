@@ -57,11 +57,9 @@ export function TableView({
     return merged;
   }, [columns, session.samples, derivedSamplesMap, display]);
 
-  // Build table data
   const channelIds = useMemo(() => columns.map(c => c.channelId), [columns]);
   const table = useMemo(() => buildTableData(channelIds, allSamplesMap), [channelIds, allSamplesMap]);
 
-  // Virtualizer
   const virtualizer = useVirtualizer({
     count: table.rowCount,
     getScrollElement: () => parentRef.current,
@@ -106,7 +104,6 @@ export function TableView({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-      {/* Search bar */}
       <div className="flex items-center gap-2 px-3 py-1.5 border-b border-border bg-card/50 flex-shrink-0">
         <Clock className="w-3.5 h-3.5 text-muted-foreground" />
         <input
@@ -124,13 +121,11 @@ export function TableView({
         </span>
       </div>
 
-      {/* Table scroll container */}
       <div
         ref={parentRef}
         className="flex-1 overflow-auto"
       >
         <div className="min-w-max relative">
-          {/* Table header (sticky inside scroll container) */}
           <div className="sticky top-0 z-10 flex border-b border-border bg-card">
             <div className="w-24 flex-shrink-0 px-3 py-2 text-[11px] font-semibold text-muted-foreground font-mono border-r border-border/30">
               Time (s)
@@ -149,7 +144,6 @@ export function TableView({
             ))}
           </div>
 
-          {/* Virtualized rows */}
           <div
             style={{
               height: `${virtualizer.getTotalSize()}px`,

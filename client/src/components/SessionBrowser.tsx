@@ -445,7 +445,6 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
 
         <div className="flex-1" />
 
-        {/* Search */}
         <div className="relative">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
           <input
@@ -483,7 +482,6 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
         </button>
       </header>
 
-      {/* Error banner */}
       {error && (
         <div className="mx-4 mt-2 px-3 py-2 rounded-md text-xs bg-red-500/10 text-red-500 dark:text-red-400 border border-red-500/20">
           {error}
@@ -491,7 +489,6 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
         </div>
       )}
 
-      {/* Upload progress banner */}
       {uploadProgress && (
         <div className="mx-4 mt-2 px-3 py-2 rounded-md text-xs bg-primary/10 border border-primary/20">
           <div className="flex items-center justify-between mb-1.5">
@@ -510,7 +507,6 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
         </div>
       )}
 
-      {/* Activity log panel */}
       {showActivityLog && (
         <div className="mx-4 mt-2 rounded-md border border-border/50 bg-card/50 overflow-hidden">
           <div className="flex items-center justify-between px-3 py-2 border-b border-border/50">
@@ -638,7 +634,6 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
         </div>
       )}
 
-      {/* Session list */}
       <div id="session-list-scroll" className="flex-1 overflow-y-auto px-4 py-3">
         {sessionsLoading ? (
           <div className="flex flex-col items-center justify-center h-full gap-3 text-muted-foreground">
@@ -692,14 +687,12 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
                   }}
                   className={`w-full flex items-center gap-3 px-3.5 py-2.5 first:rounded-t-xl last:rounded-b-xl text-left hover:bg-[hsl(225,35%,93%)] dark:hover:bg-muted/70 focus-visible:bg-muted/70 transition-colors group ${isLoading ? 'opacity-60' : 'cursor-pointer'}`}
                 >
-                  {/* GPS thumbnail (only for sessions with a local file) */}
                   {session.local_path ? (
                     <GPSThumbnail sessionId={session.id} size={36} />
                   ) : (
                     <div aria-hidden className="w-9 h-9 rounded-md bg-muted/50 flex-shrink-0" />
                   )}
 
-                  {/* Main info */}
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       {renamingId === session.id ? (
@@ -738,7 +731,6 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
                     </div>
                   </div>
 
-                  {/* Meta pills */}
                   <div className="hidden sm:flex items-center gap-4 flex-shrink-0 text-[13px] text-muted-foreground">
                     {session.index_status === 'pending' ? (
                       <span
@@ -759,7 +751,6 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
                     </span>
                   </div>
 
-                  {/* Actions */}
                   <div className="flex items-center gap-1 flex-shrink-0">
                     {isLoading ? (
                       <Loader2 className="w-4 h-4 text-primary-text animate-spin" />
@@ -834,7 +825,6 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
         )}
       </div>
 
-      {/* Drag overlay */}
       {isDragOver && (
         <div className="absolute inset-0 bg-primary/10 border-2 border-dashed border-primary/50 flex items-center justify-center z-10 rounded-lg">
           <div className="bg-card/90 rounded-xl px-6 py-4 text-center">
@@ -844,7 +834,6 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
         </div>
       )}
 
-      {/* AiM Session Picker */}
       <Presence show={aimPickerOpen}>
         {aimPickerOpen && (
         <AimSessionPicker
@@ -864,7 +853,6 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
         />
       )}
 
-      {/* Footer */}
       <div className="px-4 py-2 border-t border-border/50 bg-card/30 text-xs text-muted-foreground">
         {sessionsLoading
           ? 'Loading sessions…'
@@ -873,5 +861,3 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
     </div>
   );
 }
-
-

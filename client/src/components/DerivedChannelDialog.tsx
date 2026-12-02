@@ -96,7 +96,6 @@ function MiniPreviewChart({
     }
     ctx.stroke();
 
-    // Draw axis labels
     const textColor = getComputedStyle(document.documentElement).getPropertyValue('--chart-text').trim();
     ctx.fillStyle = textColor;
     ctx.font = '9px monospace';
@@ -179,7 +178,6 @@ export function DerivedChannelDialog({
   const autoFilled = useRef({ name: '', units: '' });
   const formulaRef = useRef<FormulaInputHandle>(null);
 
-  // ── Channels available to formulas ──────────────────────────────────────
   // Every channel the device recorded data for, even if its samples haven't
   // been pulled to the client yet — useXRKStore lazy-fetches on preview/submit.
   const sessionCodes = useMemo(() => Array.from(session.channels.values())
@@ -219,7 +217,6 @@ export function DerivedChannelDialog({
     ? checkFormula(expression, code => infoByCode.has(code))
     : null;
 
-  // ── Recipes ─────────────────────────────────────────────────────────────
   const applyRecipe = (r: Recipe, values: Record<string, string>) => {
     const out = r.build(values, labelIndex.labelOf);
     setExpression(out.expression);
@@ -248,7 +245,6 @@ export function DerivedChannelDialog({
     if (recipe) setDetached(true);
   };
 
-  // ── Mode switching ──────────────────────────────────────────────────────
   const handleModeChange = (m: 'formula' | 'python') => {
     setMode(m);
     if (m === 'python' && !expression.trim()) setExpression(PYTHON_TEMPLATE);
@@ -256,7 +252,6 @@ export function DerivedChannelDialog({
     setPreviewResult(null);
   };
 
-  // ── Preview ─────────────────────────────────────────────────────────────
   const previewSeq = useRef(0);
   const runPreview = useCallback(async () => {
     const seq = ++previewSeq.current;
@@ -283,7 +278,6 @@ export function DerivedChannelDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canAutoPreview, expression, mode]);
 
-  // ── Renaming ────────────────────────────────────────────────────────────
   const saveRename = () => {
     if (!renaming) return;
     const next = { ...labels };
@@ -312,8 +306,6 @@ export function DerivedChannelDialog({
     }
   };
 
-
-  // ── Channel browser (grouped, searchable) ───────────────────────────────
   const q = channelSearch.trim().toLowerCase();
   const filtered = q
     ? sortedChannels.filter(c => [labelIndex.labelOf(c.code), c.code, c.description, c.category].some(s => s.toLowerCase().includes(q)))
@@ -328,7 +320,6 @@ export function DerivedChannelDialog({
       closeOnEscape={false}
       className="relative w-[520px] max-w-[calc(100vw-32px)] max-h-[90vh] flex flex-col overflow-hidden"
     >
-      {/* Header */}
       <div className="flex items-center justify-between px-4 py-3 border-b border-border flex-shrink-0">
         <div className="flex items-center gap-2">
           <FlaskConical className="w-4 h-4 text-primary-text" />
@@ -345,11 +336,9 @@ export function DerivedChannelDialog({
         </button>
       </div>
 
-      {/* Scrollable body */}
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
         {mode === 'formula' ? (
           <>
-            {/* Recipes */}
             <div>
               <p className="text-xs text-muted-foreground mb-1.5">Start from a recipe</p>
               <div className="flex flex-wrap gap-1.5">
@@ -370,7 +359,6 @@ export function DerivedChannelDialog({
               </div>
             </div>
 
-            {/* Recipe slots */}
             {recipe && (
               <div className="space-y-2 p-2.5 rounded border border-border/60 bg-muted/20">
                 <p className="text-xs text-muted-foreground">{recipe.blurb}</p>
@@ -417,7 +405,6 @@ export function DerivedChannelDialog({
               </div>
             )}
 
-            {/* Formula */}
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="text-xs text-muted-foreground">Formula</label>
@@ -442,7 +429,6 @@ export function DerivedChannelDialog({
               </p>
             </div>
 
-            {/* Channel browser */}
             <div>
               <button
                 onClick={() => setShowChannelList(v => !v)}
@@ -524,7 +510,6 @@ export function DerivedChannelDialog({
               )}
             </div>
 
-            {/* Function reference */}
             <div>
               <button
                 onClick={() => setShowFunctions(v => !v)}
@@ -546,7 +531,6 @@ export function DerivedChannelDialog({
               )}
             </div>
 
-            {/* Live preview */}
             <PreviewPanel result={previewResult} />
           </>
         ) : (
@@ -601,7 +585,6 @@ export function DerivedChannelDialog({
           </div>
         )}
 
-        {/* Name + Units row */}
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label htmlFor="derived-name" className="block text-xs text-muted-foreground mb-1">Channel Name *</label>
@@ -635,7 +618,6 @@ export function DerivedChannelDialog({
           </button>
         )}
 
-        {/* Submit error */}
         {submitError && (
           <div className="flex items-start gap-2 p-2 bg-red-500/10 border border-red-500/30 rounded text-xs text-red-400">
             <AlertCircle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
@@ -644,7 +626,6 @@ export function DerivedChannelDialog({
         )}
       </div>
 
-      {/* Footer */}
       <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-border flex-shrink-0">
         <button
           onClick={onClose}

@@ -85,13 +85,11 @@ export default function App() {
   const leftPanelRef = useRef<HTMLDivElement>(null);
   const rightPanelRef = useRef<HTMLDivElement>(null);
 
-  // View state
   const [view, setView] = useState<View>('browser');
   const [settingsOpen, setSettingsOpen] = useState(false);
   /** AiM device from session browser status when user opens Live (avoids re-probing). */
   const [liveAimDevice, setLiveAimDevice] = useState<AimStatus['device']>(null);
 
-  // Dialog state
   const [derivedDialogOpen, setDerivedDialogOpen] = useState(false);
   const [editingDerived, setEditingDerived] = useState<DerivedChannel | undefined>(undefined);
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
@@ -100,7 +98,6 @@ export default function App() {
   /** The stored session on screen (null in the browser and live views). */
   const [loaded, setLoaded] = useState<{ id: string; source: LocalSession['source']; exportBaseName: string } | null>(null);
 
-  // Drag over state for chart area
   const [isDragOver, setIsDragOver] = useState(false);
 
   /** Build XRKSession from backend SessionInfo and switch to analysis view.
@@ -193,7 +190,6 @@ export default function App() {
     setView('analysis');
   }, [setSession, setProgress, persistView, isCurrentSession]);
 
-  /** Called when session browser loads a session */
   const handleSessionLoaded = useCallback(async (
     info: SessionInfo,
     sessionId: string,
@@ -221,7 +217,6 @@ export default function App() {
     }
   }, [buildAndSetSession, beginLoading, setProgress, setError, beginSessionChange, isCurrentSession]);
 
-  /** Called when user uploads a file from the analysis view header */
   const handleFileSelected = useCallback(async (file: File) => {
     const generation = beginSessionChange();
     beginLoading();
@@ -350,7 +345,6 @@ export default function App() {
     setSession(state.session, newFileName);
   }, [state.session, loaded, setSession, persistView]);
 
-  // Drag-and-drop handlers for the chart area
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -385,7 +379,6 @@ export default function App() {
     [rawActiveChannels, session, state.derivedChannels, theme, prefs.channelColors],
   );
 
-  // ─── Session Browser View ──────────────────────────────────────────────────
   if (view === 'browser') {
     return (
       <div className="flex flex-col h-full bg-background overflow-hidden relative">
@@ -404,7 +397,6 @@ export default function App() {
     );
   }
 
-  // ─── Live View ─────────────────────────────────────────────────────────────
   if (view === 'live') {
     return (
       <div className="flex flex-col h-full bg-background overflow-hidden">
@@ -413,10 +405,8 @@ export default function App() {
     );
   }
 
-  // ─── Analysis View (existing) ──────────────────────────────────────────────
   return (
     <div className="flex flex-col h-full bg-background overflow-hidden">
-      {/* Top bar */}
       <SessionHeader
         session={session}
         fileName={state.fileName}
@@ -434,9 +424,7 @@ export default function App() {
         onSessionInfoOpen={session ? () => setSessionInfoOpen(true) : undefined}
       />
 
-      {/* Main layout */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
-        {/* Left sidebar -- channel picker */}
         {leftSidebarOpen && (
           <div
             ref={leftPanelRef}
@@ -481,7 +469,6 @@ export default function App() {
           />
         )}
 
-        {/* Main chart area */}
         <div
           data-chart-area="true"
           className="flex-1 min-w-0 flex flex-col overflow-hidden bg-background relative"
@@ -514,7 +501,6 @@ export default function App() {
               />
             )
           ) : (
-            /* Empty state -- no file loaded */
             <div className={`flex-1 flex flex-col items-center justify-center gap-4 transition-colors ${isDragOver ? 'bg-primary/5' : ''}`}>
               {state.isLoading ? (
                 <div className="flex flex-col items-center gap-3">
@@ -549,7 +535,6 @@ export default function App() {
             </div>
           )}
 
-          {/* Drag overlay indicator */}
           {isDragOver && session && (
             <div className="absolute inset-0 bg-primary/10 border-2 border-dashed border-primary/50 flex items-center justify-center pointer-events-none z-10">
               <div className="bg-card/90 rounded-xl px-6 py-4 text-center">
@@ -560,7 +545,6 @@ export default function App() {
           )}
         </div>
 
-        {/* Right sidebar -- analysis */}
         {rightSidebarOpen && session && (
           <ResizeHandle
             side="right"
@@ -601,7 +585,6 @@ export default function App() {
         )}
       </div>
 
-      {/* Derived channel dialog */}
       <Presence show={!!(derivedDialogOpen && session)}>
         {derivedDialogOpen && session && (
         <DerivedChannelDialog
@@ -615,7 +598,6 @@ export default function App() {
         )}
       </Presence>
 
-      {/* Export CSV dialog */}
       <Presence show={!!(exportDialogOpen && session && loaded)}>
         {exportDialogOpen && session && loaded && (
         <ExportDialog
@@ -628,7 +610,6 @@ export default function App() {
         )}
       </Presence>
 
-      {/* Session Info modal */}
       <Presence show={!!(sessionInfoOpen && session && state.fileName && loaded)}>
         {sessionInfoOpen && session && state.fileName && loaded && (
         <SessionInfoModal

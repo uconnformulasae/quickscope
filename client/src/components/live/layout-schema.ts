@@ -1,12 +1,10 @@
 import { type VehicleKind } from './live-channels';
 
-// ────────────────────────────────────────────────────────────────────────────
 // User-customizable live dashboard layouts. A layout is a list of widgets
 // (each one a titled Panel on screen) plus their react-grid-layout positions.
 // The backend stores layouts as opaque JSON; this file owns the schema, so
 // everything loaded from disk or imported from a file goes through
 // `validateLayout` first.
-// ────────────────────────────────────────────────────────────────────────────
 
 export type WidgetType =
   | 'stats'          // grid of value tiles (big / tile / compact)
@@ -94,8 +92,6 @@ export function newId(prefix = 'w'): string {
     : Math.random().toString(36).slice(2, 10);
   return `${prefix}-${rand}`;
 }
-
-// ── Validation ──────────────────────────────────────────────────────────────
 
 const WIDGET_TYPE_SET = new Set<string>(WIDGET_TYPES.map((t) => t.type));
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -202,8 +198,6 @@ export function validateLayout(json: unknown): { layout: LiveLayout; warnings: s
   };
 }
 
-// ── Helpers used by the renderer and editor ─────────────────────────────────
-
 /** Channel names referenced anywhere in the layout (including inside formulas). */
 export function usedChannels(layout: Pick<LiveLayout, 'widgets'>, extractNames: (expr: string) => string[]): Set<string> {
   const used = new Set<string>();
@@ -241,8 +235,6 @@ export function cloneLayout(layout: LiveLayout, overrides: Partial<Pick<LiveLayo
     updatedAt: new Date().toISOString(),
   };
 }
-
-// ── Layout selection rules ──────────────────────────────────────────────────
 
 export interface LayoutSelection {
   /** Last layout chosen for each car — what auto-switch picks on connect. */
