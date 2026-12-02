@@ -1,7 +1,6 @@
 """Analysis routes — upload, channel data, laps, GPS, export, derived channels."""
 
 import asyncio
-import math
 import os
 import time
 import uuid
@@ -23,7 +22,7 @@ from services.session_cache import session_cache
 from state import (
     state, logger,
     parse_file, extract_session_info, parse_recorded_at,
-    channel_meta, channel_data, channel_arrays, gps_channel_names, interpolate,
+    channel_meta, channel_data, channel_arrays, gps_channel_names,
 )
 
 router = APIRouter(prefix="/api")
@@ -301,11 +300,6 @@ _MAX_EXPRESSION_LEN = 50_000
 _EVAL_TIMEOUT_SECONDS = 10
 
 
-def _interp_helper(ch_data, t):
-    """Interpolate channel value at timestamp t (wrapper for derived channel sandbox)."""
-    return interpolate(ch_data["timestamps"], ch_data["values"], t) or 0.0
-
-
 class DerivedChannelRequest(BaseModel):
     expression: str
     channels: dict  # { channelName: { timestamps: [...], values: [...] } }
@@ -327,11 +321,7 @@ def evaluate_derived_channel(body: DerivedChannelRequest):
         raise HTTPException(400, str(e))
 
     try:
-        local_vars = derived_eval.run(
-            body.expression, body.channels,
-            np=np, math_module=math, interpolate=_interp_helper,
-            timeout=_EVAL_TIMEOUT_SECONDS,
-        )
+        local_vars = derived_eval.run(body.expression, body.channels, timeout=_EVAL_TIMEOUT_SECONDS)
     except derived_eval.ScriptRejected as e:
         raise HTTPException(400, str(e))
     except TimeoutError:
