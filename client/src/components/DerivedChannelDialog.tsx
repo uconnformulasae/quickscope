@@ -10,7 +10,7 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { X, FlaskConical, Code2, ChevronDown, ChevronUp, AlertCircle, CheckCircle2, Search, Pencil, BookOpen } from 'lucide-react';
 import type { DerivedChannel } from '../lib/useXRKStore';
-import type { XRKSession } from '../lib/xrk-parser';
+import type { ChannelData, XRKSession } from '../lib/xrk-parser';
 import { describeChannel, inferCarType, type ChannelCategory, type ChannelInfo } from '../lib/channel-dictionary';
 import { checkFormula, FUNCTION_HELP } from '../lib/formula-engine';
 import { buildLabelIndex } from '../lib/formula-text';
@@ -25,7 +25,7 @@ interface DerivedChannelDialogProps {
   /** The user's other derived channels; formulas can use them too. */
   derivedChannels?: DerivedChannel[];
   onClose: () => void;
-  onPreview: (def: Omit<DerivedChannel, 'id' | 'color'>) => Promise<{ timestamps: number[]; values: number[] } | string>;
+  onPreview: (def: Omit<DerivedChannel, 'id' | 'color'>) => Promise<ChannelData | string>;
   onSubmit: (def: Omit<DerivedChannel, 'id' | 'color'>) => Promise<{ error: string } | { id: number }>;
 }
 
@@ -123,7 +123,7 @@ function MiniPreviewChart({
   );
 }
 
-type PreviewResult = { timestamps: number[]; values: number[] } | string | null;
+type PreviewResult = ChannelData | string | null;
 
 function PreviewPanel({ result }: { result: PreviewResult }) {
   if (result === null) return null;

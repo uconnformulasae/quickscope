@@ -9,7 +9,7 @@ import { useAppState } from './lib/useXRKStore';
 import { useTheme } from './lib/useTheme';
 import { useSidebarWidths, LEFT_SIDEBAR, RIGHT_SIDEBAR } from './lib/useSidebarWidths';
 import type { DerivedChannel } from './lib/useXRKStore';
-import type { XRKSession, ChannelDef, ChannelSample } from './lib/xrk-parser';
+import { toSamples, type XRKSession, type ChannelDef, type ChannelSample } from './lib/xrk-parser';
 import { resolveLogStartMs } from './lib/time-format';
 import { resolveChartColor } from './lib/chart-utils';
 import { ChannelSidebar } from './components/ChannelSidebar';
@@ -144,13 +144,7 @@ export default function App() {
       if (!isCurrentSession(generation)) return;
       dataMap.forEach((data, name) => {
         const idx = nameMap.get(name);
-        if (idx !== undefined) {
-          const channelSamples: ChannelSample[] = data.timestamps.map((t: number, i: number) => ({
-            timestamp: t,
-            value: data.values[i],
-          }));
-          samples.set(idx, channelSamples);
-        }
+        if (idx !== undefined) samples.set(idx, toSamples(data));
       });
     }
 
@@ -295,13 +289,7 @@ export default function App() {
       const dataMap = await fetchChannelData([channelDef.shortName]);
       if (!isCurrentSession(generation)) return;
       const data = dataMap.get(channelDef.shortName);
-      if (data) {
-        const channelSamples: ChannelSample[] = data.timestamps.map((t: number, i: number) => ({
-          timestamp: t,
-          value: data.values[i],
-        }));
-        setChannelSamples(channelId, channelSamples, generation);
-      }
+      if (data) setChannelSamples(channelId, toSamples(data), generation);
     } catch (err) {
       console.error('Failed to fetch channel data:', err);
     }

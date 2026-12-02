@@ -20,6 +20,27 @@ export interface ChannelSample {
   value: number;
 }
 
+/** A channel as parallel columns: how the backend sends samples and how
+ *  formulas and Python scripts take them. */
+export interface ChannelData {
+  timestamps: number[];
+  values: number[];
+}
+
+export function toSamples(d: ChannelData): ChannelSample[] {
+  return d.timestamps.map((t, i) => ({ timestamp: t, value: d.values[i] }));
+}
+
+export function toColumns(samples: ChannelSample[]): ChannelData {
+  const timestamps = new Array<number>(samples.length);
+  const values = new Array<number>(samples.length);
+  for (let i = 0; i < samples.length; i++) {
+    timestamps[i] = samples[i].timestamp;
+    values[i] = samples[i].value;
+  }
+  return { timestamps, values };
+}
+
 export type LapSource = 'device' | 'gps_auto' | 'beacon_auto' | 'none';
 
 export interface LapMarker {

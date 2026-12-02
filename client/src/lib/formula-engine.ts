@@ -10,11 +10,7 @@
  *   - Scalar constants (pi, e)
  */
 import { upperBound } from './binary-search';
-
-export interface ChannelData {
-  timestamps: number[];
-  values: number[];
-}
+import type { ChannelData } from './xrk-parser';
 
 export type ChannelMap = Record<string, ChannelData>;
 
@@ -694,7 +690,7 @@ function parseCached(expression: string): ASTNode {
 export function evaluateFormula(
   expression: string,
   channels: ChannelMap,
-): { timestamps: number[]; values: number[] } | string {
+): ChannelData | string {
   try {
     const result = evalNode(parseCached(expression), channels);
     if (typeof result === 'number') {
@@ -704,7 +700,7 @@ export function evaluateFormula(
       return { timestamps: [0], values: [result] };
     }
     // Filter NaN values
-    const clean: { timestamps: number[]; values: number[] } = { timestamps: [], values: [] };
+    const clean: ChannelData = { timestamps: [], values: [] };
     for (let i = 0; i < result.timestamps.length; i++) {
       if (isFinite(result.values[i])) {
         clean.timestamps.push(result.timestamps[i]);

@@ -1,7 +1,7 @@
 /** Client for the QuickScope backend's HTTP and WebSocket API. */
 
 import { filenameFromContentDisposition } from './contentDisposition';
-import type { LapSource } from './xrk-parser';
+import type { ChannelData, LapSource } from './xrk-parser';
 
 export type { LapSource };
 
@@ -66,13 +66,6 @@ export interface SessionInfo {
   recordedAt?: string | null;
   /** Set by the upload endpoint: id of the stored session. */
   sessionId?: string;
-}
-
-export interface ChannelDataResponse {
-  [channelName: string]: {
-    timestamps: number[];
-    values: number[];
-  };
 }
 
 export interface GPSData {
@@ -362,7 +355,7 @@ export async function fetchUploadLog(): Promise<UploadLogEntry[]> {
 
 export async function fetchChannelData(
   channels: string[],
-): Promise<Map<string, { timestamps: number[]; values: number[] }>> {
+): Promise<Map<string, ChannelData>> {
   if (channels.length === 0) return new Map();
 
   const res = await fetch(
@@ -373,12 +366,8 @@ export async function fetchChannelData(
     throw new Error(`Failed to fetch channel data: ${res.status}`);
   }
 
-  const data: ChannelDataResponse = await res.json();
-  const map = new Map<string, { timestamps: number[]; values: number[] }>();
-  for (const [name, channelData] of Object.entries(data)) {
-    map.set(name, channelData);
-  }
-  return map;
+  const data: Record<string, ChannelData> = await res.json();
+  return new Map(Object.entries(data));
 }
 
 export async function fetchGPS(): Promise<GPSData | null> {

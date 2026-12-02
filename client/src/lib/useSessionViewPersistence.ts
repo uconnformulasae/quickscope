@@ -9,13 +9,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fetchChannelData } from './api';
 import type { useAppState, DerivedChannel } from './useXRKStore';
-import type { ChannelSample } from './xrk-parser';
+import { toSamples, type ChannelData } from './xrk-parser';
 import {
   captureSessionView, loadSessionView, resolveSavedChannels, saveSessionView, type SavedSessionView,
 } from './sessionViewState';
 
 type AppApi = ReturnType<typeof useAppState>;
-type FetchData = (names: string[]) => Promise<Map<string, { timestamps: number[]; values: number[] }>>;
+type FetchData = (names: string[]) => Promise<Map<string, ChannelData>>;
 
 export function useSessionViewPersistence(app: AppApi, fetchData: FetchData = fetchChannelData) {
   const { state, applySessionView, setChannelSamples, addDerivedChannel, getSessionGeneration, isCurrentSession } = app;
@@ -64,8 +64,7 @@ export function useSessionViewPersistence(app: AppApi, fetchData: FetchData = fe
           for (const ch of missing) {
             const d = dataMap.get(ch.shortName);
             if (!d) continue;
-            const samples: ChannelSample[] = d.timestamps.map((t, i) => ({ timestamp: t, value: d.values[i] }));
-            setChannelSamples(ch.index, samples, generation);
+            setChannelSamples(ch.index, toSamples(d), generation);
           }
         } catch (err) {
           console.error('Failed to restore channel data:', err);
