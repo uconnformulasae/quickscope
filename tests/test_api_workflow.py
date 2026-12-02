@@ -524,6 +524,16 @@ def test_derived_can_use_numpy_math_and_interpolate(client_with_synthetic_log):
     assert res.json()["values"] == [2.0, 5.0, 10.0]
 
 
+def test_derived_drops_non_finite_points(client_with_synthetic_log):
+    res = evaluate(
+        client_with_synthetic_log,
+        "result = {'timestamps': [0, 1000, 2000, 3000, float('nan')], "
+        "'values': [1.0, float('nan'), float('inf'), -float('inf'), 5.0]}",
+    )
+    assert res.status_code == 200
+    assert res.json() == {"timestamps": [0.0], "values": [1.0]}
+
+
 @pytest.mark.parametrize(
     "expression, fragment",
     [

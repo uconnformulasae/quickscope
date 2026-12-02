@@ -180,6 +180,10 @@ def get_upload_log():
 # These routes are plain ``def`` on purpose: FastAPI runs them in its thread
 # pool, so converting a large session never stalls the event loop that also
 # carries the live WebSocket and the device keep-alive.
+#
+# Routes that return sample arrays build their JSONResponse directly: the
+# arrays hold only ints and finite floats, and FastAPI's jsonable_encoder
+# walk over every sample costs more than encoding them.
 
 def _active_log():
     log = state.log
@@ -232,8 +236,6 @@ def get_channels(session_id: str | None = Query(None)):
 def get_channel_data(channels: str = Query(...), session_id: str | None = Query(None)):
     log = _log_for(session_id)
     names = [n.strip() for n in channels.split(",") if n.strip()]
-    # Already plain ints and finite floats (drop_gaps), so skip FastAPI's
-    # jsonable_encoder: it walks every sample and dominates a large request.
     return JSONResponse({
         name: channel_data(name, log.channels[name], drop_gaps=True)
         for name in names if name in log.channels
@@ -289,7 +291,6 @@ def get_gps(session_id: str | None = Query(None)):
         sts, svals = sts[finite], svals[finite]
         speed = np.interp(ts, sts, svals).tolist() if len(sts) else [0.0] * len(ts)
 
-    # Plain ints and finite floats: JSONResponse skips jsonable_encoder's walk.
     return JSONResponse({"gps": {
         "timestamps": ts.tolist(),
         "lat": lat[valid].tolist(),
@@ -397,4 +398,4 @@ def evaluate_derived_channel(body: DerivedChannelRequest):
             clean_ts.append(float(t))
             clean_vals.append(float(v))
 
-    return {"timestamps": clean_ts, "values": clean_vals}
+    return JSONResponse({"timestamps": clean_ts, "values": clean_vals})
