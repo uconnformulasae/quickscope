@@ -7,6 +7,7 @@ import math
 import pytest
 
 from conftest import make_log
+from sanitize import sanitize_filename
 from state import (
     apply_stored_recorded_at,
     channel_data,
@@ -16,7 +17,6 @@ from state import (
     interpolate,
     parse_recorded_at,
     resolve_aim_recorded_at,
-    sanitize_filename,
 )
 
 

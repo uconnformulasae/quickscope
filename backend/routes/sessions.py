@@ -24,10 +24,11 @@ from services.aim_keepalive import AimKeepalive
 from services import aim_pull_indexer, aim_pull_progress
 from services.aim_primary_hub import AimLiveActiveError, get_aim_primary_hub
 from parsers.parse_gate import PRIORITY_INTERACTIVE
+from sanitize import sanitize_filename
 from services.session_cache import session_cache
 from state import (
     state, logger,
-    parse_file, extract_session_info, sanitize_filename,
+    parse_file, extract_session_info,
     resolve_aim_recorded_at, apply_stored_recorded_at,
 )
 

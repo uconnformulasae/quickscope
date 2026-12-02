@@ -9,7 +9,6 @@ Built-in layouts live in the client and are never written here.
 
 import json
 import threading
-from pathlib import Path
 
 from config import DATA_DIR
 from services.json_store import load_json, save_json

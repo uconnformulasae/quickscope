@@ -3,7 +3,6 @@ Settings persistence backed by ./data/settings.json.
 """
 
 import threading
-from pathlib import Path
 
 from config import DATA_DIR
 from services.json_store import load_json, save_json

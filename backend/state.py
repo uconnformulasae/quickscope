@@ -6,15 +6,14 @@ Used across route modules — import from here instead of duplicating.
 
 import logging
 import math
-
-import numpy as np
 from datetime import datetime as _dt
 from pathlib import Path
 from typing import Optional
 
+import numpy as np
 from libxrk import ChannelMetadata
 
-from sanitize import sanitize_filename  # noqa: F401  (re-exported for routes)
+from services.session_cache import session_cache
 
 logger = logging.getLogger("quickscope")
 
@@ -28,9 +27,7 @@ CHART_COLORS = [
 # ─── In-memory state (active session for analysis) ──────────────────────────
 #
 # Parsed logs live in session_cache (LRU, keyed by session_id). SessionState
-# exposes the active entry for legacy routes that read state.log.
-
-from services.session_cache import session_cache
+# exposes the active entry for routes that read state.log.
 
 
 class SessionState:

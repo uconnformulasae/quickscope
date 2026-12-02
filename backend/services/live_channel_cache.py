@@ -11,7 +11,6 @@ file is written only when a session sees a channel the cache didn't have.
 import re
 import threading
 from datetime import datetime, timezone
-from pathlib import Path
 
 from config import DATA_DIR
 from services.json_store import load_json, save_json

@@ -12,16 +12,17 @@ from fastapi import APIRouter, UploadFile, File, Query, HTTPException, Request
 from pydantic import BaseModel
 
 from sanitize import (
-    InvalidInput, clean_text, is_finite_number,
+    InvalidInput, clean_text, is_finite_number, sanitize_filename,
     validate_channel_payload,
 )
 from parsers.parse_gate import PRIORITY_INTERACTIVE
 from services import session_store, lap_detection, upload_log, gps_preview, derived_eval
+from services.csv_export import parse_export_query, streaming_csv_response
 from services.session_cache import session_cache
 from state import (
     state, logger, CHART_COLORS,
     parse_file, extract_session_info, parse_recorded_at,
-    sanitize_filename, channel_meta, channel_data, channel_arrays, interpolate,
+    channel_meta, channel_data, channel_arrays, interpolate,
 )
 
 router = APIRouter(prefix="/api")
@@ -305,8 +306,6 @@ def export_csv(channels: str = Query(...), convert: str | None = Query(None)):
     """``convert`` (optional) is JSON ``{name: {"unit", "scale", "offset"}}``:
     the client's display-unit conversion, applied as ``value * scale + offset``."""
     log = _active_log()
-
-    from services.csv_export import parse_export_query, streaming_csv_response
 
     try:
         names, conversions = parse_export_query(channels, convert)
