@@ -23,7 +23,7 @@ from services.session_cache import session_cache
 from state import (
     state, logger, CHART_COLORS,
     parse_file, extract_session_info, parse_recorded_at,
-    channel_meta, channel_data, channel_arrays, interpolate,
+    channel_meta, channel_data, channel_arrays, gps_channel_names, interpolate,
 )
 
 router = APIRouter(prefix="/api")
@@ -257,8 +257,7 @@ def get_gps(session_id: str | None = Query(None)):
     log = _log_for(session_id)
 
     ch = log.channels
-    lat_name = next((n for n in ch if "latitude" in n.lower()), None)
-    lon_name = next((n for n in ch if "longitude" in n.lower()), None)
+    lat_name, lon_name = gps_channel_names(ch)
     speed_name = next((n for n in ch if "gps" in n.lower() and "speed" in n.lower()), None)
 
     if not lat_name or not lon_name:

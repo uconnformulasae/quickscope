@@ -119,6 +119,13 @@ def channel_data(name: str, table, *, drop_gaps: bool = False) -> dict:
     return {"timestamps": ts.tolist(), "values": values}
 
 
+def gps_channel_names(channels) -> tuple[Optional[str], Optional[str]]:
+    """Names of the session's latitude and longitude channels, if it has them."""
+    lat = next((n for n in channels if "latitude" in n.lower()), None)
+    lon = next((n for n in channels if "longitude" in n.lower()), None)
+    return lat, lon
+
+
 def channel_arrays(name: str, table) -> tuple[np.ndarray, np.ndarray]:
     """``(timecodes, values)`` as numpy arrays, straight from Arrow.
 

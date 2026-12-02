@@ -25,7 +25,7 @@ import numpy as np
 from parsers.parse_gate import PRIORITY_PREVIEW
 from services import session_store
 from services.session_cache import session_cache
-from state import parse_file
+from state import gps_channel_names, parse_file
 
 logger = logging.getLogger(__name__)
 
@@ -120,8 +120,7 @@ def _downsample(values: list[tuple[float, float]], target: int) -> list[tuple[fl
 
 def _preview_from_log(log) -> Optional[GPSPreview]:
     channels = log.channels
-    lat_name = next((n for n in channels if "latitude" in n.lower()), None)
-    lon_name = next((n for n in channels if "longitude" in n.lower()), None)
+    lat_name, lon_name = gps_channel_names(channels)
     if not lat_name or not lon_name:
         return None
 

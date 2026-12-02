@@ -26,7 +26,7 @@ from typing import Optional
 
 import numpy as np
 
-from state import channel_arrays
+from state import channel_arrays, gps_channel_names
 
 
 # GPS detection tuning — these defaults are chosen for FSAE-scale autocross
@@ -234,8 +234,7 @@ def detect_laps(log) -> tuple[list[dict], str]:
         return device, "device"
 
     channels = log.channels
-    lat_name = next((n for n in channels if "latitude" in n.lower()), None)
-    lon_name = next((n for n in channels if "longitude" in n.lower()), None)
+    lat_name, lon_name = gps_channel_names(channels)
     if lat_name and lon_name:
         ts, lats = channel_arrays(lat_name, channels[lat_name])
         _, lons = channel_arrays(lon_name, channels[lon_name])
