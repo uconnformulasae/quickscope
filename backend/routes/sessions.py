@@ -332,7 +332,7 @@ async def list_aim_sessions():
             device_ip=device_ip,
             duration_s=time.monotonic() - started,
             session_count=0,
-            error=(str(exc) or type(exc).__name__)[:200],
+            error=str(exc) or type(exc).__name__,
         )
         if isinstance(exc, AimLiveActiveError):
             error = str(exc)  # the device is fine; live view just owns the link
@@ -565,7 +565,7 @@ class _PullBatch:
             device_ip=self.device_ip,
             filename=filename,
             duration_s=duration_s,
-            error=str(exc)[:200],
+            error=str(exc),
         )
 
     def complete(self, filename: str, path: Path, duration_s: float, device_meta: dict) -> None:

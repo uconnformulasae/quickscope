@@ -98,7 +98,7 @@ def index_one(job: IndexJob) -> bool:
             size=job.size,
             duration_s=job.download_s,
             session_id=job.session_id,
-            error=str(exc)[:200],
+            error=str(exc),
         )
         return False
 
