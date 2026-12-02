@@ -2,26 +2,13 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AimSessionPicker } from './AimSessionPicker';
-
-type Route = (init?: RequestInit) => unknown | Promise<unknown>;
+import { json, routeFetch, type Route } from '../test/fetch';
 
 let routes: Record<string, Route>;
-let fetchMock: ReturnType<typeof vi.fn>;
-
-function ok(body: unknown) {
-  return { ok: true, status: 200, statusText: '', json: async () => body } as Response;
-}
 
 beforeEach(() => {
   routes = {};
-  fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-    const path = new URL(url).pathname;
-    const route = routes[path];
-    if (!route) throw new Error(`unexpected fetch ${path}`);
-    const result = await route(init);
-    return typeof (result as Response)?.json === 'function' ? result : ok(result);
-  });
-  vi.stubGlobal('fetch', fetchMock);
+  routeFetch(routes);
 });
 
 afterEach(() => {
@@ -90,7 +77,11 @@ describe('AimSessionPicker', () => {
   it('pulls selected sessions, polls progress and marks them downloaded', async () => {
     routes['/api/aim/sessions'] = () => ({ ok: true, sessions: deviceSessions });
     let finishPull: (v: unknown) => void = () => {};
-    routes['/api/aim/pull'] = () => new Promise((resolve) => { finishPull = resolve; });
+    const pulled: unknown[] = [];
+    routes['/api/aim/pull'] = (init) => {
+      pulled.push(JSON.parse(String(init?.body)));
+      return new Promise((resolve) => { finishPull = resolve; });
+    };
     routes['/api/aim/pull/progress'] = () => ({
       active: true, file_index: 1, filename: 'a_0001.xrk',
       bytes_received: 1_250_000, bytes_total: 2_500_000,
@@ -104,10 +95,9 @@ describe('AimSessionPicker', () => {
 
     const row = screen.getByText('a_0001.xrk').closest('button') as HTMLElement;
     await waitFor(() => expect((row.querySelector('[aria-hidden]') as HTMLElement).style.width).toBe('50%'));
-    const [, init] = fetchMock.mock.calls.find(([u]) => String(u).endsWith('/api/aim/pull'))!;
-    expect(JSON.parse(init.body)).toEqual({ filenames: ['a_0001.xrk'] });
+    expect(pulled).toEqual([{ filenames: ['a_0001.xrk'] }]);
 
-    finishPull(ok({
+    finishPull(json({
       ok: true,
       downloaded: ['a_0001.xrk'],
       results: [{ filename: 'a_0001.xrk', bytes: 2_500_000, duration_s: 3, session_id: 's1', parse_ok: true, local_path: '' }],

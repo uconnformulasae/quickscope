@@ -7,6 +7,7 @@ import { EV_DEFAULT_LAYOUT, IC_DEFAULT_LAYOUT } from './default-layouts';
 import { type LiveLayout } from './layout-schema';
 import { type Snapshot } from './live-channels';
 import { LiveView } from '../LiveView';
+import { routeFetch } from '../../test/fetch';
 
 afterEach(cleanup);
 
@@ -194,12 +195,10 @@ describe('LiveView', () => {
     FakeWebSocket.instances = [];
     vi.stubGlobal('WebSocket', FakeWebSocket);
     // No saved layouts or cached channels: LiveView falls back to the built-ins.
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => ({
-      ok: true,
-      json: async () => (String(url).includes('/layouts')
-        ? { layouts: [], selection: {} }
-        : { vehicle: 'ev', channels: [], units: {} }),
-    })));
+    routeFetch({
+      '/api/live/layouts': () => ({ layouts: [], selection: {} }),
+      '/api/live/channels': () => ({ vehicle: 'ev', channels: [], units: {} }),
+    });
   });
 
   const ws = () => FakeWebSocket.instances[FakeWebSocket.instances.length - 1];

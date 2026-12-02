@@ -3,6 +3,7 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAppState } from './useXRKStore';
 import { makeChannel, makeSamples, makeSession } from '../test/fixtures';
+import { json } from '../test/fetch';
 import type { XRKSession } from './xrk-parser';
 
 /** Channels A and B are loaded, Lazy is fetched on demand, Empty has no data. */
@@ -240,11 +241,7 @@ describe('derived channels (formula mode)', () => {
   });
 
   it('lazily fetches referenced channels that have file data but are not loaded', async () => {
-    fetchMock.mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({ Lazy: { timestamps: [0, 1000, 2000], values: [100, 200, 300] } }),
-    });
+    fetchMock.mockResolvedValue(json({ Lazy: { timestamps: [0, 1000, 2000], values: [100, 200, 300] } }));
     const { result } = setup();
     act(() => result.current.setSession(fourChannelSession(), 'run.xrk'));
 
@@ -276,11 +273,7 @@ describe('derived channels (python mode)', () => {
   const pyDef = { name: 'Py', units: '', mode: 'python' as const, expression: 'A * 2' };
 
   it('returns backend samples on success', async () => {
-    fetchMock.mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({ timestamps: [0, 1000], values: [2, 4] }),
-    });
+    fetchMock.mockResolvedValue(json({ timestamps: [0, 1000], values: [2, 4] }));
     const { result } = setup();
     act(() => result.current.setSession(fourChannelSession(), 'run.xrk'));
 
@@ -295,12 +288,7 @@ describe('derived channels (python mode)', () => {
   });
 
   it('surfaces the backend detail on error', async () => {
-    fetchMock.mockResolvedValue({
-      ok: false,
-      status: 400,
-      statusText: 'Bad Request',
-      json: async () => ({ detail: 'Name not allowed: os' }),
-    });
+    fetchMock.mockResolvedValue(json({ detail: 'Name not allowed: os' }, 400));
     const { result } = setup();
     act(() => result.current.setSession(fourChannelSession(), 'run.xrk'));
 
@@ -424,7 +412,7 @@ describe('session switch while work is in flight', () => {
       pending = result.current.addDerivedChannel({ name: 'D', units: '', mode: 'formula', expression: 'Lazy * 2' });
     });
     act(() => result.current.setSession(other(), 'b.xrk'));
-    release({ ok: true, json: async () => ({ Lazy: { timestamps: [0, 1000, 2000], values: [1, 2, 3] } }) });
+    release(json({ Lazy: { timestamps: [0, 1000, 2000], values: [1, 2, 3] } }));
 
     let outcome!: { error: string } | { id: number };
     await act(async () => { outcome = await pending; });

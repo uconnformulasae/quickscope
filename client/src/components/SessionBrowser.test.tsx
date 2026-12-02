@@ -3,15 +3,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionBrowser } from './SessionBrowser';
 import type { LocalSession } from '../lib/api';
-
-type Route = (init?: RequestInit) => unknown;
+import { json, routeFetch, type Route } from '../test/fetch';
 
 let routes: Record<string, Route>;
-let fetchMock: ReturnType<typeof vi.fn>;
-
-function ok(body: unknown) {
-  return { ok: true, status: 200, statusText: '', json: async () => body } as Response;
-}
+let fetchMock: ReturnType<typeof routeFetch>;
 
 function session(overrides: Partial<LocalSession>): LocalSession {
   return {
@@ -42,14 +37,7 @@ beforeEach(() => {
     '/api/sessions': () => sessions,
     '/api/aim/status': () => ({ connected: false, device: null }),
   };
-  fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-    const path = new URL(url).pathname;
-    const route = routes[path];
-    if (!route) throw new Error(`unexpected fetch ${init?.method ?? 'GET'} ${path}`);
-    const result = await route(init);
-    return typeof (result as Response)?.json === 'function' ? result : ok(result);
-  });
-  vi.stubGlobal('fetch', fetchMock);
+  fetchMock = routeFetch(routes);
 });
 
 afterEach(() => {
@@ -131,7 +119,7 @@ describe('SessionBrowser', () => {
   });
 
   it('shows and dismisses load errors', async () => {
-    routes['/api/sessions/old/load'] = () => ({ ok: false, status: 500, statusText: '', json: async () => ({ detail: 'Failed to parse session file' }) });
+    routes['/api/sessions/old/load'] = () => json({ detail: 'Failed to parse session file' }, 500);
     renderBrowser();
     await screen.findByText('old.xrk');
 

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { PreferencesProvider } from './lib/usePreferences';
 import type { SessionInfo } from './lib/api';
+import { routeFetch } from './test/fetch';
 
 const info: SessionInfo = {
   metadata: { vehicle: '', driver: '', date: '', time: '', venue: '', championship: '', sessionType: '' },
@@ -25,17 +26,14 @@ vi.mock('./components/ChannelSidebar', () => ({ ChannelSidebar: () => null }));
 vi.mock('./components/TelemetryChart', () => ({ TelemetryChart: () => null }));
 vi.mock('./components/AnalysisPanel', () => ({ AnalysisPanel: () => null }));
 
-let fetchMock: ReturnType<typeof vi.fn>;
+let fetchMock: ReturnType<typeof routeFetch>;
 
 beforeEach(() => {
-  fetchMock = vi.fn(async (url: string) => {
-    if (url.includes('/api/data')) {
-      return { ok: true, status: 200, json: async () => ({ RPM: { timestamps: [0, 1000], values: [1, 2] } }) };
-    }
-    if (url.includes('/api/laps')) return { ok: true, status: 200, json: async () => ({ laps: [], source: 'none' }) };
-    return { ok: true, status: 200, blob: async () => new Blob(['csv']) };
+  fetchMock = routeFetch({
+    '/api/data': () => ({ RPM: { timestamps: [0, 1000], values: [1, 2] } }),
+    '/api/laps': () => ({ laps: [], source: 'none' }),
+    '/api/sessions/sid-1/export': () => 'csv',
   });
-  vi.stubGlobal('fetch', fetchMock);
   vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() }));
   vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
 });
