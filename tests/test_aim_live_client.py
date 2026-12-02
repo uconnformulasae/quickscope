@@ -128,7 +128,6 @@ def test_connect_loads_channel_layout_from_enumeration():
     client = run(scenario())
 
     assert [f.name for f in client._channel_fields] == ["RPM", "LFspeed", "Pack_Voltage"]
-    assert client._pending_live_size is None  # enum/setup Q hints must not leak into polling
 
 
 def test_connect_uses_cached_identity_when_discovering():

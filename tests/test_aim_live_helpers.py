@@ -22,7 +22,6 @@ from services.aim_live import (
     _describe_frame,
     _is_live_snapshot_payload,
     _live_min_len,
-    _q_hint_live_payload_size,
     _stnc_payload,
     decode_frame,
     encode_frame,
@@ -147,12 +146,6 @@ def test_live_payload_requires_zero_prefix_and_non_layout_tag():
     assert not _is_live_snapshot_payload(b"\x01" + base[1:])
     assert not _is_live_snapshot_payload(b"\x00\x00\x00\x00hhhh" + b"\x00" * 600)
     assert not _is_live_snapshot_payload(base[:300])
-
-
-def test_q_hint_predicts_live_payload_size_only_in_live_range():
-    assert _q_hint_live_payload_size(600) == 604
-    assert _q_hint_live_payload_size(100) is None  # control-sized
-    assert _q_hint_live_payload_size(3500) is None  # enum / layout blob
 
 
 # ── _describe_frame ────────────────────────────────────────────────────────

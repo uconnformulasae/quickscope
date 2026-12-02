@@ -30,7 +30,6 @@ from services.aim_live import (  # noqa: E402
     STNC_SETUP_SELECTORS,
     STNC_SYSTEM,
     _is_live_snapshot_payload,
-    _q_hint_live_payload_size,
     _stcp_date_followup,
     _stnc_payload,
     decode_frame,
@@ -179,7 +178,6 @@ def test_707_syst_is_live_snapshot() -> None:
     payload = bytearray(LIVE_FRAME_SIZE_113CH)
     payload[4:8] = b"Syst"
     assert _is_live_snapshot_payload(bytes(payload))
-    assert _q_hint_live_payload_size(703) == LIVE_FRAME_SIZE_113CH
 
 
 def test_q_ack_live_hint_from_fixture() -> None:
@@ -281,7 +279,6 @@ def test_live_frame_accepted_at_any_size_above_floor() -> None:
         payload = bytearray(size)
         payload[4:8] = b"kkk\x01"
         assert _is_live_snapshot_payload(bytes(payload)), size
-        assert _q_hint_live_payload_size(size - 4) == (size if size < 3400 else None)
 
 
 def test_decoys_and_blobs_not_live() -> None:
@@ -295,7 +292,6 @@ def test_decoys_and_blobs_not_live() -> None:
     enum_blob = bytearray(3462)
     enum_blob[0:4] = b"<hiM"
     assert not _is_live_snapshot_payload(bytes(enum_blob))
-    assert _q_hint_live_payload_size(3458) is None
 
 
 def test_oct1_capture_595_frames_decode_with_layout() -> None:

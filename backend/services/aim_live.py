@@ -285,9 +285,6 @@ LIVE_FRAME_MIN_DECOY_CEIL = 324
 # Floor used before the channel layout has been parsed. Smallest known live
 # frame is the 494 B UConn-IC frame; stay above the 324 B decoy.
 LIVE_FRAME_MIN_NO_LAYOUT = 400
-# Hint predictor only: blobs announced via Q-ack at or above this size are the
-# 3462 B enum / 15 KB layout frames, never live telemetry.
-_Q_HINT_BLOB_MIN = _ENUM_BLOB_MIN_LEN
 
 
 def _live_min_len(fields: list[ChannelField] | None = None) -> int:
@@ -308,14 +305,6 @@ def _is_live_snapshot_payload(payload: bytes, fields: list[ChannelField] | None 
     if tag.startswith(b"hhh"):
         return False
     return True
-
-
-def _q_hint_live_payload_size(hint: int, fields: list[ChannelField] | None = None) -> int | None:
-    """Next STCP payload length after Q-ack when the device will send a live snapshot."""
-    next_len = hint + 4
-    if _live_min_len(fields) <= next_len < _Q_HINT_BLOB_MIN:
-        return next_len
-    return None
 
 
 def _describe_frame(frame: Frame) -> str:
@@ -465,7 +454,6 @@ class AimLiveClient:
         self._buf = bytearray()
         self._closed = False
         self._stop_requested = False  # set by stop_streaming(); socket stays open
-        self._pending_live_size: Optional[int] = None
         self._handshake_done = False
         self._poll_a_timeouts = 0
         self._snapshots_yielded = 0
@@ -663,9 +651,7 @@ class AimLiveClient:
         )
         await self._run_live_handshake(timeout=timeout)
         self._handshake_done = True
-        # Layout / enum Q-hints (e.g. 15584→15588) must not carry into the poll loop.
-        self._pending_live_size = None
-        self._emit_trace("handshake_complete", pending_live_size=None)
+        self._emit_trace("handshake_complete")
         logger.info(
             "AiM live connect: handshake complete on %s:%d",
             self.host,
@@ -704,11 +690,6 @@ class AimLiveClient:
                 self._emit_trace("tx_micro_ack", phase=phase, after="date_followup")
             return
         if op in (_STCP_OP_Q, _STCP_OP_E, _STCP_OP_I):
-            if op == _STCP_OP_Q:
-                hint = struct.unpack("<I", payload[16:20])[0]
-                live_len = _q_hint_live_payload_size(hint, self._channel_fields or None)
-                if live_len is not None:
-                    self._pending_live_size = live_len
             await self._send_stcp(STCP_4BYTE_ACK)
             return
         logger.warning(
@@ -854,16 +835,8 @@ class AimLiveClient:
         pl = frame.payload
         if len(pl) == 4:
             return True
-        if len(pl) == 64 and len(pl) > 24:
-            op = pl[24]
-            if op == _STCP_OP_Q:
-                hint = struct.unpack("<I", pl[16:20])[0]
-                live_len = _q_hint_live_payload_size(hint, self._channel_fields or None)
-                if live_len is not None:
-                    self._pending_live_size = live_len
-                return True
-            if op in (_STCP_OP_I, _STCP_OP_E):
-                return True
+        if len(pl) == 64:
+            return pl[24] in (_STCP_OP_Q, _STCP_OP_I, _STCP_OP_E)
         return False
 
     async def _autorespond_drain(
@@ -1020,14 +993,7 @@ class AimLiveClient:
                 continue
             if len(pl) == 64 and len(pl) > 24:
                 op = pl[24]
-                if op == _STCP_OP_Q:
-                    hint = struct.unpack("<I", pl[16:20])[0]
-                    live_len = _q_hint_live_payload_size(hint, self._channel_fields or None)
-                    if live_len is not None:
-                        self._pending_live_size = live_len
-                    await self._pay_micro_if_owed()
-                    continue
-                if op in (_STCP_OP_I, _STCP_OP_E):
+                if op in (_STCP_OP_Q, _STCP_OP_I, _STCP_OP_E):
                     await self._pay_micro_if_owed()
                     continue
                 if op in (_STCP_OP_A, _STCP_OP_H):
@@ -1117,21 +1083,17 @@ class AimLiveClient:
                     if get_task not in done:
                         get_task.cancel()
                         self._poll_a_timeouts += 1
-                        self._pending_live_size = None
                         idle = asyncio.get_running_loop().time() - (self._last_rx_at or 0.0)
                         if self._last_rx_at is not None and idle >= STALL_RECONNECT_S:
                             device_error = ConnectionError(
                                 f"no data from AiM device for {idle:.1f}s"
                             )
                             break
-                        msg = (
-                            "AiM live stream: no live snapshot within 2s "
-                            "(pending_live_size=%s, poll_pair_timeouts=%d)."
-                        )
+                        msg = "AiM live stream: no live snapshot within 2s (poll_pair_timeouts=%d)."
                         if self._poll_a_timeouts == 1 or self._poll_a_timeouts % 10 == 0:
-                            logger.warning(msg, self._pending_live_size, self._poll_a_timeouts)
+                            logger.warning(msg, self._poll_a_timeouts)
                         else:
-                            logger.debug(msg, self._pending_live_size, self._poll_a_timeouts)
+                            logger.debug(msg, self._poll_a_timeouts)
                         continue
 
                     snap = get_task.result()
@@ -1230,7 +1192,6 @@ class AimLiveClient:
         showing zero channels until the new layout blob arrives.
         """
         self._buf.clear()
-        self._pending_live_size = None
         self._handshake_done = False
         self._micro_owed = False
 
