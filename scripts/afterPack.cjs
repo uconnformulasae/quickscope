@@ -23,9 +23,7 @@ exports.default = async function (context) {
     return;
   }
 
-  // Don't key off CSC_LINK/CSC_NAME: CI sets them even for unsigned builds where mac.identity is
-  // null and electron-builder signs nothing. With a real identity, electron-builder re-signs after
-  // this hook, replacing the ad-hoc signature.
+  // electron-builder signs notarized builds itself.
   if (process.env.NOTARIZE === 'true') {
     console.log('[afterPack] Notarized build; leaving signing to electron-builder.');
     return;
