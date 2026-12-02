@@ -252,7 +252,6 @@ class AimPrimaryHub:
             await self._client.close()
             self._client = None
         self._listed_by, self._listed_sessions = None, []
-        self._live_active = False
 
 
 def _meta_by_file(sessions: list[dict]) -> dict[str, dict]:

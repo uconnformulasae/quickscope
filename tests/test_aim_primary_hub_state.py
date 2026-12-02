@@ -150,12 +150,6 @@ def test_list_sessions_uses_primary_client(fake_client):
     assert asyncio.run(scenario()) == [{"name": "a_0001.xrk", "host": "10.0.0.1"}]
 
 
-# The two guards below are exercised with the primary TCP already open (the
-# reuse path). On a cold connect, ensure_primary() -> close_primary() clears
-# _live_active right after acquire_for_live() sets it; that is a known bug
-# left untested here until it is fixed.
-
-
 def test_list_sessions_rejected_while_live_active(fake_client):
     async def scenario():
         hub = AimPrimaryHub()
@@ -163,6 +157,17 @@ def test_list_sessions_rejected_while_live_active(fake_client):
         await hub.acquire_for_live("10.0.0.1")
         with pytest.raises(ConnectionError, match="live view is active"):
             await hub.list_sessions("10.0.0.1")
+        await hub.release_live()
+
+    asyncio.run(scenario())
+
+
+def test_list_sessions_rejected_while_live_active_after_cold_connect(fake_client):
+    async def scenario():
+        hub = AimPrimaryHub()
+        await hub.acquire_for_live("10.0.0.1")
+        with pytest.raises(ConnectionError, match="live view is active"):
+            await asyncio.wait_for(hub.list_sessions("10.0.0.1"), 1)
         await hub.release_live()
 
     asyncio.run(scenario())
