@@ -42,11 +42,6 @@ from services.aim_live import (
 
 logger = logging.getLogger(__name__)
 
-# ── Hardcoded protocol messages (from Wireshark captures of RaceStudio3) ────
-# CRITICAL: these must be exact byte-for-byte copies — the device firmware
-# silently drops messages with wrong framing or size.
-# Each STNC message is exactly 84 bytes: header(12) + payload(64) + trailer(8)
-
 # Built from the same payload constants the live client sends, so the two
 # can't drift: 3c68535443 5008...3e (hello) and 3c68535443 5004...3e (4-byte ack).
 _HANDSHAKE = encode_frame(b"STCP", STCP_HELLO)
@@ -107,8 +102,6 @@ def _open_device_socket(timeout: float = 10) -> tuple[socket.socket, str]:
     raise OSError("Could not connect to AiM device")
 
 
-# ── Discovery ───────────────────────────────────────────────────────────────
-
 def discover_device() -> dict | None:
     """Find the logger over UDP (``probe_device_ips``) and record it as reachable.
 
@@ -122,8 +115,6 @@ def discover_device() -> dict | None:
     logger.info("Discovered AiM device at %s: %s", info["ip"], info)
     return info
 
-
-# ── TCP helpers ──────────────────────────────────────────────────────────────
 
 def _send_and_await_frame(
     sock: socket.socket, msg: bytes, label: str, timeout: float = 5.0
@@ -196,8 +187,6 @@ def parse_aim_session_csv_rows(csv_text: str) -> list[dict]:
     return sessions
 
 
-# ── File download ────────────────────────────────────────────────────────────
-
 def _build_download_request(filepath: str) -> bytes:
     """Build a STNC file request for the given device path."""
     path_bytes = filepath.encode("ascii")[:32].ljust(32, b"\x00")
@@ -213,11 +202,6 @@ def _build_download_request(filepath: str) -> bytes:
     trailer = b"<STNC" + struct.pack("<H", checksum) + b">"
 
     return header + bytes(payload) + trailer
-
-
-# 64-byte STCP control frames carry an opcode byte at payload[24]:
-# 'A'/'I'/'E'/'H' handshake+ack frames and 'Q' size/ack frames
-# (STCP_CONTROL_OPS in aim_live).
 
 
 def _is_stcp_file_payload(payload: bytes) -> bool:
@@ -319,7 +303,7 @@ def _drain_download_frames_incremental(
     (RS3 lists sessions next, RS3_PULL_241/242) also uses offset-0 STCP blocks
     and would overwrite the file.
     """
-    # Walk the buffer by offset: slicing it after every frame copied the whole
+    # Walk the buffer by offset; slicing after every frame would copy the
     # remainder once per frame.
     pos = 0
     while not reassembler.is_complete(total_file_size):
@@ -433,9 +417,9 @@ class AimFileReceiver:
         self._sink = sink
         self._trace = trace
         self._on_progress = on_progress
-        # The raw stream itself is not kept (that held the file in memory a
-        # second time). A failed download's trace needs only its size, its mix
-        # of frames and its last bytes, so those are tracked as it arrives.
+        # The raw stream is not kept, since that would hold the file in memory
+        # twice. A failed download's trace needs only its size, its mix of
+        # frames and its last bytes, so those are tracked as it arrives.
         self._raw_len = 0
         self._raw_tail = bytearray()
         self._frame_counts: dict[str, int] = {}

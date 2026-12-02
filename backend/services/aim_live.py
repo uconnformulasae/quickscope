@@ -1,12 +1,10 @@
 """
 Live-data client for AiM EVO5 (and likely other AiM Race Studio devices).
 
-**Ground truth:** Race Studio 3 Wireshark captures (verify every handshake change):
-
-- ``c:\\Users\\jesse\\Downloads\\Live.pcapng`` (tcp.stream 1 — connect + live)
-- ``c:\\Users\\jesse\\Downloads\\live_pedal.pcapng`` (tcp.stream 45 — live + TPS)
-
-Repo fixtures: ``docs/protocol/captures/fixtures/`` · spec notes: ``docs/protocol/captures/SOURCE_CAPTURES.md``
+**Ground truth:** the Race Studio 3 Wireshark captures listed in
+``docs/protocol/captures/SOURCE_CAPTURES.md``, chiefly ``Live.pcapng`` (tcp.stream
+1, connect + live) and ``live_pedal.pcapng`` (tcp.stream 45, live + TPS). Verify
+every handshake change against them. Repo fixtures: ``docs/protocol/captures/fixtures/``.
 
 QuickScope JSONL under ``<data dir>/logs/aim_live/`` is for debugging our client, not the protocol spec.
 
@@ -73,29 +71,24 @@ LIVE_FRAME_SIZE_113CH = 707
 # Layout-parse bound only (a field wider/further than this is corrupt); effectively unlimited.
 LIVE_FRAME_LAYOUT_CAP = 1 << 16
 # RS3 sends its next steady-poll STNC every 150-190 ms without waiting for a
-# snapshot (RS3-5-47.pcapng). The pump task below reproduces that instead of
-# the old fixed lockstep "send, sleep, send, sleep, block for snapshot" loop.
+# snapshot (RS3-5-47.pcapng); the pump task below keeps that cadence.
 PUMP_PERIOD_S = 0.16
 # RS3 acks the device's Q frame ~0.4 ms after it arrives (410.3ms Q -> 410.7ms
 # micro in the capture) rather than blindly right after sending the poll STNC.
 # The reader task pays the ack immediately when Q/I/E is seen; this fallback
 # only fires if, for some reason, none of them showed up after a poll STNC.
 PUMP_FALLBACK_MICRO_DELAY_S = 0.07
-# Setup STNCs are 100-160 ms apart in Race Studio's own capture; the previous
-# 0.35s / 0.5s fixed idle drains were a large multiple of that, on every one
-# of the 6 setup commands plus the post-setup wait -- most of the ~10s
-# reconnect-to-first-snapshot gap.
+# Setup STNCs are 100-160 ms apart in Race Studio's own capture, so an idle a
+# little longer than that means the device is done. Each of the 6 setup
+# commands and the post-setup wait pays this idle once, so it adds directly to
+# the reconnect-to-first-snapshot gap.
 SETUP_DRAIN_IDLE_S = 0.16
 POST_SETUP_DRAIN_IDLE_S = 0.2
 
-# The EVO5 closes port 2000 ~30 s after the last UDP aim-ka keep-alive. Race
-# Studio sends aim-ka every ~1.1 s and keeps one live TCP for minutes
-# (RS3_long_live.pcapng: 149 s, client FIN); without it QuickScope was dropped
-# every 30.8 s with a ~2 s data gap (QS_Live_long_reconnect.pcapng). See
-# `aim_keepalive`. Reconnect stays as a safety net for real WiFi/device loss.
-# Fast-recovery tuning. A drop is routine, so a dead attempt must be cheap:
-# the trace logs show good reconnects finish in ~3s, while a hello the device
-# never answers used to burn the full 15s. Kill that socket after
+# See aim_keepalive for the device's 30 s watchdog; reconnect is the safety
+# net for real WiFi/device loss. A drop is routine, so a dead attempt must be
+# cheap: the trace logs show good reconnects finish in ~3s, while a hello the
+# device never answers would burn the full 15s. Kill that socket after
 # RECONNECT_HELLO_TIMEOUT_S and dial a fresh one, on a short capped backoff,
 # inside an overall time budget rather than an attempt count.
 RECONNECT_TCP_TIMEOUT_S = 3.0
@@ -124,16 +117,13 @@ def user_visible_error(exc: BaseException) -> str:
     return f"{type(exc).__name__} (no detail — see logs/aim_live/ in the QuickScope data folder)"
 
 
-# ── Outer envelope helpers (see docs/protocol/aim-live-protocol.md §3) ──
-
-
 def _checksum(payload: bytes) -> int:
     """Trailer u16 = sum of payload bytes mod 0x10000."""
     return sum(payload) & 0xFFFF
 
 
 def encode_frame(cmd: bytes, payload: bytes, flag: int = 0) -> bytes:
-    """Encode an outer envelope. `cmd` must be 4 ASCII bytes."""
+    """Encode an outer envelope (docs/protocol/aim-live-protocol.md §3). `cmd` must be 4 ASCII bytes."""
     if len(cmd) != 4:
         raise ValueError("cmd must be exactly 4 bytes")
     header = b"<h" + cmd + struct.pack("<I", len(payload)) + bytes([flag]) + b">"
@@ -202,9 +192,6 @@ def decode_frame(buf: bytes, offset: int = 0) -> tuple[Optional[Frame], int]:
     return Frame(cmd=cmd, flag=flag, payload=buf[ps:pe], trailer=trailer), total
 
 
-# ── Protocol payload constants captured from Race Studio ────────────────────
-
-
 STCP_HELLO = b"\x00\x00\x00\x00\x06\x08\x00\x00"
 STCP_4BYTE_ACK = b"\x00\x00\x00\x00"
 _STCP_OP_A = ord("A")
@@ -253,9 +240,6 @@ STNC_SETUP_SELECTORS = (
     0x00020002,
     STNC_SETUP_FINAL,
 )
-
-
-# 68-byte STCP date follow-up: two identical 34-byte blocks (see Live.pcapng stream 1).
 
 
 def _stcp_date_followup(now: datetime | None = None) -> bytes:
@@ -329,9 +313,6 @@ def _describe_frame(frame: Frame) -> str:
     return f"STCP len={n}"
 
 
-# ── Identity (UDP discovery reply parsing) ──────────────────────────────────
-
-
 @dataclass
 class Identity:
     ip: str
@@ -364,9 +345,6 @@ async def discover(timeout: float = 2.0) -> Optional[Identity]:
         ident.vehicle or "?",
     )
     return ident
-
-
-# ── Live snapshot ───────────────────────────────────────────────────────────
 
 
 @dataclass
@@ -406,9 +384,6 @@ def parse_live_snapshot(
         raw=bytes(payload),
         channels=channels,
     )
-
-
-# ── Client ──────────────────────────────────────────────────────────────────
 
 
 class AimLiveClient:
@@ -481,8 +456,8 @@ class AimLiveClient:
         """True while the TCP is usable in both directions.
 
         ``writer.is_closing()`` alone stays False after the *device* closes its
-        end, so a dead link looked healthy and was reused for every later list
-        or live attempt. The reader sees the FIN/reset, so ask it too.
+        end, so a dead link would look healthy and be reused for every later
+        list or live attempt. The reader sees the FIN/reset, so ask it too.
         """
         if self._writer is None or self._writer.is_closing():
             return False
@@ -933,8 +908,8 @@ class AimLiveClient:
         """Alternate STNC A/B on a fixed period. Never waits for a snapshot.
 
         RS3 does not wait for the previous LIVE frame before sending the next
-        poll command (RS3-5-47.pcapng), which is what makes its rate 2.5-3x
-        ours. This task's only job is to keep that cadence; the reader task
+        poll command (RS3-5-47.pcapng); that is how it reaches 2.5-3 Hz. This
+        task's only job is to keep that cadence; the reader task
         (below) is what actually acks the device and produces snapshots.
         """
         toggle = STNC_LIVE_POLL_A
@@ -955,8 +930,9 @@ class AimLiveClient:
     async def _reader_loop(self, queue: "asyncio.Queue[LiveSnapshot]") -> None:
         """Continuously read frames; ack Q/I/E the instant they arrive, and
         push each decoded snapshot onto `queue`. Never sends anything after a
-        snapshot -- the (1, 2) micro-ack drop pattern this module used to hit
-        came from exactly that (see `test_stream_impl_no_post_snapshot_micro_ack`).
+        snapshot: an ack there makes the (1, 2) micro-ack cycles that get the
+        client dropped (working-dropped-5-55.pcapng,
+        `test_stream_impl_no_post_snapshot_micro_ack`).
         """
         while True:
             frame = await self._read_one_frame()
@@ -1021,9 +997,8 @@ class AimLiveClient:
         Runs two background tasks sharing the one socket: a reader that acks
         the device immediately and decodes snapshots, and a pump that keeps
         sending poll STNCs on a fixed period regardless of whether a snapshot
-        has arrived yet. This replaces the old fixed lockstep loop (send,
-        sleep 125ms, send, sleep 125ms, block for snapshot), which capped the
-        rate at under 1 Hz even though the device can sustain 2.5-3 Hz.
+        has arrived yet. Blocking on each snapshot before the next poll caps
+        the rate under 1 Hz; the device sustains 2.5-3 Hz.
         """
         if not self.connected:
             raise RuntimeError("call connect() first")
@@ -1140,11 +1115,10 @@ class AimLiveClient:
                 raise device_error
 
     def _ingest_channel_layout(self, blob: bytes, *, phase: str) -> None:
-        # Cap at the largest known live-frame size (113ch EVO5 uses 707 B `Syst`
-        # frames, not just 691 B). decode_live_channels() bounds-checks each
-        # field against the actual payload length per frame, so using the widest
-        # cap here is a safe superset: fields beyond a shorter frame just decode
-        # to None instead of being silently dropped at layout-parse time.
+        # decode_live_channels() bounds-checks each field against each frame's
+        # length, so the layout is parsed with an effectively unlimited cap:
+        # fields beyond a shorter frame decode to None instead of being
+        # dropped here.
         fields = parse_channel_layout(blob, live_frame_len=LIVE_FRAME_LAYOUT_CAP)
         if not fields:
             logger.warning("AiM live: channel layout parse returned 0 fields (%s)", phase)

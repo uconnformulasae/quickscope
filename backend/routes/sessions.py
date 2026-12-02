@@ -274,8 +274,6 @@ def delete_session(session_id: str):
     return {"ok": True}
 
 
-# ─── AiM Device ──────────────────────────────────────────────────────────────
-
 def _cached_device_info(cached) -> dict:  # noqa: ANN001
     return {
         "ip": cached.ip,

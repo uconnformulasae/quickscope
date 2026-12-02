@@ -163,11 +163,9 @@ async def _stream_session(
 
     # The device-facing pump and the WebSocket sender run as separate tasks
     # joined by a bounded queue, so a slow browser (a busy tab, backpressure
-    # on the socket) can never hold up the loop that acks the AiM device --
-    # `await websocket.send_json(...)` used to run inline in the same loop
-    # that read `client.stream()`, which meant a slow client directly slowed
-    # down the live poll. New snapshots crowd out old ones once the queue
-    # fills, since only the latest data is useful to a live view.
+    # on the socket) can never hold up the loop that acks the AiM device.
+    # New snapshots crowd out old ones once the queue fills, since only the
+    # latest data is useful to a live view.
     stop = asyncio.Event()
     device_dropped = False
     queue = _LiveQueue(maxsize=_QUEUE_MAX)
