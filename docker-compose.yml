@@ -8,9 +8,7 @@ services:
     ports:
       - "${QUICKSCOPE_BIND:-127.0.0.1}:8000:8000"
     environment:
-      QUICKSCOPE_DATA_DIR: /data
       QUICKSCOPE_ALLOWED_HOSTS: ${QUICKSCOPE_ALLOWED_HOSTS:-}
-      QUICKSCOPE_PARSER: libxrk
     volumes:
       - ./backend/data:/data
     healthcheck:
