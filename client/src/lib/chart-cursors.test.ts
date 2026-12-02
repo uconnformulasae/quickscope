@@ -57,7 +57,7 @@ function makeDc(overrides: Partial<DrawContext> = {}) {
     }]]),
     chartMode: 'separate',
     sharedYRanges: new Map(),
-    timeToX: (t: number) => lm + (t / 10) * 920,
+    timeToX: (t: number) => dc.lm + ((t - dc.xRange[0]) / (dc.xRange[1] - dc.xRange[0])) * dc.plotW,
     overlayAxisLayout: { unitAxes: new Map(), axisCount: 0 },
     session,
     smoothedYRanges: new Map([['ch:1', [0, 4000] as [number, number]]]),

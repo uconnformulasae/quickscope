@@ -46,7 +46,7 @@ function makeDc(chartMode: 'separate' | 'overlay') {
     strips: [strip],
     channelDataMap: new Map([[1, { def: { shortName: 'RPM', units: 'rpm', color: '#ff0000' }, allSamples: lapA }]]),
     chartMode, sharedYRanges: new Map(),
-    timeToX: (t: number) => 60 + (t / 5) * 920,
+    timeToX: (t: number) => dc.lm + ((t - dc.xRange[0]) / (dc.xRange[1] - dc.xRange[0])) * dc.plotW,
     overlayAxisLayout: { unitAxes: new Map([['rpm', { side: 'left' as const, sideIndex: 0 }]]), axisCount: 1 },
     session: { lapMarkers: [], logStartMs: null } as unknown as XRKSession,
     smoothedYRanges: new Map(), needsDrawRef: { current: false }, colors, fontScale: 1,
