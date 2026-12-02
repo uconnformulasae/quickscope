@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from services import aim_primary_hub
+from services import aim_primary_hub, settings_store
 from services.aim_primary_hub import AimPrimaryHub, LiveBusyError
 
 
@@ -86,6 +86,41 @@ def test_ensure_primary_reconnects_when_host_changes(fake_client):
     assert first is not second
     assert first.closed
     assert second.host == "10.0.0.2"
+
+
+def test_primary_connection_uses_the_port_from_settings(monkeypatch):
+    ports: list[int] = []
+
+    class _Client:
+        connected = True
+        handshake_done = True
+
+        def __init__(self, host, port, trace=None):
+            self.host, self.port = host, port
+            ports.append(port)
+
+        async def connect(self):
+            pass
+
+        async def close(self):
+            pass
+
+    monkeypatch.setattr(aim_primary_hub, "AimLiveClient", _Client)
+    settings_store.update({"aim_device_port": 2001})
+
+    async def scenario():
+        hub = aim_primary_hub.AimPrimaryHub()
+        first = await hub.ensure_primary("10.0.0.1")
+        again = await hub.ensure_primary("10.0.0.1")
+        settings_store.update({"aim_device_port": 2002})
+        moved = await hub.ensure_primary("10.0.0.1")
+        return first, again, moved
+
+    first, again, moved = asyncio.run(scenario())
+
+    assert again is first  # same host and port: the open link is reused
+    assert moved is not first  # a new port means a new connection
+    assert ports == [2001, 2002]
 
 
 def test_ensure_primary_reconnects_after_client_drops(fake_client):

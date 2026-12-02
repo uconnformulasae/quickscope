@@ -8,6 +8,7 @@ captures and no UDP, so it runs on any CI runner.
 from __future__ import annotations
 
 import asyncio
+import struct
 
 import pytest
 
@@ -23,6 +24,7 @@ from services.aim_protocol import (
     STNC_PREP_SESSIONS,
     STNC_SETUP_SELECTORS,
     STNC_SYSTEM,
+    encode_frame,
 )
 
 
@@ -459,6 +461,52 @@ def test_fetch_session_list_requires_handshake():
             await AimLiveClient(host="127.0.0.1").fetch_session_list()
 
     run(scenario())
+
+
+class _NullWriter:
+    def write(self, _data: bytes) -> None:
+        pass
+
+    async def drain(self) -> None:
+        pass
+
+    def is_closing(self) -> bool:
+        return False
+
+
+def _control(sub_cmd: int, op: str, size: int = 0) -> bytes:
+    payload = bytearray(64)
+    payload[8:12] = struct.pack("<I", sub_cmd)
+    payload[16:20] = struct.pack("<I", size)
+    payload[24] = ord(op)
+    return encode_frame(b"STCP", bytes(payload))
+
+
+def test_session_list_block_offsets_are_not_read_as_text():
+    """Each block starts with its u32 offset. 0x4241 is the bytes "AB": left in,
+    they would land in the middle of whichever row crossed the block boundary."""
+    first = b"name,size,date,hour,nlap,veicolo,device\r\na_0001.xrk,1000,19/10/2026,10:0"
+    second = b"0:00,3,CT16,EVO5\r\na_0002.xrk,2000,19/10/2026,11:00:00,0,CT16,EVO5\r\n"
+    server = (
+        _control(STNC_GET_SESSIONS, "Q", len(first) + len(second))
+        + encode_frame(b"STCP", struct.pack("<I", 0) + first)
+        + encode_frame(b"STCP", struct.pack("<I", 0x4241) + second)
+    )
+
+    async def scenario():
+        live = AimLiveClient(host="10.0.0.1")
+        reader = asyncio.StreamReader()
+        reader.feed_data(server)
+        live._reader, live._writer = reader, _NullWriter()
+        live._handshake_done = True
+        return await live.fetch_session_list(timeout=5)
+
+    rows = asyncio.run(scenario())
+
+    assert [(r["filename"], r["hour"], r["lap_count"]) for r in rows] == [
+        ("a_0001.xrk", "10:00:00", 3),
+        ("a_0002.xrk", "11:00:00", 0),
+    ]
 
 
 def test_client_is_not_connected_once_the_device_closes_its_end():

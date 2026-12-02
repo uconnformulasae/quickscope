@@ -46,6 +46,13 @@ def test_settings_defaults_are_exposed_on_launch(client_with_synthetic_log):
     assert "railway_url" not in body
 
 
+def test_health_route_identifies_the_backend(api_client):
+    res = api_client.get("/api/health")
+
+    assert res.status_code == 200
+    assert res.json() == {"app": "quickscope"}
+
+
 # ─── Upload ──────────────────────────────────────────────────────────────────
 
 
@@ -303,6 +310,61 @@ def test_data_ignores_unknown_channels_and_whitespace(client_with_synthetic_log)
 def test_data_requires_channels_param(client_with_synthetic_log):
     upload(client_with_synthetic_log)
     assert client_with_synthetic_log.get("/api/data").status_code == 422
+
+
+def _two_sessions(api_client, monkeypatch):
+    logs = {
+        "one.xrk": make_log({"RPM": ([0, 10], [1.0, 2.0], "rpm")}),
+        "two.xrk": make_log({"Speed": ([0, 10], [7.0, 8.0], "km/h")}),
+    }
+
+    def parse(path, *_a, **_k):
+        return logs[path.name if hasattr(path, "name") else str(path)]
+
+    def parse_upload(path, *_a, **_k):
+        # Uploads are parsed from a temp file: ".upload-<hex>-<name>".
+        return logs[str(path).rsplit("-", 1)[-1]]
+
+    monkeypatch.setattr("routes.analysis.parse_file", lambda p, *a, **k: (
+        parse_upload(p) if ".upload-" in str(p) else parse(p)
+    ))
+    ids = {}
+    for name in logs:
+        res = api_client.post("/api/upload", files={"file": (name, b"bytes", "application/octet-stream")})
+        assert res.status_code == 200, res.text
+        ids[name] = res.json()["sessionId"]
+    return ids
+
+
+def test_data_routes_answer_for_the_named_session_not_the_last_loaded(api_client, monkeypatch):
+    # Arrange: "two" was loaded last, as if by another window.
+    ids = _two_sessions(api_client, monkeypatch)
+
+    # Act
+    named = api_client.get("/api/data", params={"channels": "RPM,Speed", "session_id": ids["one.xrk"]})
+    unnamed = api_client.get("/api/data", params={"channels": "RPM,Speed"})
+    channels = api_client.get("/api/channels", params={"session_id": ids["one.xrk"]})
+
+    # Assert
+    assert list(named.json()) == ["RPM"]
+    assert list(unnamed.json()) == ["Speed"]  # no id: the active session, as before
+    assert [c["name"] for c in channels.json()["channels"]] == ["RPM"]
+
+
+def test_named_session_is_reparsed_when_it_left_the_cache(api_client, monkeypatch):
+    ids = _two_sessions(api_client, monkeypatch)
+    session_cache.evict(ids["one.xrk"])
+
+    res = api_client.get("/api/laps", params={"session_id": ids["one.xrk"]})
+
+    assert res.status_code == 200
+    assert api_client.get("/api/data", params={"channels": "Speed"}).json() != {}  # "two" is still active
+
+
+def test_data_route_with_an_unknown_session_id_is_a_404(api_client, monkeypatch):
+    _two_sessions(api_client, monkeypatch)
+
+    assert api_client.get("/api/gps", params={"session_id": "nope"}).status_code == 404
 
 
 # ─── Laps & GPS ──────────────────────────────────────────────────────────────

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 
 import pytest
 
@@ -38,6 +39,33 @@ def test_ids_are_unique_and_order_is_insertion_order():
     ids = [session_store.add_session(f"{i}.xrk", source="manual_upload")["id"] for i in range(5)]
     assert len(set(ids)) == 5
     assert [s["id"] for s in session_store.list_sessions()] == ids
+
+
+def test_get_or_add_session_adds_once():
+    first, created_first = session_store.get_or_add_session("Run.xrk", source="manual_upload", track_name="A")
+    second, created_second = session_store.get_or_add_session("run.xrk", source="manual_upload", track_name="B")
+
+    assert (created_first, created_second) == (True, False)
+    assert second["id"] == first["id"]
+    assert [s["track_name"] for s in session_store.list_sessions()] == ["A"]
+
+
+def test_get_or_add_session_is_one_step_under_concurrency():
+    barrier = threading.Barrier(8)
+    ids: list[str] = []
+
+    def add():
+        barrier.wait()
+        ids.append(session_store.get_or_add_session("same.xrk", source="manual_upload")[0]["id"])
+
+    threads = [threading.Thread(target=add) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert len(set(ids)) == 1
+    assert len(session_store.list_sessions()) == 1
 
 
 def test_index_survives_reload_from_disk():

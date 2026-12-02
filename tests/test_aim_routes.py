@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
+import threading
+import time
+
 import pytest
 
 from conftest import FakePullHub
-from services import aim_device_cache, aim_pull_log, session_store
+from routes import sessions as sessions_route
+from services import aim_device_cache, aim_pull_indexer, aim_pull_log, session_store
 
 
 def test_aim_status_reports_a_vanished_logger_as_disconnected(api_client, monkeypatch):
@@ -224,6 +229,91 @@ def test_aim_pull_records_parse_failure_without_failing_the_download(
     (stored,) = session_store.list_sessions()
     assert stored["index_status"] == "failed"
     assert aim_pull_log.list_recent()[0]["status"] == "parse_failed"
+
+
+def test_a_pulled_file_stored_under_a_suffix_is_its_own_session(isolated_data_dir):
+    # Arrange: a manual upload already owns the logger's file name.
+    sessions_dir = isolated_data_dir / "sessions"
+    sessions_dir.mkdir(parents=True, exist_ok=True)
+    (sessions_dir / "a_0001.xrz").write_bytes(b"manual")
+    manual = session_store.add_session(
+        "a_0001.xrz", source="manual_upload", local_path=str(sessions_dir / "a_0001.xrz"),
+        track_name="Home Track",
+    )
+    pulled = sessions_dir / "a_0001_2.xrz"
+    pulled.write_bytes(b"x" * 500)
+    batch = sessions_route._PullBatch("10.0.0.1")
+
+    # Act
+    batch.complete("a_0001.xrz", pulled, 0.1, {"size": 500})
+    aim_pull_indexer.wait_idle(5)
+
+    # Assert: the upload is untouched and the pull is a second entry; the
+    # response still names the file the way the logger (and the picker) does.
+    by_name = {s["filename"]: s for s in session_store.list_sessions()}
+    assert set(by_name) == {"a_0001.xrz", "a_0001_2.xrz"}
+    assert by_name["a_0001.xrz"]["id"] == manual["id"]
+    assert by_name["a_0001.xrz"]["source"] == "manual_upload"
+    assert by_name["a_0001.xrz"]["track_name"] == "Home Track"
+    assert by_name["a_0001_2.xrz"]["source"] == "aim_device"
+    assert batch.downloaded == ["a_0001.xrz"]
+    assert batch.results[0]["session_id"] == by_name["a_0001_2.xrz"]["id"]
+
+
+def test_a_second_pull_waits_instead_of_resetting_the_first_pulls_progress(api_client, monkeypatch):
+    class _BlockingHub(FakePullHub):
+        """Holds the first pull mid-file until the test releases it."""
+
+        def __init__(self):
+            super().__init__([{"filename": n, "size": 500} for n in ("a.xrz", "b.xrz")])
+            self.mid_file = threading.Event()
+            self.release = threading.Event()
+
+        async def download_sessions(self, filenames, dest_dir_for, **kwargs):
+            if not self.release.is_set():
+                kwargs["on_file_start"](1, filenames[0], 500)
+                kwargs["on_progress"](250, 500)
+                self.mid_file.set()
+                while not self.release.is_set():
+                    await asyncio.sleep(0.01)
+            return await super().download_sessions(filenames, dest_dir_for, **kwargs)
+
+    hub = _BlockingHub()
+    second_pull_found_device = threading.Event()
+    discoveries = []
+
+    def discover():
+        discoveries.append(1)
+        if len(discoveries) == 2:
+            second_pull_found_device.set()
+        return {"ip": "10.0.0.1", "ssid": "AiM-TEST", "device_name": ""}
+
+    monkeypatch.setattr("routes.sessions.aim_connector.discover_device", discover)
+    monkeypatch.setattr("routes.sessions.get_aim_primary_hub", lambda: hub)
+    responses = {}
+
+    def pull(name):
+        responses[name] = api_client.post("/api/aim/pull", json={"filenames": [name]})
+
+    first = threading.Thread(target=pull, args=("a.xrz",))
+    first.start()
+    assert hub.mid_file.wait(5)
+    second = threading.Thread(target=pull, args=("b.xrz",))
+    second.start()
+    assert second_pull_found_device.wait(5)
+    time.sleep(0.1)  # the second pull's next step is the pull lock
+
+    progress = api_client.get("/api/aim/pull/progress").json()
+    hub.release.set()
+    first.join(5)
+    second.join(5)
+
+    assert (progress["file_index"], progress["filename"], progress["bytes_received"]) == (1, "a.xrz", 250)
+    assert [c for c in hub.calls if c.startswith("primary_download")] == [
+        "primary_download:a.xrz",
+        "primary_download:b.xrz",
+    ]
+    assert [responses[n].json()["downloaded"] for n in ("a.xrz", "b.xrz")] == [["a.xrz"], ["b.xrz"]]
 
 
 def test_aim_pull_progress_endpoint_idle(api_client):

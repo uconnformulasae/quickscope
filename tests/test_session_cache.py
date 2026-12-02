@@ -50,6 +50,18 @@ def test_active_entry_is_never_evicted_by_lru(tmp_path):
     assert cache.keys() == ["a", "d"]
 
 
+def test_background_parses_do_not_push_out_opened_sessions():
+    cache = SessionCache(max_entries=3)
+    for sid in ("opened-1", "opened-2", "opened-3"):
+        cache.put(sid, object(), f"{sid}.xrk")
+
+    for n in range(5):
+        cache.put(f"pulled-{n}", object(), f"pulled-{n}.xrk", background=True)
+
+    # One opened session made room; after that each pull replaced the last.
+    assert sorted(cache.keys()) == ["opened-2", "opened-3", "pulled-4"]
+
+
 def test_get_or_load_parses_once_per_file_version(tmp_path):
     cache = SessionCache()
     f = tmp_path / "a.xrk"

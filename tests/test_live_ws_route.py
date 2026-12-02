@@ -1,4 +1,4 @@
-"""Tests for the live WebSocket route's queue/batch decoupling (speed-up plan Phase 3).
+"""The live WebSocket route: queue/batch decoupling, origin checks, channel caching.
 
 Live WS is normally backed by a real AiM device via `AimPrimaryHub`; these
 tests fake that hub so they run in CI without hardware, and focus on the
@@ -12,6 +12,8 @@ import asyncio
 from unittest.mock import patch
 
 import pytest
+
+from routes import live as live_route
 
 
 class _FakeSnapshot:
@@ -71,6 +73,25 @@ def test_live_ws_batches_snapshots_that_outrun_the_sender(api_client):
                 # still must hold the "no raw by default" invariant.
                 assert "raw" not in first
             ws.send_text("stop")
+
+
+def test_full_live_queue_sheds_snapshots_before_status_frames():
+    async def scenario():
+        queue = live_route._LiveQueue(maxsize=3)
+        queue.put_nowait({"type": "status", "state": "reconnecting"})
+        queue.put_nowait({"type": "snapshot", "seq": 1})
+        queue.put_nowait({"type": "snapshot", "seq": 2})
+        queue.drop_oldest()
+        queue.put_nowait({"type": "status", "state": "live"})
+        return [queue.get_nowait() for _ in range(queue.qsize())]
+
+    items = asyncio.run(scenario())
+
+    assert items == [
+        {"type": "status", "state": "reconnecting"},
+        {"type": "snapshot", "seq": 2},
+        {"type": "status", "state": "live"},
+    ]
 
 
 def test_live_ws_omits_raw_by_default_and_includes_it_with_raw_flag(api_client):
