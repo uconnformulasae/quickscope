@@ -190,7 +190,6 @@ def test_aim_pull_progress_endpoint_idle():
     assert res.status_code == 200
     body = res.json()
     assert body["active"] is False
-    assert body["phase"] == "idle"
 
 
 def test_aim_pull_log_endpoint():

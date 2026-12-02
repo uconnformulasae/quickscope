@@ -181,13 +181,10 @@ export type AimIndexStatus = 'pending' | 'running' | 'ok' | 'failed';
 export interface AimPullProgress {
   /** True only while the device is being read; indexing continues afterwards. */
   active: boolean;
-  filenames: string[];
   file_index: number;
-  file_count: number;
   filename: string;
   bytes_received: number;
   bytes_total: number;
-  phase: 'idle' | 'download';
   indexing: Record<string, AimIndexStatus>;
 }
 

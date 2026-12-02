@@ -92,8 +92,8 @@ describe('AimSessionPicker', () => {
     let finishPull: (v: unknown) => void = () => {};
     routes['/api/aim/pull'] = () => new Promise((resolve) => { finishPull = resolve; });
     routes['/api/aim/pull/progress'] = () => ({
-      active: true, filenames: ['a_0001.xrk'], file_index: 1, file_count: 1, filename: 'a_0001.xrk',
-      bytes_received: 1_250_000, bytes_total: 2_500_000, phase: 'download',
+      active: true, file_index: 1, filename: 'a_0001.xrk',
+      bytes_received: 1_250_000, bytes_total: 2_500_000,
     });
     const props = renderPicker();
     await screen.findByText('a_0001.xrk');

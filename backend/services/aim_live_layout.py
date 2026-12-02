@@ -18,8 +18,6 @@ from dataclasses import dataclass
 LIVE_FRAME_HEADER = 12
 INT32_PLACEHOLDER = 0x7FFFFFFF
 INT16_PLACEHOLDER = 0x7FFF
-# Layout frames seen on EVO5 (Race Studio 2026 captures).
-LAYOUT_SIZES = frozenset({13608, 15060})
 
 # Layout quantity code -> (display unit, factor from the wire unit). Verified
 # against UConn EV (live_707b_evo5) and IC (oct20livetest.pcapng) captures:
@@ -123,10 +121,7 @@ def _raw_scalar(sl: bytes) -> float | None:
         u = int.from_bytes(sl, "little")
         if u in (INT32_PLACEHOLDER, 0xFF80FF80, 0xFF800000):
             return None
-        s = struct.unpack("<i", sl)[0]
-        if s == INT32_PLACEHOLDER:
-            return None
-        return float(s)
+        return float(struct.unpack("<i", sl)[0])
     if len(sl) == 2:
         u = int.from_bytes(sl, "little")
         if u == INT16_PLACEHOLDER:
@@ -201,6 +196,6 @@ def is_layout_blob(payload: bytes) -> bool:
     The layout size depends on the channel count (EV 13608/15060/15588 B, IC
     11232 B), so identify it by its tag rather than a size list.
     """
-    if len(payload) in LAYOUT_SIZES or len(payload) >= 12000:
+    if len(payload) >= 12000:
         return True
     return len(payload) >= LAYOUT_MIN_LEN and payload[:4] == b"\x00\x00\x00\x00" and payload[4:7] == b"hhh"

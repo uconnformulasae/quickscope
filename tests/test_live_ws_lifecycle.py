@@ -61,6 +61,10 @@ class _Hub:
         self.acquired_hosts.append(host)
         if self.acquire_error is not None:
             raise self.acquire_error
+        if self.live_client.identity is None:
+            # A connected AimLiveClient always has an identity; one that
+            # dialled a configured host knows only that host's IP.
+            self.live_client.identity = SimpleNamespace(ip=host, model="", serial="", vehicle="")
         return self.live_client
 
     async def release_live(self) -> None:
@@ -205,7 +209,7 @@ def test_device_status_events_are_forwarded_and_handler_cleared():
 
 
 def test_live_status_reports_cached_device_without_probing(monkeypatch):
-    aim_device_cache.record_identity("10.0.0.5", model="EVO5", serial="740", vehicle="CT16")
+    aim_device_cache.record_from_parsed({"ip": "10.0.0.5", "model": "EVO5", "serial": "740", "vehicle": "CT16"})
 
     async def fail_discover(*_a, **_k):
         pytest.fail("discover() should not run when a device is cached")

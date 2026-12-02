@@ -1,4 +1,4 @@
-"""AimPrimaryHub host resolution, client reuse and live/download exclusion."""
+"""AimPrimaryHub client reuse and live/download exclusion."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from services import aim_device_cache, aim_primary_hub, settings_store
+from services import aim_device_cache, aim_primary_hub
 from services.aim_primary_hub import AimPrimaryHub
 
 
@@ -16,9 +16,10 @@ class FakeClient:
 
     def __init__(self, host, port=2000, trace=None):
         self.host = host
-        self._session_trace = trace
+        self.port = port
+        self.trace = trace
         self.connected = False
-        self._handshake_done = False
+        self.handshake_done = False
         self.closed = False
         self.stop_streaming_calls = 0
         FakeClient.instances.append(self)
@@ -27,7 +28,7 @@ class FakeClient:
         if FakeClient.fail_connect is not None:
             raise FakeClient.fail_connect
         self.connected = True
-        self._handshake_done = True
+        self.handshake_done = True
 
     async def close(self):
         self.closed = True
@@ -47,30 +48,6 @@ def fake_client(monkeypatch):
     monkeypatch.setattr(aim_primary_hub, "AimLiveClient", FakeClient)
     monkeypatch.setattr(aim_device_cache, "_cached", None)
     return FakeClient
-
-
-# ── resolve_host ───────────────────────────────────────────────────────────
-
-
-def test_resolve_host_prefers_explicit_host(monkeypatch):
-    monkeypatch.setattr(aim_device_cache, "_cached", None)
-    aim_device_cache.record_tcp_device("10.9.9.9")
-
-    assert AimPrimaryHub().resolve_host("192.168.1.50") == "192.168.1.50"
-
-
-def test_resolve_host_uses_cached_discovery_ip(monkeypatch):
-    monkeypatch.setattr(aim_device_cache, "_cached", None)
-    aim_device_cache.record_tcp_device("10.9.9.9")
-
-    assert AimPrimaryHub().resolve_host(None) == "10.9.9.9"
-
-
-def test_resolve_host_falls_back_to_settings(monkeypatch):
-    monkeypatch.setattr(aim_device_cache, "_cached", None)
-    settings_store.update({"aim_device_ip": "192.168.4.1"})
-
-    assert AimPrimaryHub().resolve_host(None) == "192.168.4.1"
 
 
 def test_get_aim_primary_hub_is_a_singleton(monkeypatch):
@@ -95,7 +72,7 @@ def test_ensure_primary_reuses_connected_client_and_rebinds_trace(fake_client):
 
     assert first is second
     assert len(fake_client.instances) == 1
-    assert second._session_trace == "trace-2"
+    assert second.trace == "trace-2"
 
 
 def test_ensure_primary_reconnects_when_host_changes(fake_client):
@@ -150,12 +127,6 @@ def test_list_sessions_uses_primary_client(fake_client):
     assert asyncio.run(scenario()) == [{"name": "a_0001.xrk", "host": "10.0.0.1"}]
 
 
-# The two guards below are exercised with the primary TCP already open (the
-# reuse path). On a cold connect, ensure_primary() -> close_primary() clears
-# _live_active right after acquire_for_live() sets it; that is a known bug
-# left untested here until it is fixed.
-
-
 def test_list_sessions_rejected_while_live_active(fake_client):
     async def scenario():
         hub = AimPrimaryHub()
@@ -163,6 +134,17 @@ def test_list_sessions_rejected_while_live_active(fake_client):
         await hub.acquire_for_live("10.0.0.1")
         with pytest.raises(ConnectionError, match="live view is active"):
             await hub.list_sessions("10.0.0.1")
+        await hub.release_live()
+
+    asyncio.run(scenario())
+
+
+def test_list_sessions_rejected_while_live_active_after_cold_connect(fake_client):
+    async def scenario():
+        hub = AimPrimaryHub()
+        await hub.acquire_for_live("10.0.0.1")
+        with pytest.raises(ConnectionError, match="live view is active"):
+            await asyncio.wait_for(hub.list_sessions("10.0.0.1"), 1)
         await hub.release_live()
 
     asyncio.run(scenario())

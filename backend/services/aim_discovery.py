@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import socket
+import time
 
 from services.aim_device_cache import get_cached, record_from_parsed
 from services.settings_store import load as load_settings
@@ -16,7 +17,8 @@ DISCOVERY_MAGIC = b"aim-ka"
 DATA_PORT = 2000
 DEFAULT_DEVICE_IP = "10.0.0.1"
 
-_DEFAULT_DEVICE_IPS = ("10.0.0.1", "192.168.137.1", "192.168.1.1", "192.168.4.1")
+_DEFAULT_DEVICE_IPS = (DEFAULT_DEVICE_IP, "192.168.137.1", "192.168.1.1", "192.168.4.1")
+_BROADCAST_IP = "255.255.255.255"
 
 
 def configured_device_ip() -> str:
@@ -58,72 +60,69 @@ def candidate_device_ips() -> list[str]:
     return candidates
 
 
-def udp_probe(ip: str, timeout: float = 2.0) -> bytes | None:
-    """Send discovery magic to one IP; return reply payload or None."""
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            sock.settimeout(timeout)
-            sock.sendto(DISCOVERY_MAGIC, (ip, DISCOVERY_PORT))
-            data, _addr = sock.recvfrom(4096)
-            if data:
-                logger.debug("AiM UDP: reply from %s (%d bytes)", ip, len(data))
-            return data if data else None
-    except socket.timeout:
-        logger.debug("AiM UDP: no reply from %s within %.1fs", ip, timeout)
-        return None
-    except OSError as exc:
-        logger.debug("AiM UDP: probe %s failed: %s", ip, exc)
-        return None
+def probe_device_ips(timeout: float = 2.0) -> tuple[str, bytes] | None:
+    """Probe every candidate IP and the LAN broadcast at once; return (ip, reply) or None.
 
-
-def broadcast_probe(timeout: float = 2.0) -> tuple[str, bytes] | None:
-    """Send discovery magic to the LAN broadcast address; return (sender_ip, reply) or None.
-
-    Unlike ``udp_probe``, this doesn't require guessing the device's IP ahead of
-    time — it works whenever the Mac is on the same subnet as the device,
-    regardless of what address DHCP handed out. This is what Race Studio does
-    for first-time discovery (see docs/protocol/aim-live-protocol.md §2.1).
+    The pick is the one probing a single address at a time would make: the
+    earliest candidate that answers wins, and a device found only through the
+    broadcast ranks last. The broadcast finds a logger whose DHCP address is
+    no candidate, as Race Studio's first-time discovery does
+    (docs/protocol/aim-live-protocol.md §2.1). All probes share one
+    ``timeout``, so "no device" costs one wait rather than one per address.
     """
+    candidates = candidate_device_ips()
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-            sock.settimeout(timeout)
-            sock.sendto(DISCOVERY_MAGIC, ("255.255.255.255", DISCOVERY_PORT))
-            data, addr = sock.recvfrom(4096)
-            if data:
-                logger.info(
-                    "AiM UDP broadcast discovery: reply from %s (%d bytes)", addr[0], len(data)
-                )
-                return addr[0], data
-            return None
-    except socket.timeout:
-        logger.debug("AiM UDP broadcast: no reply within %.1fs", timeout)
-        return None
+            best = _probe_all(sock, candidates, timeout)
     except OSError as exc:
-        logger.debug("AiM UDP broadcast probe failed: %s", exc)
-        return None
+        logger.debug("AiM UDP discovery: socket setup failed: %s", exc)
+        best = None
+    if best is None:
+        logger.warning("AiM UDP discovery: no reply from %s or broadcast", candidates)
+    elif best[0] in candidates:
+        logger.info("AiM UDP discovery: using %s (%d-byte reply)", best[0], len(best[1]))
+    else:
+        logger.info("AiM UDP discovery: found device at %s via broadcast (not in candidate list)", best[0])
+    return best
 
 
-def probe_device_ips(timeout: float = 2.0) -> tuple[str, bytes] | None:
-    """Try UDP discovery across candidate IPs, then fall back to a LAN broadcast.
+def _probe_all(sock: socket.socket, candidates: list[str], timeout: float) -> tuple[str, bytes] | None:
+    """Send every probe, then keep the best-ranked reply until ``timeout`` runs out."""
+    broadcast_rank = len(candidates)
+    sent = [rank for rank, ip in enumerate((*candidates, _BROADCAST_IP)) if _send_probe(sock, ip)]
+    best: tuple[str, bytes] | None = None
+    best_rank = broadcast_rank + 1
+    deadline = time.monotonic() + timeout
+    # Probing in order would stop at the first probe that went out if it
+    # answered, so its reply ends the wait.
+    while sent and best_rank > sent[0]:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        sock.settimeout(remaining)
+        try:
+            data, (ip, _port) = sock.recvfrom(4096)
+        except socket.timeout:
+            break
+        except OSError as exc:
+            # Windows raises an earlier probe's ICMP port-unreachable on the
+            # next recvfrom of this shared socket; the other probes are still out.
+            logger.debug("AiM UDP: receive error: %s", exc)
+            continue
+        rank = candidates.index(ip) if ip in candidates else broadcast_rank
+        if data and rank < best_rank:
+            best, best_rank = (ip, data), rank
+    return best
 
-    Returns (ip, reply) or None.
-    """
-    candidates = candidate_device_ips()
-    for candidate in candidates:
-        data = udp_probe(candidate, timeout=timeout)
-        if data:
-            logger.info("AiM UDP discovery: using %s (%d-byte reply)", candidate, len(data))
-            return candidate, data
 
-    broadcast_result = broadcast_probe(timeout=timeout)
-    if broadcast_result:
-        ip, _data = broadcast_result
-        logger.info("AiM UDP discovery: found device at %s via broadcast (not in candidate list)", ip)
-        return broadcast_result
-
-    logger.warning("AiM UDP discovery: no reply from %s or broadcast", candidates)
-    return None
+def _send_probe(sock: socket.socket, ip: str) -> bool:
+    try:
+        sock.sendto(DISCOVERY_MAGIC, (ip, DISCOVERY_PORT))
+    except OSError as exc:
+        logger.debug("AiM UDP: probe %s failed: %s", ip, exc)
+        return False
+    return True
 
 
 def parse_discovery_text(ip: str, data: bytes) -> dict:

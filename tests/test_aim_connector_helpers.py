@@ -14,17 +14,16 @@ from services import aim_connector, aim_device_cache, settings_store
 from services.aim_connector import (
     _ACK,
     _HANDSHAKE,
-    _build_download_request,
     _extract_session_csv,
     _is_stcp_file_payload,
     _open_device_socket,
-    _parse_discovery_reply,
     _send_and_await_frame,
+    build_download_request,
     discover_device,
     download_aim_session,
     parse_aim_session_csv_rows,
 )
-from services.aim_live import decode_frame, encode_frame
+from services.aim_protocol import decode_frame, encode_frame
 
 
 @pytest.fixture(autouse=True)
@@ -67,22 +66,9 @@ class ScriptedSocket:
 
 
 def test_data_port_comes_from_settings():
-    assert aim_connector._get_data_port() == 2000
+    assert aim_connector.configured_device_port() == 2000
     settings_store.update({"aim_device_port": 2001})
-    assert aim_connector._get_data_port() == 2001
-
-
-def test_parse_discovery_reply_keeps_known_fields():
-    info = _parse_discovery_reply("10.0.0.1", b"AiM-EVO5-00740-CT16\x00")
-
-    assert info == {
-        "ip": "10.0.0.1",
-        "ssid": "AiM-EVO5-00740-CT16",
-        "device_name": "",
-        "model": "EVO5",
-        "serial": "00740",
-        "vehicle": "CT16",
-    }
+    assert aim_connector.configured_device_port() == 2001
 
 
 def test_discover_device_returns_info_and_records_cache(monkeypatch):
@@ -255,7 +241,7 @@ def test_parse_session_csv_rows_maps_fields_and_skips_bad_rows():
 
 
 def test_build_download_request_is_valid_stnc_frame_with_path():
-    request = _build_download_request("1:/mem/a_0242.xrz")
+    request = build_download_request("a_0242.xrz")
 
     frame, consumed = decode_frame(request)
     assert consumed == len(request)
@@ -268,7 +254,7 @@ def test_build_download_request_is_valid_stnc_frame_with_path():
 
 
 def test_build_download_request_truncates_long_paths_to_32_bytes():
-    frame, _ = decode_frame(_build_download_request("1:/mem/" + "x" * 64))
+    frame, _ = decode_frame(build_download_request("x" * 64))
 
     assert frame.payload[0x20:0x40] == (b"1:/mem/" + b"x" * 64)[:32]
 

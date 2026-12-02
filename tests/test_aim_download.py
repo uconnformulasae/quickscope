@@ -19,7 +19,7 @@ from services.aim_connector import (
     _receive_file_data,
 )
 from services.aim_download_trace import AimDownloadTrace
-from services.aim_live import decode_frame, encode_frame
+from services.aim_protocol import decode_frame, encode_frame
 
 
 def _file_block(file_offset: int, data: bytes) -> bytes:

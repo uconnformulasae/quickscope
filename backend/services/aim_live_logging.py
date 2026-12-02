@@ -37,9 +37,7 @@ def setup_aim_live_file_logging() -> Path | None:
             logging.Formatter("%(asctime)s [%(name)s] %(levelname)s: %(message)s")
         )
         for name in _AIM_LIVE_LOGGERS:
-            log = logging.getLogger(name)
-            log.addHandler(_file_handler)
-            log.propagate = True
+            logging.getLogger(name).addHandler(_file_handler)
 
         logging.getLogger(__name__).info("AiM live file log: %s", log_path)
         return log_path

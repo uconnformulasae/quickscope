@@ -257,7 +257,7 @@ def test_aim_list_skips_udp_discovery_when_the_device_is_already_known(monkeypat
     probes = []
     monkeypatch.setattr("routes.sessions.aim_connector.discover_device", lambda: probes.append(1))
     monkeypatch.setattr("routes.sessions.get_aim_primary_hub", lambda: hub)
-    aim_device_cache.record_identity("10.0.0.7", model="EVO5")
+    aim_device_cache.record_from_parsed({"ip": "10.0.0.7", "model": "EVO5"})
     try:
         assert client.get("/api/aim/sessions").json()["ok"] is True
         assert client.get("/api/aim/status").json()["device"]["ip"] == "10.0.0.7"
@@ -290,8 +290,9 @@ def test_hub_drops_the_primary_after_a_failed_session_list():
 
     class _Client:
         connected = True
-        _handshake_done = True
+        handshake_done = True
         host = "10.0.0.1"
+        port = 2000
         closed = False
 
         async def fetch_session_list(self):
@@ -369,7 +370,7 @@ def test_download_handshake_frames_match_the_race_studio_capture():
 def test_resync_lands_where_dropping_one_byte_at_a_time_would(noise):
     """Every reader skips noise with the same helper; it must reach the same
     frame the old byte-by-byte loop reached."""
-    from services.aim_live import decode_frame, encode_frame, resync_offset
+    from services.aim_protocol import decode_frame, encode_frame, resync_offset
 
     frame = encode_frame(b"STCP", b"\x01\x02\x03\x04")
     buf, pos = noise + frame + b"tail", 0
@@ -384,7 +385,7 @@ def test_resync_lands_where_dropping_one_byte_at_a_time_would(noise):
 
 
 def test_resync_keeps_a_possible_split_header_and_drops_plain_noise():
-    from services.aim_live import resync_offset
+    from services.aim_protocol import resync_offset
 
     assert resync_offset(b"noise", 0) == 5          # nothing to keep
     assert resync_offset(b"noise<", 0) == 5         # "<" may be half of "<h"
@@ -394,13 +395,11 @@ def test_resync_keeps_a_possible_split_header_and_drops_plain_noise():
 def test_one_rule_decides_which_host_to_dial(monkeypatch):
     from services import aim_device_cache
     from services.aim_discovery import resolve_device_host
-    from services.aim_primary_hub import AimPrimaryHub
 
     assert resolve_device_host() == "10.0.0.1"                 # Settings default
-    aim_device_cache.record_identity("10.0.0.7")
+    aim_device_cache.record_from_parsed({"ip": "10.0.0.7"})
     assert resolve_device_host() == "10.0.0.7"                 # last seen wins
     assert resolve_device_host("192.168.4.1") == "192.168.4.1"  # explicit wins
-    assert AimPrimaryHub().resolve_host(None) == "10.0.0.7"
 
 
 def test_failed_download_trace_still_describes_the_stream_without_keeping_it(tmp_path):
@@ -410,7 +409,7 @@ def test_failed_download_trace_still_describes_the_stream_without_keeping_it(tmp
 
     from services.aim_connector import AimFileReceiver, BufferedSink
     from services.aim_download_trace import AimDownloadTrace
-    from services.aim_live import encode_frame
+    from services.aim_protocol import encode_frame
 
     block = encode_frame(b"STCP", (0).to_bytes(4, "little") + b"d" * 300)
     trace = AimDownloadTrace("a_0001.xrz", 1000)

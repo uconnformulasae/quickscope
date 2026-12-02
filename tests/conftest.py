@@ -170,7 +170,7 @@ class FakePullHub:
                     raise self.primary_error
                 meta = result.device_meta_by_file.get(name, {})
                 if on_file_start is not None:
-                    on_file_start(index, name, int(meta.get("size", 0) or 0))
+                    on_file_start(index, name, meta.get("size", 0))
                 self.calls.append(f"primary_download:{name}")
                 path = dest_dir_for(name) / name
                 path.write_bytes(self.primary_bytes)
@@ -186,9 +186,6 @@ class FakePullHub:
 
     async def release_for_download(self) -> None:
         self.calls.append("release_for_download")
-
-    def resolve_host(self, host=None):  # noqa: ANN001
-        return host or "10.0.0.1"
 
 
 def fixture_xrk() -> Path | None:

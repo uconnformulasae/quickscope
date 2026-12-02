@@ -20,9 +20,10 @@ from services import (
     aim_download_trace,
     aim_device_cache,
 )
+from services.aim_discovery import resolve_device_host
 from services.aim_keepalive import AimKeepalive
 from services import aim_pull_indexer, aim_pull_progress
-from services.aim_primary_hub import AimLiveActiveError, get_aim_primary_hub
+from services.aim_primary_hub import AimLiveActiveError, AimPrimaryHub, get_aim_primary_hub
 from parsers.parse_gate import PRIORITY_INTERACTIVE
 from services.session_cache import session_cache
 from state import (
@@ -273,9 +274,7 @@ def delete_session(session_id: str):
     return {"ok": True}
 
 
-# ─── AiM Device ──────────────────────────────────────────────────────────────
-
-def _cached_device_info(cached) -> dict:  # noqa: ANN001
+def _cached_device_info(cached: aim_device_cache.CachedDevice) -> dict:
     return {
         "ip": cached.ip,
         "ssid": cached.ssid,
@@ -289,14 +288,14 @@ def _cached_device_info(cached) -> dict:  # noqa: ANN001
 async def _find_device(*, trust_cache: bool) -> dict | None:
     """The logger's identity, without a UDP sweep when we already know it.
 
-    Discovery probes each candidate IP in turn (up to ~10 s when nothing
-    answers). While the primary TCP is open the device is plainly there, and a
+    Discovery waits ~2 s for a UDP reply when nothing answers. While the
+    primary TCP is open the device is plainly there, and a
     list or pull is about to dial it anyway, so both reuse the cached identity.
     ``/aim/status`` passes ``trust_cache=False`` so a logger that went away is
     still reported as gone.
     """
     hub = get_aim_primary_hub()
-    if trust_cache or getattr(hub, "primary_connected", False):
+    if trust_cache or hub.primary_connected:
         cached = aim_device_cache.get_cached()
         if cached is not None:
             return _cached_device_info(cached)
@@ -321,7 +320,6 @@ async def list_aim_sessions():
     device = await _find_device(trust_cache=True)
     device_ip = device["ip"] if device else ""
 
-    sessions = []
     try:
         hub = get_aim_primary_hub()
         sessions = await hub.list_sessions(device_ip or None)
@@ -334,7 +332,7 @@ async def list_aim_sessions():
             device_ip=device_ip,
             duration_s=time.monotonic() - started,
             session_count=0,
-            error=(str(exc) or type(exc).__name__)[:200],
+            error=str(exc) or type(exc).__name__,
         )
         if isinstance(exc, AimLiveActiveError):
             error = str(exc)  # the device is fine; live view just owns the link
@@ -441,8 +439,8 @@ def _pull_lock() -> asyncio.Lock:
     return lock
 
 
-async def _run_pull(hub, filenames: list[str], batch: "_PullBatch", device_ip: str) -> dict:  # noqa: ANN001
-    aim_pull_progress.begin_pull(filenames)
+async def _run_pull(hub: AimPrimaryHub, filenames: list[str], batch: "_PullBatch", device_ip: str) -> dict:
+    aim_pull_progress.begin_pull()
     try:
         try:
             primary = await hub.download_sessions(
@@ -493,7 +491,7 @@ async def _start_download_keepalive(host: str) -> AimKeepalive | None:
 
 
 async def _download_legacy(
-    hub,  # noqa: ANN001
+    hub: AimPrimaryHub,
     filenames: list[str],
     device_meta_by_file: dict[str, dict],
     batch: "_PullBatch",
@@ -508,11 +506,11 @@ async def _download_legacy(
             batch.fail(filename, exc, 0.0)
         return
 
-    keepalive = await _start_download_keepalive(hub.resolve_host(batch.device_ip or None))
+    keepalive = await _start_download_keepalive(resolve_device_host(batch.device_ip or None))
     try:
         for file_index, filename in enumerate(filenames, start=first_index):
             device_meta = device_meta_by_file.get(filename, {})
-            expected_size = int(device_meta.get("size", 0) or 0)
+            expected_size = device_meta.get("size", 0)
             aim_pull_progress.start_file(file_index, filename, expected_size)
             dest_dir = session_store.session_file_path(filename).parent
             started = time.monotonic()
@@ -567,7 +565,7 @@ class _PullBatch:
             device_ip=self.device_ip,
             filename=filename,
             duration_s=duration_s,
-            error=str(exc)[:200],
+            error=str(exc),
         )
 
     def complete(self, filename: str, path: Path, duration_s: float, device_meta: dict) -> None:
@@ -579,7 +577,7 @@ class _PullBatch:
 
     def _register(self, filename: str, path: Path, duration_s: float, device_meta: dict) -> None:
         file_bytes = path.stat().st_size
-        expected_size = int(device_meta.get("size", 0) or 0)
+        expected_size = device_meta.get("size", 0)
         if expected_size > 0 and file_bytes < expected_size:
             raise RuntimeError(
                 f"Incomplete download: got {file_bytes} bytes, expected {expected_size} bytes"

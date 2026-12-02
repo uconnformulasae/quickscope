@@ -50,7 +50,7 @@ def record(
     if session_count is not None:
         entry["session_count"] = session_count
     if error:
-        entry["error"] = error
+        entry["error"] = error[:200]
     _log.append(entry)
 
 

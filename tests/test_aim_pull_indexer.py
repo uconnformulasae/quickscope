@@ -114,7 +114,7 @@ def test_new_pull_prunes_finished_but_keeps_in_flight_indexing():
     aim_pull_progress.set_index_status("bad.xrz", "failed")
     aim_pull_progress.set_index_status("busy.xrz", "running")
 
-    aim_pull_progress.begin_pull(["next.xrz"])
+    aim_pull_progress.begin_pull()
 
     assert aim_pull_progress.snapshot()["indexing"] == {"busy.xrz": "running"}
     aim_pull_progress.end_pull()

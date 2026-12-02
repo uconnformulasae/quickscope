@@ -15,22 +15,23 @@ from services import aim_device_cache, aim_live
 from services.aim_live import (
     LIVE_FRAME_MIN_DECOY_CEIL,
     LIVE_FRAME_MIN_NO_LAYOUT,
-    STNC_ENUM_AUX,
-    STNC_LIVE_POLL_A,
-    STNC_SYSTEM,
-    Frame,
+    Identity,
     _describe_frame,
     _is_live_snapshot_payload,
     _live_min_len,
-    _q_hint_live_payload_size,
-    _stnc_payload,
-    decode_frame,
-    encode_frame,
-    parse_identity,
     parse_live_snapshot,
     user_visible_error,
 )
 from services.aim_live_layout import ChannelField
+from services.aim_protocol import (
+    STNC_ENUM_AUX,
+    STNC_LIVE_POLL_A,
+    STNC_SYSTEM,
+    Frame,
+    decode_frame,
+    encode_frame,
+    stnc_payload,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -106,7 +107,7 @@ def test_decode_frame_rejects_malformed_bytes(mutate, message):
 
 @pytest.mark.parametrize("sub_cmd", [STNC_SYSTEM, STNC_ENUM_AUX])
 def test_stnc_enum_payloads_set_at_marker(sub_cmd):
-    payload = _stnc_payload(sub_cmd)
+    payload = stnc_payload(sub_cmd)
 
     assert len(payload) == 64
     assert struct.unpack_from("<I", payload, 8)[0] == sub_cmd
@@ -115,7 +116,7 @@ def test_stnc_enum_payloads_set_at_marker(sub_cmd):
 
 
 def test_stnc_poll_payload_has_no_enum_marker():
-    payload = _stnc_payload(STNC_LIVE_POLL_A)
+    payload = stnc_payload(STNC_LIVE_POLL_A)
 
     assert payload[16] == 0
     assert payload[24] == 0x41
@@ -149,17 +150,11 @@ def test_live_payload_requires_zero_prefix_and_non_layout_tag():
     assert not _is_live_snapshot_payload(base[:300])
 
 
-def test_q_hint_predicts_live_payload_size_only_in_live_range():
-    assert _q_hint_live_payload_size(600) == 604
-    assert _q_hint_live_payload_size(100) is None  # control-sized
-    assert _q_hint_live_payload_size(3500) is None  # enum / layout blob
-
-
 # ── _describe_frame ────────────────────────────────────────────────────────
 
 
 def test_describe_frame_variants():
-    stnc = Frame(cmd=b"STNC", flag=0, payload=_stnc_payload(STNC_SYSTEM), trailer=0)
+    stnc = Frame(cmd=b"STNC", flag=0, payload=stnc_payload(STNC_SYSTEM), trailer=0)
     other = Frame(cmd=b"CNFG", flag=0, payload=b"abc", trailer=0)
     ctl = bytearray(64)
     ctl[24] = ord("Q")
@@ -180,21 +175,16 @@ def test_describe_frame_variants():
 # ── identity / discovery ───────────────────────────────────────────────────
 
 
-def test_parse_identity_extracts_model_serial_vehicle():
-    ident = parse_identity("10.0.0.1", b"\x00" * 8 + b"AiM-EVO5-00740-UConn EV\x00\x00")
-
-    assert (ident.ip, ident.model, ident.serial, ident.vehicle) == (
-        "10.0.0.1",
-        "EVO5",
-        "00740",
-        "UConn EV",
+def test_discover_returns_identity_parsed_from_reply(monkeypatch):
+    monkeypatch.setattr(
+        aim_live,
+        "probe_device_ips",
+        lambda timeout=2.0: ("10.0.0.1", b"\x00" * 8 + b"AiM-EVO5-00740-UConn EV\x00\x00"),
     )
 
+    ident = asyncio.run(aim_live.discover())
 
-def test_parse_identity_without_match_keeps_ip_only():
-    ident = parse_identity("10.0.0.1", b"nothing useful")
-
-    assert (ident.model, ident.serial, ident.vehicle) == ("", "", "")
+    assert ident == Identity(ip="10.0.0.1", model="EVO5", serial="00740", vehicle="UConn EV")
 
 
 def test_discover_probes_candidates_and_records_identity(monkeypatch):
@@ -209,39 +199,11 @@ def test_discover_probes_candidates_and_records_identity(monkeypatch):
     assert (cached.ip, cached.model, cached.serial, cached.vehicle) == ("10.0.0.8", "EVO5", "1", "Car")
 
 
-def test_discover_single_ip_uses_udp_probe(monkeypatch):
-    from services import aim_discovery
-
-    probed: list[str] = []
-
-    def fake_probe(ip, timeout=2.0):
-        probed.append(ip)
-        return b"AiM-MXS-9-Kart\x00"
-
-    monkeypatch.setattr(aim_discovery, "udp_probe", fake_probe)
-    monkeypatch.setattr(
-        aim_live, "probe_device_ips", lambda timeout=2.0: pytest.fail("no candidate sweep")
-    )
-
-    ident = asyncio.run(aim_live.discover(ip="192.168.1.1"))
-
-    assert probed == ["192.168.1.1"]
-    assert ident.model == "MXS"
-
-
 def test_discover_returns_none_without_reply(monkeypatch):
     monkeypatch.setattr(aim_live, "probe_device_ips", lambda timeout=2.0: None)
 
     assert asyncio.run(aim_live.discover()) is None
     assert aim_device_cache.get_cached() is None
-
-
-def test_discover_single_ip_returns_none_without_reply(monkeypatch):
-    from services import aim_discovery
-
-    monkeypatch.setattr(aim_discovery, "udp_probe", lambda ip, timeout=2.0: None)
-
-    assert asyncio.run(aim_live.discover(ip="10.0.0.1")) is None
 
 
 # ── parse_live_snapshot ────────────────────────────────────────────────────

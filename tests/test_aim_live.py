@@ -24,18 +24,19 @@ sys.path.insert(0, str(SCRIPTS))
 
 from services.aim_live import (  # noqa: E402
     LIVE_FRAME_SIZE_113CH,
+    _is_live_snapshot_payload,
+    _stcp_date_followup,
+    parse_live_snapshot,
+)
+from services.aim_protocol import (  # noqa: E402
     STNC_ENUM_AUX,
     STNC_LIVE_POLL_A,
     STNC_LIVE_POLL_B,
     STNC_SETUP_SELECTORS,
     STNC_SYSTEM,
-    _is_live_snapshot_payload,
-    _q_hint_live_payload_size,
-    _stcp_date_followup,
-    _stnc_payload,
     decode_frame,
     encode_frame,
-    parse_live_snapshot,
+    stnc_payload,
 )
 from compare_live_pcaps import analyze_poll_micro_cycles  # noqa: E402
 from parse_aim_stream import load_stream, parse_frames  # noqa: E402
@@ -58,11 +59,11 @@ def test_stnc_system_payload_matches_live_capture() -> None:
         if f.cmd == b"STNC"
         and int.from_bytes(f.payload[8:12], "little") == STNC_SYSTEM
     )
-    assert _stnc_payload(STNC_SYSTEM) == cap
+    assert stnc_payload(STNC_SYSTEM) == cap
 
 
 def test_encode_decode_roundtrip() -> None:
-    payload = _stnc_payload(STNC_LIVE_POLL_A)
+    payload = stnc_payload(STNC_LIVE_POLL_A)
     wire = encode_frame(b"STNC", payload)
     frame, consumed = decode_frame(wire)
     assert consumed == len(wire)
@@ -179,7 +180,6 @@ def test_707_syst_is_live_snapshot() -> None:
     payload = bytearray(LIVE_FRAME_SIZE_113CH)
     payload[4:8] = b"Syst"
     assert _is_live_snapshot_payload(bytes(payload))
-    assert _q_hint_live_payload_size(703) == LIVE_FRAME_SIZE_113CH
 
 
 def test_q_ack_live_hint_from_fixture() -> None:
@@ -281,7 +281,6 @@ def test_live_frame_accepted_at_any_size_above_floor() -> None:
         payload = bytearray(size)
         payload[4:8] = b"kkk\x01"
         assert _is_live_snapshot_payload(bytes(payload)), size
-        assert _q_hint_live_payload_size(size - 4) == (size if size < 3400 else None)
 
 
 def test_decoys_and_blobs_not_live() -> None:
@@ -295,7 +294,6 @@ def test_decoys_and_blobs_not_live() -> None:
     enum_blob = bytearray(3462)
     enum_blob[0:4] = b"<hiM"
     assert not _is_live_snapshot_payload(bytes(enum_blob))
-    assert _q_hint_live_payload_size(3458) is None
 
 
 def test_oct1_capture_595_frames_decode_with_layout() -> None:
