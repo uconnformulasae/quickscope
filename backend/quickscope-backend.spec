@@ -11,12 +11,14 @@
 # pyright: ignore
 # type: ignore
 
-from PyInstaller.utils.hooks import collect_all, collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_submodules, copy_metadata
 
 # libxrk's parser is a compiled extension that PyInstaller can't trace into,
 # so bundle the package wholesale. pyarrow is covered by the
-# pyinstaller-hooks-contrib hook, which also leaves out pyarrow.tests.
+# pyinstaller-hooks-contrib hook, which also leaves out pyarrow.tests; its
+# dist-info is copied so its Apache-2.0 LICENSE and NOTICE ship with it.
 libxrk_datas, libxrk_binaries, libxrk_hidden = collect_all("libxrk")
+pyarrow_metadata = copy_metadata("pyarrow")
 
 # uvicorn discovers protocols/loops/lifespan impls dynamically
 uvicorn_hidden = collect_submodules("uvicorn")
@@ -30,7 +32,7 @@ a = Analysis(
     ["entry.py"],
     pathex=[],
     binaries=libxrk_binaries,
-    datas=libxrk_datas,
+    datas=libxrk_datas + pyarrow_metadata,
     hiddenimports=hiddenimports,
     hookspath=[],
     runtime_hooks=[],
