@@ -139,12 +139,12 @@ export function XYPlotTab({ session, activeChannels, xChannelId, yChannelId, onC
   // xChan/yChan are rebuilt each render when units convert; key on identity fields.
   }, [session, xChan?.index, xChan?.units, yChan?.index, yChan?.units, yAc, theme, display]);
 
-  const chanOptions = activeChannels.map(ac => {
+  const chanOptions = activeChannels.flatMap(ac => {
     const c = resolveChannel(ac.channelId, session, derivedChannels, display);
     const count = resolveSamples(ac.channelId, session, derivedSamplesMap, display, derivedChannels).length;
-    if (!c) return null;
-    return { id: ac.channelId, label: `${c.shortName}${c.units ? ` (${c.units})` : ''}${count === 0 ? ' \u2014 no data' : ''}`, disabled: count === 0 };
-  }).filter(Boolean) as { id: number; label: string; disabled: boolean }[];
+    if (!c) return [];
+    return [{ id: ac.channelId, label: `${c.shortName}${c.units ? ` (${c.units})` : ''}${count === 0 ? ' \u2014 no data' : ''}`, disabled: count === 0 }];
+  });
 
   const xHasData = effectiveXId != null ? resolveSamples(effectiveXId, session, derivedSamplesMap, display, derivedChannels).length > 0 : false;
   const yHasData = effectiveYId != null ? resolveSamples(effectiveYId, session, derivedSamplesMap, display, derivedChannels).length > 0 : false;
