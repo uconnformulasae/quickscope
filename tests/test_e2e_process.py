@@ -208,15 +208,9 @@ def test_live_status_and_websocket_without_a_device(backend):
     assert status.status_code == 200
     assert status.json()["reachable"] is False
 
-    url = f"ws://127.0.0.1:{backend.port}/api/live/ws?host=127.0.0.1"
-    start = time.monotonic()
-    try:
-        with websockets.connect(url, open_timeout=10) as ws:
-            first = json.loads(ws.recv(timeout=40))
-            assert first["type"] in ("error", "connected", "status")
-            if first["type"] == "error":
-                assert first.get("message") or first.get("error")
-    except Exception as exc:  # closed by server after reporting the error is fine
-        assert time.monotonic() - start < 45, f"live ws hung: {exc!r}"
+    with websockets.connect(f"ws://127.0.0.1:{backend.port}/api/live/ws", open_timeout=10) as ws:
+        first = json.loads(ws.recv(timeout=40))
+    assert first["type"] == "error"
+    assert "UDP discovery" in first["message"]
     # backend is still healthy and the hub lock was released
     assert httpx.get(f"{backend.base}/api/settings", timeout=5).status_code == 200
