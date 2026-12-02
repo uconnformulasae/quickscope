@@ -13,7 +13,8 @@ import pytest
 
 from fake_aim_device import FakeAimDevice, expected_channels
 from services import aim_device_cache, aim_live
-from services.aim_live import (
+from services.aim_live import AimLiveClient, Identity
+from services.aim_protocol import (
     STNC_ENUM_AUX,
     STNC_GET_SESSIONS,
     STNC_LIVE_POLL_A,
@@ -21,8 +22,6 @@ from services.aim_live import (
     STNC_PREP_SESSIONS,
     STNC_SETUP_SELECTORS,
     STNC_SYSTEM,
-    AimLiveClient,
-    Identity,
 )
 
 

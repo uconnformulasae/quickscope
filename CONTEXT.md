@@ -19,7 +19,7 @@
 | `backend/main.py`, `backend/entry.py`, `backend/state.py`, `backend/config.py` | FastAPI app, frozen-app entry point, in-memory session state, data-dir config | Adding/changing REST endpoints, startup |
 | `backend/routes/` | `sessions.py`, `analysis.py`, `live.py` (incl. live WebSocket), `live_layouts.py`, `settings.py` | Same as above |
 | `backend/parsers/` | `aim_dll.py` (AiM MatLabXRK DLL, Windows), libxrk path + `libxrk_fixup.py` (GPS timecode rebasing), `log_adapter.py`, `parse_gate.py` | XRK parsing, parser selection |
-| `backend/services/` | `session_store.py` (JSON session index), `settings_store.py`, `aim_connector.py` / `aim_live.py` / `aim_discovery.py` / `aim_keepalive.py` / `aim_primary_hub.py` / `aim_pull_*` (AiM WiFi client, pulls and live stream), `lap_detection.py`, `gps_preview.py`, `csv_export.py`, `derived_eval.py`, `session_cache.py`, `live_layout_store.py`, `live_channel_cache.py` | Business logic |
+| `backend/services/` | `session_store.py` (JSON session index), `settings_store.py`, `aim_connector.py` / `aim_live.py` / `aim_protocol.py` / `aim_discovery.py` / `aim_keepalive.py` / `aim_primary_hub.py` / `aim_pull_*` (AiM WiFi client, pulls and live stream), `lap_detection.py`, `gps_preview.py`, `csv_export.py`, `derived_eval.py`, `session_cache.py`, `live_layout_store.py`, `live_channel_cache.py` | Business logic |
 | `backend/origins.py`, `backend/sanitize.py` | Local-only Host/Origin middleware; input validation | Security, request validation |
 | `backend/data/` (gitignored) | `sessions.json`, `sessions/` (file cache), `settings.json`, `live_layouts.json`, `cache/`, `logs/` | Runtime storage in dev, not source |
 | `client/src/App.tsx` | Root component, view routing | Wiring in new views |

@@ -370,7 +370,7 @@ def test_download_handshake_frames_match_the_race_studio_capture():
 def test_resync_lands_where_dropping_one_byte_at_a_time_would(noise):
     """Every reader skips noise with the same helper; it must reach the same
     frame the old byte-by-byte loop reached."""
-    from services.aim_live import decode_frame, encode_frame, resync_offset
+    from services.aim_protocol import decode_frame, encode_frame, resync_offset
 
     frame = encode_frame(b"STCP", b"\x01\x02\x03\x04")
     buf, pos = noise + frame + b"tail", 0
@@ -385,7 +385,7 @@ def test_resync_lands_where_dropping_one_byte_at_a_time_would(noise):
 
 
 def test_resync_keeps_a_possible_split_header_and_drops_plain_noise():
-    from services.aim_live import resync_offset
+    from services.aim_protocol import resync_offset
 
     assert resync_offset(b"noise", 0) == 5          # nothing to keep
     assert resync_offset(b"noise<", 0) == 5         # "<" may be half of "<h"
@@ -409,7 +409,7 @@ def test_failed_download_trace_still_describes_the_stream_without_keeping_it(tmp
 
     from services.aim_connector import AimFileReceiver, BufferedSink
     from services.aim_download_trace import AimDownloadTrace
-    from services.aim_live import encode_frame
+    from services.aim_protocol import encode_frame
 
     block = encode_frame(b"STCP", (0).to_bytes(4, "little") + b"d" * 300)
     trace = AimDownloadTrace("a_0001.xrz", 1000)

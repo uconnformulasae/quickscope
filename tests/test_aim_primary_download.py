@@ -20,14 +20,14 @@ from services.aim_connector import (
     build_download_request,
     file_size_from_info_payload,
 )
-from services.aim_live import (
+from services.aim_live import AimLiveClient
+from services.aim_primary_hub import AimLiveActiveError, AimPrimaryHub
+from services.aim_protocol import (
+    STNC_FILE_REQUEST,
     STNC_GET_SESSIONS,
-    AimLiveClient,
-    _STNC_FILE_REQUEST,
     decode_frame,
     encode_frame,
 )
-from services.aim_primary_hub import AimLiveActiveError, AimPrimaryHub
 from test_aim_download import _COMPLETE_PULLS, _iter_frames, _load_pcap_server_stream
 
 _BATCH = 982_320
@@ -103,8 +103,8 @@ def _block(offset: int, data: bytes) -> bytes:
 
 def _file_reply(data: bytes, block: int = 300) -> bytes:
     return (
-        _control(_STNC_FILE_REQUEST, "I")
-        + _control(_STNC_FILE_REQUEST, "Q", len(data))
+        _control(STNC_FILE_REQUEST, "I")
+        + _control(STNC_FILE_REQUEST, "Q", len(data))
         + b"".join(_block(off, data[off : off + block]) for off in range(0, len(data), block))
     )
 
@@ -116,7 +116,7 @@ def _file_request_reply_onward(server_stream: bytes) -> bytes:
         if (
             frame.cmd == b"STCP"
             and len(pl) == 64
-            and struct.unpack_from("<I", pl, 8)[0] == _STNC_FILE_REQUEST
+            and struct.unpack_from("<I", pl, 8)[0] == STNC_FILE_REQUEST
         ):
             return server_stream[offset:]
     raise AssertionError("no file request reply in capture")
@@ -126,12 +126,12 @@ def test_build_download_request_matches_rs3_file_request_stnc():
     frame, _ = decode_frame(build_download_request("a_0241.xrz"))
 
     assert frame.cmd == b"STNC"
-    assert struct.unpack_from("<I", frame.payload, 8)[0] == _STNC_FILE_REQUEST
+    assert struct.unpack_from("<I", frame.payload, 8)[0] == STNC_FILE_REQUEST
     assert frame.payload[0x20:0x40].rstrip(b"\x00") == b"1:/mem/a_0241.xrz"
 
 
 def test_file_size_from_info_payload_reads_q_size():
-    payload = decode_frame(_control(_STNC_FILE_REQUEST, "Q", 3_149_824))[0].payload
+    payload = decode_frame(_control(STNC_FILE_REQUEST, "Q", 3_149_824))[0].payload
 
     assert file_size_from_info_payload(payload) == 3_149_824
     assert file_size_from_info_payload(b"short") == 0
@@ -177,7 +177,7 @@ def test_download_file_replays_rs3_pull_on_primary_tcp(tmp_path, capture, expect
     assert len(data) == expected_size
     assert hashlib.sha1(data).hexdigest().startswith(sha1_prefix)
     request, _ = decode_frame(writer.frames[0])
-    assert struct.unpack_from("<I", request.payload, 8)[0] == _STNC_FILE_REQUEST
+    assert struct.unpack_from("<I", request.payload, 8)[0] == STNC_FILE_REQUEST
     assert writer.stcp4_values() == [0, *range(_BATCH, expected_size, _BATCH)]
 
 
@@ -203,7 +203,7 @@ def test_download_file_twice_on_one_stream_keeps_files_separate(tmp_path):
 def test_download_file_raises_when_device_rejects_the_request(tmp_path):
     with pytest.raises(RuntimeError, match="rejected"):
         _run_on_primary(
-            _control(_STNC_FILE_REQUEST, "E"),
+            _control(STNC_FILE_REQUEST, "E"),
             lambda client: client.download_file("missing.xrz", tmp_path),
         )
     assert not (tmp_path / "missing.xrz").exists()

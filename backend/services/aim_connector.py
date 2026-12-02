@@ -30,16 +30,16 @@ from services.aim_discovery import (
 )
 from services.aim_device_cache import record_tcp_device
 from services.aim_download_trace import STREAM_TAIL_BYTES, AimDownloadTrace
-from services.aim_live import (
-    _STNC_FILE_REQUEST,
+from services.aim_protocol import (
     STCP_4BYTE_ACK,
     STCP_CONTROL_OPS,
     STCP_HELLO,
     STCP_OPCODE_OFFSET,
-    _stnc_payload,
+    STNC_FILE_REQUEST,
     decode_frame,
     encode_frame,
     resync_offset,
+    stnc_payload,
 )
 
 logger = logging.getLogger(__name__)
@@ -619,7 +619,7 @@ def device_file_path(filename: str) -> str:
 
 def build_download_request(filename: str) -> bytes:
     """STNC ``0x00040002`` file request (RS3_PULL_241/242: sent as-is on the list TCP)."""
-    payload = bytearray(_stnc_payload(_STNC_FILE_REQUEST))
+    payload = bytearray(stnc_payload(STNC_FILE_REQUEST))
     payload[0x20:0x40] = device_file_path(filename).encode("ascii")[:32].ljust(32, b"\x00")
     return encode_frame(b"STNC", bytes(payload))
 

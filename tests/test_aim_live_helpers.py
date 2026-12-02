@@ -15,21 +15,23 @@ from services import aim_device_cache, aim_live
 from services.aim_live import (
     LIVE_FRAME_MIN_DECOY_CEIL,
     LIVE_FRAME_MIN_NO_LAYOUT,
-    STNC_ENUM_AUX,
-    STNC_LIVE_POLL_A,
-    STNC_SYSTEM,
-    Frame,
     Identity,
     _describe_frame,
     _is_live_snapshot_payload,
     _live_min_len,
-    _stnc_payload,
-    decode_frame,
-    encode_frame,
     parse_live_snapshot,
     user_visible_error,
 )
 from services.aim_live_layout import ChannelField
+from services.aim_protocol import (
+    STNC_ENUM_AUX,
+    STNC_LIVE_POLL_A,
+    STNC_SYSTEM,
+    Frame,
+    decode_frame,
+    encode_frame,
+    stnc_payload,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -105,7 +107,7 @@ def test_decode_frame_rejects_malformed_bytes(mutate, message):
 
 @pytest.mark.parametrize("sub_cmd", [STNC_SYSTEM, STNC_ENUM_AUX])
 def test_stnc_enum_payloads_set_at_marker(sub_cmd):
-    payload = _stnc_payload(sub_cmd)
+    payload = stnc_payload(sub_cmd)
 
     assert len(payload) == 64
     assert struct.unpack_from("<I", payload, 8)[0] == sub_cmd
@@ -114,7 +116,7 @@ def test_stnc_enum_payloads_set_at_marker(sub_cmd):
 
 
 def test_stnc_poll_payload_has_no_enum_marker():
-    payload = _stnc_payload(STNC_LIVE_POLL_A)
+    payload = stnc_payload(STNC_LIVE_POLL_A)
 
     assert payload[16] == 0
     assert payload[24] == 0x41
@@ -152,7 +154,7 @@ def test_live_payload_requires_zero_prefix_and_non_layout_tag():
 
 
 def test_describe_frame_variants():
-    stnc = Frame(cmd=b"STNC", flag=0, payload=_stnc_payload(STNC_SYSTEM), trailer=0)
+    stnc = Frame(cmd=b"STNC", flag=0, payload=stnc_payload(STNC_SYSTEM), trailer=0)
     other = Frame(cmd=b"CNFG", flag=0, payload=b"abc", trailer=0)
     ctl = bytearray(64)
     ctl[24] = ord("Q")

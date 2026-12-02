@@ -27,7 +27,7 @@ from __future__ import annotations
 import asyncio
 import struct
 
-from services.aim_live import (
+from services.aim_protocol import (
     STNC_ENUM_AUX,
     STNC_GET_SESSIONS,
     STNC_LIVE_POLL_A,

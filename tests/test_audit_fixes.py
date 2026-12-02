@@ -20,7 +20,8 @@ from routes import live as live_route
 from routes import sessions as sessions_route
 from services import aim_connector, aim_primary_hub, aim_pull_indexer, session_store, settings_store
 from services.aim_connector import download_aim_session, pull_target_path
-from services.aim_live import STNC_GET_SESSIONS, AimLiveClient, encode_frame
+from services.aim_live import AimLiveClient
+from services.aim_protocol import STNC_GET_SESSIONS, encode_frame
 from services.session_cache import SessionCache, session_cache
 
 client = TestClient(app)

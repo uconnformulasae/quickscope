@@ -26,7 +26,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 sys.path.insert(0, str(ROOT))
 
 from scripts.aim_pcapng import tcp_streams  # noqa: E402
-from services.aim_live import decode_frame  # noqa: E402
+from services.aim_protocol import decode_frame  # noqa: E402
 from services.aim_live_layout import is_layout_blob  # noqa: E402
 
 _LIVE_TAG = b"kkk\x01"

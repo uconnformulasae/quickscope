@@ -25,6 +25,7 @@ backend/
     aim_discovery.py      # UDP 36002 probe + identity parse
     aim_keepalive.py      # Periodic UDP aim-ka while primary TCP is open
     aim_primary_hub.py    # One primary TCP: live + session list
+    aim_protocol.py       # Frame envelope + STCP/STNC constants shared by live and download
     aim_live.py           # Handshake, poll loop, snapshot decode
     aim_connector.py      # File receive state machine + fallback download TCP
     aim_pull_indexer.py   # Background parse/metadata for pulled files

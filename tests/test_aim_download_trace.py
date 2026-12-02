@@ -8,7 +8,7 @@ import pytest
 
 from services import aim_download_trace
 from services.aim_download_trace import AimDownloadTrace
-from services.aim_live import Frame, encode_frame
+from services.aim_protocol import Frame, encode_frame
 
 
 @pytest.fixture

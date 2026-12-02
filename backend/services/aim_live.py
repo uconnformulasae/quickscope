@@ -43,10 +43,9 @@ from typing import TYPE_CHECKING, AsyncIterator, Callable, Optional
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from services.aim_connector import BufferedSink
-    from services.aim_download_trace import AimDownloadTrace
     from services.aim_live_trace import AimLiveTrace
 
+from services import aim_connector
 from services.aim_discovery import (
     DATA_PORT,
     DEFAULT_DEVICE_IP,
@@ -57,12 +56,38 @@ from services.aim_discovery import (
     resolve_device_host,
 )
 from services.aim_device_cache import get_cached
+from services.aim_download_trace import AimDownloadTrace
 from services.aim_keepalive import AimKeepalive
 from services.aim_live_layout import (
     ChannelField,
     decode_live_channels,
     is_layout_blob,
     parse_channel_layout,
+)
+from services.aim_protocol import (
+    STCP_4BYTE_ACK,
+    STCP_CONTROL_OPS,
+    STCP_HELLO,
+    STCP_OP_A,
+    STCP_OP_E,
+    STCP_OP_H,
+    STCP_OP_I,
+    STCP_OP_Q,
+    STNC_ENUM_AUX,
+    STNC_FILE_REQUEST,
+    STNC_GET_SESSIONS,
+    STNC_LIVE_POLL_A,
+    STNC_LIVE_POLL_B,
+    STNC_PREP_SESSIONS,
+    STNC_SETUP_FINAL,
+    STNC_SETUP_SELECTORS,
+    STNC_SYSTEM,
+    Frame,
+    decode_frame,
+    encode_frame,
+    resync_offset,
+    stnc_payload,
+    stnc_sub_cmd,
 )
 
 logger = logging.getLogger(__name__)
@@ -116,131 +141,6 @@ def user_visible_error(exc: BaseException) -> str:
             "live view, confirm you are on the logger WiFi, and retry."
         )
     return f"{type(exc).__name__} (no detail — see logs/aim_live/ in the QuickScope data folder)"
-
-
-def _checksum(payload: bytes) -> int:
-    """Trailer u16 = sum of payload bytes mod 0x10000."""
-    return sum(payload) & 0xFFFF
-
-
-def encode_frame(cmd: bytes, payload: bytes, flag: int = 0) -> bytes:
-    """Encode an outer envelope (docs/protocol/aim-live-protocol.md §3). `cmd` must be 4 ASCII bytes."""
-    if len(cmd) != 4:
-        raise ValueError("cmd must be exactly 4 bytes")
-    header = b"<h" + cmd + struct.pack("<I", len(payload)) + bytes([flag]) + b">"
-    trailer = b"<" + cmd + struct.pack("<H", _checksum(payload)) + b">"
-    return header + payload + trailer
-
-
-@dataclass
-class Frame:
-    cmd: bytes
-    flag: int
-    payload: bytes
-    trailer: int
-
-
-def resync_offset(buf: bytes | bytearray, offset: int = 0) -> int:
-    """Where to resume after ``decode_frame`` rejected the bytes at ``offset``.
-
-    The next ``<h`` is the next place a frame can start. With none in the
-    buffer everything is noise, except a final ``<`` that may be the first
-    half of a header split across two reads.
-    """
-    nxt = buf.find(b"<h", offset + 1)
-    if nxt != -1:
-        return nxt
-    return len(buf) - 1 if buf[-1:] == b"<" and len(buf) - 1 > offset else len(buf)
-
-
-def decode_frame(buf: bytes, offset: int = 0) -> tuple[Optional[Frame], int]:
-    """Try to decode one frame starting at buf[offset].
-
-    Returns (frame_or_none, bytes_consumed). If there is not enough data
-    yet, returns (None, 0). Raises ValueError on truly invalid bytes.
-    """
-    if len(buf) - offset < 12:
-        return None, 0
-    if buf[offset : offset + 2] != b"<h":
-        raise ValueError(f"bad header magic at offset {offset}")
-    cmd = buf[offset + 2 : offset + 6]
-    if not all(0x20 <= b < 0x7F for b in cmd):
-        raise ValueError(f"non-ASCII cmd code at offset {offset}: {cmd!r}")
-    length = int.from_bytes(buf[offset + 6 : offset + 10], "little")
-    if length > 65536:
-        raise ValueError(f"frame length {length} exceeds maximum allowed size (65536)")
-    flag = buf[offset + 10]
-    if buf[offset + 11 : offset + 12] != b">":
-        raise ValueError(f"bad header end at offset {offset}")
-    total = 12 + length + 8
-    if len(buf) - offset < total:
-        return None, 0
-    ps = offset + 12
-    pe = ps + length
-    if buf[pe : pe + 1] != b"<":
-        raise ValueError(f"bad trailer start at offset {pe}")
-    cmd2 = buf[pe + 1 : pe + 5]
-    if cmd2 != cmd:
-        raise ValueError(f"cmd mismatch: {cmd!r} != {cmd2!r}")
-    trailer = int.from_bytes(buf[pe + 5 : pe + 7], "little")
-    expected_csum = _checksum(buf[ps:pe])
-    if trailer != expected_csum:
-        raise ValueError(
-            f"trailer checksum mismatch: got {trailer:#06x}, expected {expected_csum:#06x}"
-        )
-    if buf[pe + 7 : pe + 8] != b">":
-        raise ValueError(f"bad trailer end at offset {pe + 7}")
-    return Frame(cmd=cmd, flag=flag, payload=buf[ps:pe], trailer=trailer), total
-
-
-STCP_HELLO = b"\x00\x00\x00\x00\x06\x08\x00\x00"
-STCP_4BYTE_ACK = b"\x00\x00\x00\x00"
-_STCP_OP_A = ord("A")
-_STCP_OP_H = ord("H")  # device asks for enum date follow-up (same response as 'A')
-_STCP_OP_I = ord("I")
-_STCP_OP_Q = ord("Q")
-_STCP_OP_E = ord("E")
-
-
-# 64-byte STCP control frames carry their opcode at this payload offset.
-STCP_OPCODE_OFFSET = 24
-STCP_CONTROL_OPS = frozenset((_STCP_OP_A, _STCP_OP_H, _STCP_OP_I, _STCP_OP_Q, _STCP_OP_E))
-
-
-def _stnc_sub_cmd(stcp64_payload: bytes) -> int:
-    """The STNC sub-cmd a 64 B STCP control reply echoes at payload[8:12]."""
-    return struct.unpack_from("<I", stcp64_payload, 8)[0]
-
-
-def _stnc_payload(sub_cmd: int) -> bytes:
-    """Build a 64-byte STNC payload with the given sub-cmd at offset 8."""
-    p = bytearray(64)
-    p[8:12] = struct.pack("<I", sub_cmd)
-    # Race Studio layout (Live.pcapng / QuickScope_live.pcapng): enum STNCs also
-    # set payload[16]=0x40 ('@'); every STNC uses payload[24]=0x41 ('A').
-    if sub_cmd in (STNC_SYSTEM, STNC_ENUM_AUX):
-        p[16] = 0x40
-    p[24] = 0x41
-    return bytes(p)
-
-
-STNC_SYSTEM = 0x00010010
-STNC_ENUM_AUX = 0x00010006
-STNC_LIVE_POLL_A = 0x00020003
-STNC_LIVE_POLL_B = 0x00020053
-# Session list on primary TCP (connect.pcapng / 116 stream 37 after live handshake)
-STNC_PREP_SESSIONS = 0x00020051
-STNC_GET_SESSIONS = 0x00020024
-_STNC_FILE_REQUEST = 0x00040002  # RS3_PULL_241/242: path at payload[0x20:0x40]
-STNC_SETUP_FINAL = 0x00020008  # Live.pcapng: no driver micro after this STNC before steady poll
-STNC_SETUP_SELECTORS = (
-    0x00060024,
-    STNC_LIVE_POLL_A,
-    STNC_LIVE_POLL_B,
-    0x00060028,
-    0x00020002,
-    STNC_SETUP_FINAL,
-)
 
 
 def _stcp_date_followup(now: datetime | None = None) -> bytes:
@@ -607,7 +507,7 @@ class AimLiveClient:
         assert self._writer is not None
         logger.debug("AiM live TX: STNC sub=0x%08x", sub_cmd)
         async with self._write_lock:
-            self._writer.write(encode_frame(b"STNC", _stnc_payload(sub_cmd)))
+            self._writer.write(encode_frame(b"STNC", stnc_payload(sub_cmd)))
             await self._writer.drain()
 
     async def _respond_stcp64(
@@ -619,7 +519,7 @@ class AimLiveClient:
     ) -> None:
         """Handle 64-byte server STCP ack/control payloads during handshake/stream."""
         op = payload[24]
-        if op in (_STCP_OP_A, _STCP_OP_H):
+        if op in (STCP_OP_A, STCP_OP_H):
             follow = _stcp_date_followup()
             await self._send_stcp(follow)
             self._emit_trace(
@@ -634,7 +534,7 @@ class AimLiveClient:
                 await self._send_stcp(STCP_4BYTE_ACK)
                 self._emit_trace("tx_micro_ack", phase=phase, after="date_followup")
             return
-        if op in (_STCP_OP_Q, _STCP_OP_E, _STCP_OP_I):
+        if op in (STCP_OP_Q, STCP_OP_E, STCP_OP_I):
             await self._send_stcp(STCP_4BYTE_ACK)
             return
         logger.warning(
@@ -742,7 +642,7 @@ class AimLiveClient:
                 continue
             if len(pl) == 64:
                 op = pl[24]
-                if op in (_STCP_OP_A, _STCP_OP_H):
+                if op in (STCP_OP_A, STCP_OP_H):
                     await self._respond_stcp64(
                         pl,
                         phase=f"enum-0x{sub_cmd:08x}",
@@ -781,7 +681,7 @@ class AimLiveClient:
         if len(pl) == 4:
             return True
         if len(pl) == 64:
-            return pl[24] in (_STCP_OP_Q, _STCP_OP_I, _STCP_OP_E)
+            return pl[24] in (STCP_OP_Q, STCP_OP_I, STCP_OP_E)
         return False
 
     async def _autorespond_drain(
@@ -940,10 +840,10 @@ class AimLiveClient:
                 continue
             if len(pl) == 64:
                 op = pl[24]
-                if op in (_STCP_OP_Q, _STCP_OP_I, _STCP_OP_E):
+                if op in (STCP_OP_Q, STCP_OP_I, STCP_OP_E):
                     await self._pay_micro_if_owed()
                     continue
-                if op in (_STCP_OP_A, _STCP_OP_H):
+                if op in (STCP_OP_A, STCP_OP_H):
                     # Rare mid-stream; same date-followup handling as setup.
                     await self._respond_stcp64(pl, phase="stream", post_date_ack=False)
                     continue
@@ -1228,8 +1128,6 @@ class AimLiveClient:
 
     async def fetch_session_list(self, *, timeout: float = 15.0) -> list[dict]:
         """Session CSV over the primary TCP after live handshake (connect.pcapng)."""
-        from services.aim_connector import _extract_session_csv, parse_aim_session_csv_rows
-
         if not self._handshake_done:
             raise RuntimeError("live handshake must complete before session list")
         logger.info("AiM primary: session list STNCs on existing TCP to %s", self.host)
@@ -1270,7 +1168,7 @@ class AimLiveClient:
                 await self._send_stcp(STCP_4BYTE_ACK)
             elif len(pl) == 64 and pl[24] in STCP_CONTROL_OPS:
                 collected.extend(pl)
-                if pl[24] == _STCP_OP_Q and _stnc_sub_cmd(pl) == STNC_GET_SESSIONS:
+                if pl[24] == STCP_OP_Q and stnc_sub_cmd(pl) == STNC_GET_SESSIONS:
                     csv_len = struct.unpack_from("<I", pl, 16)[0]
                 await self._respond_stcp64(
                     pl,
@@ -1285,7 +1183,7 @@ class AimLiveClient:
                 if csv_len:
                     csv_received += len(pl) - 4
 
-        csv_text = _extract_session_csv(bytes(collected))
+        csv_text = aim_connector._extract_session_csv(bytes(collected))
         if csv_text is None:
             self._emit_trace("session_list_failed", reason="no_csv")
             logger.error("AiM primary: no session CSV in response (%d bytes collected)", len(collected))
@@ -1293,7 +1191,7 @@ class AimLiveClient:
             raise ConnectionError(
                 "The AiM device did not send its session list. Check the WiFi link and retry."
             )
-        rows = parse_aim_session_csv_rows(csv_text)
+        rows = aim_connector.parse_aim_session_csv_rows(csv_text)
         self._emit_trace("session_list_ok", session_count=len(rows))
         logger.info("AiM primary: session list ok (%d sessions)", len(rows))
         return rows
@@ -1314,9 +1212,6 @@ class AimLiveClient:
         device answers ``I`` then ``Q`` (size at payload[16:20]), RS3 sends one
         4 B ack and the device streams batches acked at 982,320 B boundaries.
         """
-        from services import aim_connector
-        from services.aim_download_trace import AimDownloadTrace
-
         if not self._handshake_done or not self.connected:
             raise RuntimeError("primary handshake must complete before a file download")
         dest_dir.mkdir(parents=True, exist_ok=True)
@@ -1342,13 +1237,11 @@ class AimLiveClient:
         self,
         filename: str,
         expected_size: int,
-        trace: "AimDownloadTrace",
+        trace: AimDownloadTrace,
         on_progress: Callable[[int, int], None] | None,
         *,
         info_timeout: float,
     ) -> bytearray:
-        from services import aim_connector
-
         assert self._reader is not None and self._writer is not None
         request = aim_connector.build_download_request(filename)
         async with self._write_lock:
@@ -1407,14 +1300,14 @@ class AimLiveClient:
             pl = frame.payload
             if frame.cmd != b"STCP" or len(pl) != 64:
                 continue
-            if _stnc_sub_cmd(pl) != _STNC_FILE_REQUEST:
+            if stnc_sub_cmd(pl) != STNC_FILE_REQUEST:
                 continue
-            if pl[24] == _STCP_OP_E:
+            if pl[24] == STCP_OP_E:
                 raise RuntimeError(f"AiM device rejected file request for {filename}")
-            if pl[24] == _STCP_OP_Q:
+            if pl[24] == STCP_OP_Q:
                 return struct.unpack_from("<I", pl, 16)[0]
 
-    async def _flush_sink(self, sink: BufferedSink) -> None:
+    async def _flush_sink(self, sink: aim_connector.BufferedSink) -> None:
         data = sink.take()
         if not data:
             return

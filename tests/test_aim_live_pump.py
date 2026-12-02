@@ -17,11 +17,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from services.aim_live import (  # noqa: E402
-    PUMP_PERIOD_S,
+from services.aim_live import PUMP_PERIOD_S, AimLiveClient  # noqa: E402
+from services.aim_protocol import (  # noqa: E402
     STNC_LIVE_POLL_A,
     STNC_LIVE_POLL_B,
-    AimLiveClient,
     decode_frame,
     encode_frame,
 )

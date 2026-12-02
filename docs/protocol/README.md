@@ -19,6 +19,7 @@ Committed **text fixtures** (`captures/fixtures/*.txt`) are tshark TCP-follow ex
 |---------------|----------------|
 | UDP discovery + `aim-ka` | `backend/services/aim_discovery.py`, `aim_keepalive.py` |
 | Primary TCP, hub lock | `backend/services/aim_primary_hub.py` |
+| Frame envelope, STCP opcodes, STNC sub-commands | `backend/services/aim_protocol.py` |
 | Hello, enumeration, live poll, decode | `backend/services/aim_live.py`, `aim_live_layout.py` |
 | Download on primary TCP | `AimLiveClient.download_file` (`aim_live.py`), `AimPrimaryHub.download_sessions` |
 | File receive state machine, fallback download TCP | `backend/services/aim_connector.py` (`AimFileReceiver`, `download_aim_session`) |
