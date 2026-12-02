@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 _DEFAULT_MAX_AGE_S = 120.0
@@ -61,31 +61,9 @@ def record_tcp_device(ip: str) -> None:
         global _cached
         now = time.monotonic()
         if _cached is not None and _cached.ip == ip:
-            _cached = CachedDevice(
-                ip=_cached.ip,
-                model=_cached.model,
-                serial=_cached.serial,
-                vehicle=_cached.vehicle,
-                device_name=_cached.device_name,
-                ssid=_cached.ssid,
-                updated_monotonic=now,
-            )
+            _cached = replace(_cached, updated_monotonic=now)
         else:
             _cached = CachedDevice(ip=ip, updated_monotonic=now)
-
-
-def record_identity(ip: str, *, model: str = "", serial: str = "", vehicle: str = "") -> None:
-    with _lock:
-        global _cached
-        _cached = CachedDevice(
-            ip=ip,
-            model=model,
-            serial=serial,
-            vehicle=vehicle,
-            device_name=_cached.device_name if _cached and _cached.ip == ip else "",
-            ssid=_cached.ssid if _cached and _cached.ip == ip else "",
-            updated_monotonic=time.monotonic(),
-        )
 
 
 def get_cached(*, max_age_s: float = _DEFAULT_MAX_AGE_S) -> CachedDevice | None:

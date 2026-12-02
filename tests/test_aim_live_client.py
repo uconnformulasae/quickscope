@@ -131,7 +131,7 @@ def test_connect_loads_channel_layout_from_enumeration():
 
 
 def test_connect_uses_cached_identity_when_discovering():
-    aim_device_cache.record_identity("127.0.0.1", model="EVO5", serial="740", vehicle="CT16")
+    aim_device_cache.record_from_parsed({"ip": "127.0.0.1", "model": "EVO5", "serial": "740", "vehicle": "CT16"})
 
     async def scenario():
         async with FakeAimDevice() as device:
@@ -374,7 +374,7 @@ def test_stop_streaming_ends_the_generator_but_keeps_tcp_open():
 
 
 def test_device_drop_reconnects_and_keeps_streaming():
-    aim_device_cache.record_identity("127.0.0.1", model="EVO5")
+    aim_device_cache.record_from_parsed({"ip": "127.0.0.1", "model": "EVO5"})
 
     async def scenario():
         async with FakeAimDevice(drop_after_snapshots=3) as device:
@@ -406,7 +406,7 @@ def test_device_drop_reconnects_and_keeps_streaming():
 
 def test_stalled_device_is_redialed(monkeypatch):
     monkeypatch.setattr(aim_live, "STALL_RECONNECT_S", 0.3)
-    aim_device_cache.record_identity("127.0.0.1", model="EVO5")
+    aim_device_cache.record_from_parsed({"ip": "127.0.0.1", "model": "EVO5"})
 
     async def scenario():
         async with FakeAimDevice(stall_after_snapshots=2) as device:
@@ -423,7 +423,7 @@ def test_stalled_device_is_redialed(monkeypatch):
 
 
 def test_reconnect_gives_up_after_budget():
-    aim_device_cache.record_identity("127.0.0.1", model="EVO5")
+    aim_device_cache.record_from_parsed({"ip": "127.0.0.1", "model": "EVO5"})
 
     async def scenario():
         async with FakeAimDevice() as device:

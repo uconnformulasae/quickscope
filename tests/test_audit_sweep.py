@@ -257,7 +257,7 @@ def test_aim_list_skips_udp_discovery_when_the_device_is_already_known(monkeypat
     probes = []
     monkeypatch.setattr("routes.sessions.aim_connector.discover_device", lambda: probes.append(1))
     monkeypatch.setattr("routes.sessions.get_aim_primary_hub", lambda: hub)
-    aim_device_cache.record_identity("10.0.0.7", model="EVO5")
+    aim_device_cache.record_from_parsed({"ip": "10.0.0.7", "model": "EVO5"})
     try:
         assert client.get("/api/aim/sessions").json()["ok"] is True
         assert client.get("/api/aim/status").json()["device"]["ip"] == "10.0.0.7"
@@ -397,7 +397,7 @@ def test_one_rule_decides_which_host_to_dial(monkeypatch):
     from services.aim_primary_hub import AimPrimaryHub
 
     assert resolve_device_host() == "10.0.0.1"                 # Settings default
-    aim_device_cache.record_identity("10.0.0.7")
+    aim_device_cache.record_from_parsed({"ip": "10.0.0.7"})
     assert resolve_device_host() == "10.0.0.7"                 # last seen wins
     assert resolve_device_host("192.168.4.1") == "192.168.4.1"  # explicit wins
     assert AimPrimaryHub().resolve_host(None) == "10.0.0.7"
