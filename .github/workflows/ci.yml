@@ -149,19 +149,14 @@ jobs:
       - name: Build images
         run: docker compose build
 
+      # The container runs as uid 1000 and writes to the backend/data bind mount.
       - name: Backend healthcheck
         run: |
           mkdir -p backend/data && chmod 777 backend/data
-          docker compose up -d backend
-          for i in $(seq 1 30); do
-            if docker compose exec -T backend python -c \
-              "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/docs')"; then
-              echo "Backend healthy"
-              docker compose down
-              exit 0
-            fi
-            sleep 2
-          done
+          docker compose up -d --wait backend
+
+      - name: Backend logs
+        if: always()
+        run: |
           docker compose logs backend
           docker compose down
-          exit 1
