@@ -25,6 +25,7 @@ import { GPSThumbnail } from './GPSThumbnail';
 import { ExportDialog } from './ExportDialog';
 import { formatBytes, formatRate } from '../lib/format-bytes';
 import { formatAgo } from '../lib/time-format';
+import type { Theme } from '../lib/useTheme';
 
 interface SessionBrowserProps {
   onSessionLoaded: (
@@ -36,7 +37,7 @@ interface SessionBrowserProps {
   ) => void | Promise<void>;
   onOpenSettings: () => void;
   onOpenLive: (device: AimStatus['device']) => void;
-  theme: 'dark' | 'light';
+  theme: Theme;
   onToggleTheme: () => void;
 }
 

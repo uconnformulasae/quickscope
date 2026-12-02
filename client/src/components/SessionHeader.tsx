@@ -5,6 +5,7 @@ import { formatTime } from '../lib/xrk-parser';
 import { QuickScopeLogo } from './QuickScopeLogo';
 import { ThemeToggle } from './ThemeToggle';
 import { Presence } from '../lib/motion';
+import type { Theme } from '../lib/useTheme';
 
 interface SessionHeaderProps {
   session: XRKSession | null;
@@ -17,7 +18,7 @@ interface SessionHeaderProps {
   onExportOpen?: () => void;
   totalSamples: number;
   onBack?: () => void;
-  theme: 'dark' | 'light';
+  theme: Theme;
   onToggleTheme: () => void;
   viewMode: 'chart' | 'table';
   onViewModeChange: (mode: 'chart' | 'table') => void;

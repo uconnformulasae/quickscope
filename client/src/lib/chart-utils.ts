@@ -6,6 +6,7 @@ import type { ActiveChannel, TimeRange, DerivedChannel, ChartMode } from './useX
 import type { XRKSession } from './xrk-parser';
 import type { LapWindow } from './lap-compare';
 import type { CursorStore } from './cursorStore';
+import type { Theme } from './useTheme';
 import { lowerBound, nearestSampleIndex, sampleLowerBound, sampleUpperBound } from './binary-search';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
@@ -111,7 +112,7 @@ const LIGHT_COLOR_MAP: Record<string, string> = {
 };
 
 /** Map a channel color to a light-mode variant if needed. */
-export function resolveChartColor(hex: string, theme: 'dark' | 'light'): string {
+export function resolveChartColor(hex: string, theme: Theme): string {
   if (theme === 'dark') return hex;
   return LIGHT_COLOR_MAP[hex.toLowerCase()] || hex;
 }

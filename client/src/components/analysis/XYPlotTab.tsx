@@ -4,6 +4,7 @@ import type { ActiveChannel, DerivedChannel } from '../../lib/useXRKStore';
 import { resolveChannel, resolveSamples, ensurePlotly, getPlotlyColors } from './analysis-helpers';
 import { useDisplaySamples } from '../../lib/useDisplaySamples';
 import { sampleLowerBound } from '../../lib/binary-search';
+import type { Theme } from '../../lib/useTheme';
 
 export function XYPlotTab({ session, activeChannels, xChannelId, yChannelId, onChannelChange, derivedChannels, derivedSamplesMap, theme }: {
   session: XRKSession;
@@ -13,7 +14,7 @@ export function XYPlotTab({ session, activeChannels, xChannelId, yChannelId, onC
   onChannelChange: (xId: number | null, yId: number | null) => void;
   derivedChannels?: DerivedChannel[];
   derivedSamplesMap?: Map<number, ChannelSample[]>;
-  theme?: 'dark' | 'light';
+  theme?: Theme;
 }) {
   const display = useDisplaySamples();
   const chartRef = useRef<HTMLDivElement>(null);

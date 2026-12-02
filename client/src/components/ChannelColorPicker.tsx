@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { RotateCcw } from 'lucide-react';
-import { CHANNEL_PALETTE, type Theme } from '../lib/channelColors';
+import { CHANNEL_PALETTE } from '../lib/channelColors';
+import type { Theme } from '../lib/useTheme';
 
 /** Inline colour chooser shown under a channel row (palette for the current
  *  theme, custom colour, reset). */

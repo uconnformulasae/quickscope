@@ -9,6 +9,7 @@ import { LapAnalysisTab } from './analysis/LapAnalysisTab';
 import { HistogramTab } from './analysis/HistogramTab';
 import { XYPlotTab } from './analysis/XYPlotTab';
 import { useCursorTime, type CursorStore } from '../lib/cursorStore';
+import type { Theme } from '../lib/useTheme';
 import type { ComponentProps } from 'react';
 
 interface AnalysisPanelProps {
@@ -28,7 +29,7 @@ interface AnalysisPanelProps {
   cursorTime?: number | null;
   /** Live chart cursor; only the GPS marker subscribes to it. */
   cursorStore?: CursorStore;
-  theme?: 'dark' | 'light';
+  theme?: Theme;
   selectedLaps?: number[];
   onToggleLap?: (index: number) => void;
   onSetSelectedLaps?: (indices: number[]) => void;

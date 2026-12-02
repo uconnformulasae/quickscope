@@ -3,6 +3,7 @@ import type { XRKSession, ChannelSample } from '../../lib/xrk-parser';
 import type { ActiveChannel, DerivedChannel } from '../../lib/useXRKStore';
 import { resolveChannel, resolveSamples, ensurePlotly, getPlotlyColors } from './analysis-helpers';
 import { useDisplaySamples } from '../../lib/useDisplaySamples';
+import type { Theme } from '../../lib/useTheme';
 
 export function HistogramTab({ session, activeChannels, channelId, onChannelChange, derivedChannels, derivedSamplesMap, theme }: {
   session: XRKSession;
@@ -11,7 +12,7 @@ export function HistogramTab({ session, activeChannels, channelId, onChannelChan
   onChannelChange: (id: number | null) => void;
   derivedChannels?: DerivedChannel[];
   derivedSamplesMap?: Map<number, ChannelSample[]>;
-  theme?: 'dark' | 'light';
+  theme?: Theme;
 }) {
   const display = useDisplaySamples();
   const chartRef = useRef<HTMLDivElement>(null);

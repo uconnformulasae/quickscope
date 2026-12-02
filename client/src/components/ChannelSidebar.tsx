@@ -4,7 +4,8 @@ import type { XRKSession, ChannelDef } from '../lib/xrk-parser';
 import type { ActiveChannel, DerivedChannel, ChartMode } from '../lib/useXRKStore';
 import { usePreferences } from '../lib/usePreferences';
 import { convertibleUnits, resolveDisplayUnit } from '../lib/units';
-import { effectiveChannelColor, type Theme } from '../lib/channelColors';
+import { effectiveChannelColor } from '../lib/channelColors';
+import type { Theme } from '../lib/useTheme';
 import { ChannelColorPicker } from './ChannelColorPicker';
 import { Presence } from '../lib/motion';
 
