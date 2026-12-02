@@ -274,7 +274,7 @@ def delete_session(session_id: str):
     return {"ok": True}
 
 
-def _cached_device_info(cached) -> dict:  # noqa: ANN001
+def _cached_device_info(cached: aim_device_cache.CachedDevice) -> dict:
     return {
         "ip": cached.ip,
         "ssid": cached.ssid,

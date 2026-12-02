@@ -61,6 +61,10 @@ class _Hub:
         self.acquired_hosts.append(host)
         if self.acquire_error is not None:
             raise self.acquire_error
+        if self.live_client.identity is None:
+            # A connected AimLiveClient always has an identity; one that
+            # dialled a configured host knows only that host's IP.
+            self.live_client.identity = SimpleNamespace(ip=host, model="", serial="", vehicle="")
         return self.live_client
 
     async def release_live(self) -> None:
