@@ -212,20 +212,13 @@ def test_parse_live_snapshot_header_without_layout():
     assert snap.subsystem == "Syst"
     assert snap.timestamp_ms == 123456
     assert snap.channels == {}
+    assert snap.raw == payload
     assert base64.b64decode(snap.raw_b64) == payload
 
 
 def test_parse_live_snapshot_rejects_short_payload():
     with pytest.raises(ValueError, match="too short"):
         parse_live_snapshot(b"\x00" * 11)
-
-
-def test_snapshot_base64_is_only_built_on_demand():
-    payload = b"\x00" * 4 + b"Syst" + (1234).to_bytes(4, "little") + b"\x01" * 100
-    snap = parse_live_snapshot(payload)
-
-    assert snap.raw == payload
-    assert base64.b64decode(snap.raw_b64) == payload
 
 
 def test_download_handshake_frames_match_the_race_studio_capture():
