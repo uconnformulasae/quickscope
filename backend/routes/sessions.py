@@ -288,8 +288,8 @@ def _cached_device_info(cached: aim_device_cache.CachedDevice) -> dict:
 async def _find_device(*, trust_cache: bool) -> dict | None:
     """The logger's identity, without a UDP sweep when we already know it.
 
-    Discovery probes each candidate IP in turn (up to ~10 s when nothing
-    answers). While the primary TCP is open the device is plainly there, and a
+    Discovery waits ~2 s for a UDP reply when nothing answers. While the
+    primary TCP is open the device is plainly there, and a
     list or pull is about to dial it anyway, so both reuse the cached identity.
     ``/aim/status`` passes ``trust_cache=False`` so a logger that went away is
     still reported as gone.
