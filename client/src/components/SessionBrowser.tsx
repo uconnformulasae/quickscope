@@ -101,7 +101,6 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
   const [exportBusyId, setExportBusyId] = useState<string | null>(null);
   const [csvExport, setCsvExport] = useState<{
     sessionId: string;
-    fileName: string;
     exportBaseName: string;
     channels: { id: number; name: string; units: string; sampleCount: number }[];
   } | null>(null);
@@ -216,7 +215,6 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
       }
       setCsvExport({
         sessionId: session.id,
-        fileName: session.filename,
         exportBaseName: quickscopeSessionExportFileBase(session),
         channels,
       });
@@ -861,7 +859,6 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
           key={csvExport.sessionId}
           sessionId={csvExport.sessionId}
           browserChannels={csvExport.channels}
-          fileName={csvExport.fileName}
           exportBaseName={csvExport.exportBaseName}
           onClose={() => setCsvExport(null)}
         />

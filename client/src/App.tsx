@@ -97,10 +97,8 @@ export default function App() {
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const [sessionInfoOpen, setSessionInfoOpen] = useState(false);
 
-  // Session ID from backend
-  const [loadedSessionId, setLoadedSessionId] = useState<string | null>(null);
-  const [loadedSessionSource, setLoadedSessionSource] = useState<LocalSession['source']>('manual_upload');
-  const [loadedSessionExportBase, setLoadedSessionExportBase] = useState<string | null>(null);
+  /** The stored session on screen (null in the browser and live views). */
+  const [loaded, setLoaded] = useState<{ id: string; source: LocalSession['source']; exportBaseName: string } | null>(null);
 
   // Drag over state for chart area
   const [isDragOver, setIsDragOver] = useState(false);
@@ -205,11 +203,11 @@ export default function App() {
   ) => {
     const generation = beginSessionChange();
     setDataSession(sessionId);
-    setLoadedSessionId(sessionId);
-    setLoadedSessionSource(source);
-    setLoadedSessionExportBase(
-      sanitizeExportFilePart(quickscopeSessionExportBaseName(displayName)),
-    );
+    setLoaded({
+      id: sessionId,
+      source,
+      exportBaseName: sanitizeExportFilePart(quickscopeSessionExportBaseName(displayName)),
+    });
     beginLoading();
     setProgress({ stage: 'Building session...', percent: 50 });
     try {
@@ -243,9 +241,11 @@ export default function App() {
       if (!isCurrentSession(generation)) return;
       setProgress({ stage: 'Fetching channel data...', percent: 50 });
       setDataSession(info.sessionId);
-      setLoadedSessionId(info.sessionId);
-      setLoadedSessionSource('manual_upload');
-      setLoadedSessionExportBase(sanitizeExportFilePart(pathStem(file.name)));
+      setLoaded({
+        id: info.sessionId,
+        source: 'manual_upload',
+        exportBaseName: sanitizeExportFilePart(pathStem(file.name)),
+      });
       await buildAndSetSession(info, file.name, info.sessionId, generation);
     } catch (err) {
       if (!isCurrentSession(generation)) return;
@@ -255,8 +255,7 @@ export default function App() {
 
   const handleBackToBrowser = useCallback(() => {
     setDataSession(null);
-    setLoadedSessionId(null);
-    setLoadedSessionExportBase(null);
+    setLoaded(null);
     clearSession();
     persistView.endSession();
     setView('browser');
@@ -345,11 +344,11 @@ export default function App() {
   }, [editingDerived, addDerivedChannel, updateDerivedChannel]);
 
   const handleFileRenamed = useCallback((newFileName: string) => {
-    if (!state.session) return;
+    if (!state.session || !loaded) return;
     // setSession resets the view; re-apply the saved one so a rename keeps it.
-    persistView.beginSession(loadedSessionId ?? state.fileName ?? newFileName);
+    persistView.beginSession(loaded.id);
     setSession(state.session, newFileName);
-  }, [state.session, state.fileName, loadedSessionId, setSession, persistView]);
+  }, [state.session, loaded, setSession, persistView]);
 
   // Drag-and-drop handlers for the chart area
   const handleDragOver = useCallback((e: React.DragEvent) => {
@@ -618,29 +617,28 @@ export default function App() {
       </Presence>
 
       {/* Export CSV dialog */}
-      <Presence show={!!(exportDialogOpen && session && loadedSessionId)}>
-        {exportDialogOpen && session && loadedSessionId && (
+      <Presence show={!!(exportDialogOpen && session && loaded)}>
+        {exportDialogOpen && session && loaded && (
         <ExportDialog
           session={session}
-          sessionId={loadedSessionId}
+          sessionId={loaded.id}
           preselectedChannelIds={activeChannels.map(c => c.channelId)}
-          fileName={state.fileName}
-          exportBaseName={loadedSessionExportBase ?? undefined}
+          exportBaseName={loaded.exportBaseName}
           onClose={() => setExportDialogOpen(false)}
         />
         )}
       </Presence>
 
       {/* Session Info modal */}
-      <Presence show={!!(sessionInfoOpen && session && state.fileName && loadedSessionId)}>
-        {sessionInfoOpen && session && state.fileName && loadedSessionId && (
+      <Presence show={!!(sessionInfoOpen && session && state.fileName && loaded)}>
+        {sessionInfoOpen && session && state.fileName && loaded && (
         <SessionInfoModal
-          sessionId={loadedSessionId}
+          sessionId={loaded.id}
           metadata={session.metadata}
           durationMs={session.durationMs}
           lapCount={Math.max(0, session.lapMarkers.length - 1)}
           fileName={state.fileName}
-          source={loadedSessionSource}
+          source={loaded.source}
           onClose={() => setSessionInfoOpen(false)}
           onFileRenamed={handleFileRenamed}
         />

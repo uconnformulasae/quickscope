@@ -2,17 +2,15 @@ import { useState, useMemo, useCallback } from 'react';
 import { X, Download, Search, CheckSquare, Square } from 'lucide-react';
 import type { XRKSession } from '../lib/xrk-parser';
 import { exportSessionCSV, type ExportConversions } from '../lib/api';
-import { sanitizeExportFilePart } from '../lib/sessionDisplayName';
 import { useDisplaySamples } from '../lib/useDisplaySamples';
 import { getConverter, linearCoefficients } from '../lib/units';
 import { Modal } from './Modal';
 import { downloadBlob } from '../lib/saveBlob';
 
 interface ExportDialogProps {
-  fileName: string | null;
   onClose: () => void;
-  /** QuickScope session list label (preferred over ``fileName`` for download names). */
-  exportBaseName?: string;
+  /** Download name without `_export.csv`, already safe for a file name. */
+  exportBaseName: string;
   /** Active analysis session (in-app export). */
   session?: XRKSession;
   /** Stored session the CSV is read from. */
@@ -68,7 +66,6 @@ export function ExportDialog({
   sessionId,
   browserChannels,
   preselectedChannelIds,
-  fileName,
   exportBaseName,
   onClose,
 }: ExportDialogProps) {
@@ -135,16 +132,7 @@ export function ExportDialog({
     setExportError(null);
 
     try {
-      // Get selected channel names 
       const selectedChannels = allChannels.filter(c => selectedIds.has(c.id));
-      const channelNames = selectedChannels.map(c => c.name);
-
-      if (channelNames.length === 0) {
-        setIsExporting(false);
-        return;
-      }
-
-      // Call backend export endpoint
       const convert: ExportConversions = {};
       if (useDisplayUnits) {
         for (const c of selectedChannels) {
@@ -153,13 +141,8 @@ export function ExportDialog({
           if (!conv.identity) convert[c.name] = { unit: conv.unit, ...linearCoefficients(conv) };
         }
       }
-      const blob = await exportSessionCSV(sessionId, channelNames, convert);
-      const baseName = exportBaseName
-        ? sanitizeExportFilePart(exportBaseName)
-        : fileName
-          ? sanitizeExportFilePart(fileName.replace(/\.(xrk|xrz)$/i, ''))
-          : 'export';
-      downloadBlob(blob, `${baseName}_export.csv`);
+      const blob = await exportSessionCSV(sessionId, selectedChannels.map(c => c.name), convert);
+      downloadBlob(blob, `${exportBaseName}_export.csv`);
 
       onClose();
     } catch (err) {
@@ -168,7 +151,7 @@ export function ExportDialog({
     } finally {
       setIsExporting(false);
     }
-  }, [selectedIds, allChannels, fileName, exportBaseName, onClose, sessionId, useDisplayUnits, display]);
+  }, [selectedIds, allChannels, exportBaseName, onClose, sessionId, useDisplayUnits, display]);
 
   return (
     <Modal
