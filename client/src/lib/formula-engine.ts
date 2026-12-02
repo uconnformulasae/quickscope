@@ -373,11 +373,7 @@ class Parser {
 
 // ─── Evaluator ────────────────────────────────────────────────────────────────
 
-/**
- * Evaluate an AST node. Returns either:
- * - a scalar number (for constant subtrees)
- * - a ChannelData (timestamps + values array)
- */
+/** What evaluating a node yields: a number for a constant subtree, else a channel. */
 type EvalResult = number | ChannelData;
 
 const MATH_FUNCS: Record<string, (x: number) => number> = {
@@ -396,16 +392,9 @@ const MATH_FUNCS: Record<string, (x: number) => number> = {
   sign: Math.sign,
 };
 
-function scalarToChannel(value: number, ts: number[]): ChannelData {
-  return { timestamps: ts, values: ts.map(() => value) };
-}
-
-function ensureChannel(v: EvalResult, referenceTs?: number[]): ChannelData {
-  if (typeof v === 'number') {
-    const ts = referenceTs || [0];
-    return scalarToChannel(v, ts);
-  }
-  return v;
+/** A number passed where a channel is expected becomes one sample at t=0. */
+function ensureChannel(v: EvalResult): ChannelData {
+  return typeof v === 'number' ? { timestamps: [0], values: [v] } : v;
 }
 
 /** Timestamps for combining two operands, at least one of them a channel.
