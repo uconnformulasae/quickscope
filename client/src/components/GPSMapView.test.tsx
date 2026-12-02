@@ -1,12 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { makeSession } from '../test/fixtures';
+import { routeFetch } from '../test/fetch';
 import { createCursorStore } from '../lib/cursorStore';
-
-const api = vi.hoisted(() => ({ fetchGPS: vi.fn() }));
-vi.mock('../lib/api', async (importOriginal) => ({ ...(await importOriginal<object>()), ...api }));
-
 import { AnalysisPanel } from './AnalysisPanel';
 import { GPSMapView } from './GPSMapView';
 
@@ -29,25 +26,27 @@ const baseProps = {
   onSetSelectedLaps: () => {},
 };
 
+let gps: unknown;
+let fetchMock: ReturnType<typeof routeFetch>;
+const gpsFetches = () => fetchMock.mock.calls.filter(([url]) => new URL(url).pathname === '/api/gps').length;
+
 beforeEach(() => {
-  // null = "no GPS channels", so the panel never needs Leaflet in jsdom.
-  api.fetchGPS.mockResolvedValue(null);
+  // No GPS channels by default, so the panel never needs Leaflet in jsdom.
+  gps = null;
+  fetchMock = routeFetch({ '/api/gps': () => ({ gps }) });
 });
 
-afterEach(() => {
-  cleanup();
-  vi.clearAllMocks();
-});
+afterEach(cleanup);
 
 describe('GPS tab across session changes', () => {
   it('refetches the track when a different session is loaded while the tab stays open', async () => {
     const { rerender } = render(<AnalysisPanel {...baseProps} session={makeSession()} />);
     await screen.findByText('No GPS Data');
-    expect(api.fetchGPS).toHaveBeenCalledTimes(1);
+    expect(gpsFetches()).toBe(1);
 
     rerender(<AnalysisPanel {...baseProps} session={makeSession()} />);
 
-    await waitFor(() => expect(api.fetchGPS).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(gpsFetches()).toBe(2));
   });
 
   it('does not refetch when the same session only gains channel data', async () => {
@@ -59,7 +58,7 @@ describe('GPS tab across session changes', () => {
     rerender(<AnalysisPanel {...baseProps} session={{ ...first, samples: new Map(first.samples) }} />);
     await screen.findByText('No GPS Data');
 
-    expect(api.fetchGPS).toHaveBeenCalledTimes(1);
+    expect(gpsFetches()).toBe(1);
   });
 });
 
@@ -79,7 +78,7 @@ describe('GPS cursor marker', () => {
   }
 
   it('draws the cursor above the speed trail, even after the trail is redrawn', async () => {
-    api.fetchGPS.mockResolvedValue(track);
+    gps = track;
     const sessionKey = {};
     const { rerender } = render(<GPSMapView sessionKey={sessionKey} cursorTime={2} selectedLaps={[]} />);
     await waitFor(() => expect(document.querySelector('path[fill="#ffffff"]')).not.toBeNull());
