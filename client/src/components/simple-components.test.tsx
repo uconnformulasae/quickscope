@@ -215,11 +215,11 @@ describe('SessionHeader', () => {
         session={makeSession({
           durationMs: 61_234,
           lapMarkers: [{ timestamp: 0, lapNumber: 0 }, { timestamp: 30_000, lapNumber: 1 }, { timestamp: 60_000, lapNumber: 2 }],
+          totalSamples: 12345,
         })}
         fileName="run.xrk"
         leftOpen
         rightOpen={false}
-        totalSamples={12345}
         theme="dark"
         viewMode="chart"
         {...handlers}

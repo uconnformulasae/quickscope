@@ -16,8 +16,7 @@ interface SessionHeaderProps {
   onToggleRight: () => void;
   onFileSelected: (file: File) => void;
   onExportOpen?: () => void;
-  totalSamples: number;
-  onBack?: () => void;
+  onBack: () => void;
   theme: Theme;
   onToggleTheme: () => void;
   viewMode: 'chart' | 'table';
@@ -34,7 +33,6 @@ export function SessionHeader({
   onToggleRight,
   onFileSelected,
   onExportOpen,
-  totalSamples,
   onBack,
   theme,
   onToggleTheme,
@@ -77,15 +75,13 @@ export function SessionHeader({
     <header className="flex items-center gap-3 px-3 h-10 border-b border-border bg-card flex-shrink-0 overflow-visible relative z-[1100]">
       {/* Back + Logo + toggle */}
       <div className="flex items-center gap-2">
-        {onBack && (
-          <button
-            onClick={onBack}
-            className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
-            title="Back to sessions"
-          >
-            <ArrowLeft className="w-4 h-4" />
-          </button>
-        )}
+        <button
+          onClick={onBack}
+          className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
+          title="Back to sessions"
+        >
+          <ArrowLeft className="w-4 h-4" />
+        </button>
         <button
           onClick={onToggleLeft}
           className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
@@ -160,7 +156,7 @@ export function SessionHeader({
       <div className="flex items-center gap-1 ml-auto flex-shrink-0">
         {session && (
           <div className="hidden md:flex items-center gap-1 px-2 text-xs text-muted-foreground">
-            <span className="tabular">{totalSamples.toLocaleString()}</span>
+            <span className="tabular">{session.totalSamples.toLocaleString()}</span>
             <span>samples</span>
           </div>
         )}
