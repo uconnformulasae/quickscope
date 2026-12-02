@@ -256,12 +256,16 @@ export function layoutForOffline(layoutIds: Set<string>, sel: LayoutSelection): 
   return BUILTIN_ID.ev;
 }
 
-/** Layout to switch to when a car connects. Pinned wins; else the car's last-used layout. */
+/** The car's own layout: its last-used one, else its built-in. */
+export function layoutForCar(layoutIds: Set<string>, sel: LayoutSelection, kind: VehicleKind): string {
+  const active = sel.active[kind];
+  return active && layoutIds.has(active) ? active : BUILTIN_ID[kind];
+}
+
+/** Layout to switch to when a car connects. Pinned wins; else the car's own layout. */
 export function layoutForConnect(layoutIds: Set<string>, sel: LayoutSelection, kind: VehicleKind): string {
   if (sel.pinned && layoutIds.has(sel.pinned)) return sel.pinned;
-  const active = sel.active[kind];
-  if (active && layoutIds.has(active)) return active;
-  return BUILTIN_ID[kind];
+  return layoutForCar(layoutIds, sel, kind);
 }
 
 /** Selection after the user picks a layout. */
