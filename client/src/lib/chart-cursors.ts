@@ -4,7 +4,7 @@
  */
 import type { DrawContext, StripLayout } from './chart-utils';
 import {
-  MONO_FONT, scaledFont,
+  scaledFont,
   clamp, interpolateValue, nearestSample, formatValue,
 } from './chart-utils';
 import { formatChartCursorTime } from './time-format';
@@ -77,7 +77,7 @@ function stripValToY(strip: StripLayout, yRange: [number, number], v: number): n
 }
 
 /** Draw cursor value readout pills for a given cursor time */
-function drawCursorPills(dc: DrawContext, cursorT: number, axisY: number) {
+function drawCursorPills(dc: DrawContext, cursorT: number) {
   const { ctx, w, rm, xRange, plotW, strips, channelDataMap, chartMode } = dc;
   let pillIndex = 0;
   for (const strip of strips) {
@@ -252,7 +252,7 @@ export function drawCursors(dc: DrawContext, cursor: CursorState, axisY: number)
   if (cursor.cursorA !== null) {
     const lineColor = cursor.cursorB !== null ? dc.colors.deltaLine : dc.colors.cursor;
     drawCursorLine(dc, cursor.cursorA, lineColor, axisY, true);
-    if (!panelOpen) drawCursorPills(dc, cursor.cursorA, axisY);
+    if (!panelOpen) drawCursorPills(dc, cursor.cursorA);
   }
 
   // Cursor B line

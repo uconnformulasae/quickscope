@@ -15,7 +15,7 @@ import type { ChannelSample, LapMarker, SessionMetadata } from './xrk-parser';
 import { formatTime, formatLapTime } from './xrk-parser';
 import type { ChartMode } from './useXRKStore';
 import {
-  niceAxisTicks, formatValue, formatTimeSec, brightenColor, minMaxTrace, clamp, interpolateValue,
+  niceAxisTicks, formatValue, formatTimeSec, minMaxTrace, clamp, interpolateValue,
   visibleMinMax, placeLabelBox, contrastText,
 } from './chart-utils';
 import { sampleLowerBound as lowerBound, sampleUpperBound as upperBound } from './binary-search';

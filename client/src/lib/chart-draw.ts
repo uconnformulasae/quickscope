@@ -7,7 +7,7 @@ import type { ChartSeriesCacheEntry, DrawContext, StripLayout } from './chart-ut
 import {
   MONO_FONT, AXIS_WIDTH, scaledFont,
   BOTTOM_AXIS_HEIGHT,
-  niceAxisTicks, formatValue, clamp, scanSeries, visibleSampleRange,
+  niceAxisTicks, formatValue, scanSeries, visibleSampleRange,
   contrastText, layoutLegendRows, thinLabels, chooseLabelBox,
   type LabelRect, type TracePoints,
 } from './chart-utils';
