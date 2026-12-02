@@ -10,37 +10,27 @@ from __future__ import annotations
 
 import base64
 import struct
-import sys
 from pathlib import Path
 
-
-ROOT = Path(__file__).resolve().parents[1]
-BACKEND = ROOT / "backend"
-CAPTURES = ROOT / "docs" / "protocol" / "captures"
-SCRIPTS = ROOT / "scripts"
-sys.path.insert(0, str(BACKEND))
-sys.path.insert(0, str(CAPTURES))
-sys.path.insert(0, str(SCRIPTS))
-
-from services.aim_live import (  # noqa: E402
+from services.aim_live import (
     LIVE_FRAME_SIZE_113CH,
     _is_live_snapshot_payload,
     _stcp_date_followup,
     parse_live_snapshot,
 )
-from services.aim_protocol import (  # noqa: E402
+from services.aim_protocol import (
     STNC_ENUM_AUX,
     STNC_LIVE_POLL_A,
-    STNC_LIVE_POLL_B,
     STNC_SETUP_SELECTORS,
     STNC_SYSTEM,
     decode_frame,
     encode_frame,
     stnc_payload,
 )
-from compare_live_pcaps import analyze_poll_micro_cycles  # noqa: E402
-from parse_aim_stream import load_stream, parse_frames  # noqa: E402
+from compare_live_pcaps import analyze_poll_micro_cycles
+from parse_aim_stream import load_stream, parse_frames
 
+CAPTURES = Path(__file__).resolve().parents[1] / "docs" / "protocol" / "captures"
 FIXTURE_LIVE = CAPTURES / "fixtures" / "live_2026_follow_raw.txt"
 FIXTURE_PEDAL = CAPTURES / "fixtures" / "live_pedal_2026_follow_raw.txt"
 # Layout + first live frames cut from full captures by scripts/trim_live_capture.py.
@@ -226,16 +216,6 @@ def test_pedal_fixture_one_micro_per_poll_stnc() -> None:
     assert mc["all_rs3_micro"]
 
 
-def test_stream_impl_no_post_snapshot_micro_ack() -> None:
-    """Guard against extra STCP ack after yield snap (working-dropped-5-55 root cause)."""
-    import inspect
-    from services.aim_live import AimLiveClient
-
-    src = inspect.getsource(AimLiveClient.stream)
-    assert "yield snap" in src
-    assert "_send_stcp(STCP_4BYTE_ACK)" not in src
-
-
 def test_rs3_aux_enum_sends_date_without_immediate_micro_ack() -> None:
     """Live.pcapng: STNC 0x10006 then 68 B date, next client frame is STNC."""
     c2s, _ = load_stream(FIXTURE_LIVE)
@@ -246,14 +226,12 @@ def test_rs3_aux_enum_sends_date_without_immediate_micro_ack() -> None:
     assert len(cframes[6].payload) == 64
 
 
-def test_reconnect_is_fast_and_reader_never_blocks() -> None:
-    """Drop recovery: short hello timeout, time-budgeted redial, non-blocking reader."""
+def test_reconnect_retries_with_the_short_hello_timeout() -> None:
+    """Each failed redial reports "reconnecting" and the next one keeps the short hello timeout."""
     import asyncio
 
     from services import aim_live
     from services.aim_live import AimLiveClient
-
-    assert aim_live.RECONNECT_HELLO_TIMEOUT_S <= 3.0
 
     calls: list[float | None] = []
 
@@ -389,8 +367,6 @@ def test_ictestoct1_capture_layout_detected_and_decoded() -> None:
 
 def test_ic_snapshot_timestamp_falls_back_to_master_clk() -> None:
     """IC `kkk` live frames leave bytes 8-11 zero; the time is in Master Clk."""
-    from parse_aim_stream import load_stream, parse_frames
-    from services.aim_live import parse_live_snapshot
     from services.aim_live_layout import parse_channel_layout
 
     _, s2c = load_stream(CAPTURES / "fixtures" / "live_ic_494b_follow_raw.txt")

@@ -24,16 +24,14 @@ def test_pull_progress_tracks_current_file():
 
 
 def test_indexing_status_outlives_the_device_pull():
-    # Arrange
     aim_pull_progress.begin_pull()
     aim_pull_progress.start_file(1, "a.xrk", 1000)
     aim_pull_progress.update_download(1000, 1000)
     aim_pull_progress.set_index_status("a.xrk", "running")
 
-    # Act: the device is released before parsing finishes.
+    # The device is released before parsing finishes.
     aim_pull_progress.end_pull()
 
-    # Assert
     snap = aim_pull_progress.snapshot()
     assert snap["active"] is False
     assert snap["indexing"] == {"a.xrk": "running"}

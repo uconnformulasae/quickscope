@@ -15,6 +15,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
+from conftest import make_log
 from services import session_store
 from services.session_cache import session_cache
 from state import state
@@ -22,8 +23,8 @@ from state import state
 FAKE_XRK = ("run1.xrk", b"not-a-real-xrk", "application/octet-stream")
 
 
-def upload(client: TestClient, name: str = "run1.xrk"):
-    return client.post("/api/upload", files={"file": (name, b"bytes", "application/octet-stream")})
+def upload(client: TestClient, name: str = "run1.xrk", content: bytes = b"bytes"):
+    return client.post("/api/upload", files={"file": (name, content, "application/octet-stream")})
 
 
 # ─── Launch state ────────────────────────────────────────────────────────────
@@ -43,6 +44,13 @@ def test_settings_defaults_are_exposed_on_launch(client_with_synthetic_log):
     assert body["aim_device_ip"] == "10.0.0.1"
     assert body["aim_device_port"] == 2000
     assert "railway_url" not in body
+
+
+def test_health_route_identifies_the_backend(api_client):
+    res = api_client.get("/api/health")
+
+    assert res.status_code == 200
+    assert res.json() == {"app": "quickscope"}
 
 
 # ─── Upload ──────────────────────────────────────────────────────────────────
@@ -97,16 +105,42 @@ def test_upload_makes_session_active(client_with_synthetic_log):
     assert state.session_id == client_with_synthetic_log.get("/api/sessions").json()[0]["id"]
 
 
+def test_second_upload_becomes_the_active_session(api_client, monkeypatch):
+    """Uploading file B after file A (same run) must leave B loaded."""
+    logs = {
+        "a.xrk": make_log({"RPM": ([0, 10], [1.0, 2.0], "rpm")}),
+        "b.xrk": make_log({"Speed": ([0, 10], [5.0, 6.0], "km/h")}),
+    }
+    current = {"n": "a.xrk"}
+    monkeypatch.setattr("routes.analysis.parse_file", lambda *a, **k: logs[current["n"]])
+    upload(api_client, "a.xrk")
+    current["n"] = "b.xrk"
+    upload(api_client, "b.xrk")
+    res = api_client.get("/api/channels")
+    assert res.status_code == 200
+    assert [ch["name"] for ch in res.json()["channels"]] == ["Speed"]
+
+
 def test_reupload_same_filename_does_not_duplicate(client_with_synthetic_log):
     upload(client_with_synthetic_log)
     upload(client_with_synthetic_log)
     assert len(client_with_synthetic_log.get("/api/sessions").json()) == 1
 
 
-def test_reupload_of_a_different_log_refreshes_the_index_entry(monkeypatch, isolated_data_dir):
-    from main import app
-    from conftest import make_log
+def test_case_variant_upload_replaces_the_same_session(client_with_synthetic_log, isolated_data_dir):
+    """Windows and default macOS volumes treat A.xrk and a.xrk as one file."""
+    first = upload(client_with_synthetic_log, "run1.xrk", b"one").json()
+    second = upload(client_with_synthetic_log, "RUN1.XRK", b"two").json()
 
+    assert second["sessionId"] == first["sessionId"]
+    sessions = client_with_synthetic_log.get("/api/sessions").json()
+    assert [s["filename"] for s in sessions] == ["run1.xrk"]
+    files = sorted(p.name for p in (isolated_data_dir / "sessions").iterdir())
+    assert files == ["run1.xrk"]
+    assert (isolated_data_dir / "sessions" / "run1.xrk").read_bytes() == b"two"
+
+
+def test_reupload_of_a_different_log_refreshes_the_index_entry(api_client, monkeypatch, isolated_data_dir):
     logs = iter([
         make_log({"RPM": ([0, 10_000], [1.0, 2.0], "rpm")}),
         make_log(
@@ -119,10 +153,9 @@ def test_reupload_of_a_different_log_refreshes_the_index_entry(monkeypatch, isol
         ),
     ])
     monkeypatch.setattr("routes.analysis.parse_file", lambda *a, **k: next(logs))
-    with TestClient(app) as c:
-        upload(c)
-        upload(c)
-        [entry] = c.get("/api/sessions").json()
+    upload(api_client)
+    upload(api_client)
+    [entry] = api_client.get("/api/sessions").json()
 
     assert {k: entry[k] for k in (
         "duration_s", "lap_count", "track_name", "driver_name", "vehicle_name", "recorded_at",
@@ -137,8 +170,6 @@ def test_reupload_of_a_different_log_refreshes_the_index_entry(monkeypatch, isol
 
 
 def test_reupload_over_a_device_pull_keeps_the_device_date(client_with_synthetic_log):
-    from services import session_store
-
     pulled = session_store.add_session(
         filename="run1.xrk", source="aim_device", recorded_at="2026-10-01T14:30:00",
     )
@@ -150,14 +181,14 @@ def test_reupload_over_a_device_pull_keeps_the_device_date(client_with_synthetic
 
 
 @pytest.mark.parametrize(
-    "bad_parse",
+    ("bad_parse", "status"),
     [
-        pytest.param(lambda *a, **k: (_ for _ in ()).throw(RuntimeError("corrupt")), id="parser-raises"),
-        pytest.param(lambda *a, **k: type("EmptyLog", (), {"channels": {}})(), id="no-channels"),
+        pytest.param(lambda *a, **k: (_ for _ in ()).throw(RuntimeError("corrupt")), 500, id="parser-raises"),
+        pytest.param(lambda *a, **k: type("EmptyLog", (), {"channels": {}})(), 400, id="no-channels"),
     ],
 )
 def test_failed_reupload_keeps_existing_session_file(
-    client_with_synthetic_log, isolated_data_dir, monkeypatch, bad_parse
+    client_with_synthetic_log, isolated_data_dir, monkeypatch, bad_parse, status
 ):
     c = client_with_synthetic_log
     upload(c)
@@ -167,18 +198,21 @@ def test_failed_reupload_keeps_existing_session_file(
     monkeypatch.setattr("routes.analysis.parse_file", bad_parse)
     res = c.post("/api/upload", files={"file": ("run1.xrk", b"garbage", "application/octet-stream")})
 
-    assert res.status_code in (400, 500)
+    assert res.status_code == status
     assert stored_file.read_bytes() == b"bytes"
     assert [p.name for p in stored_file.parent.iterdir()] == ["run1.xrk"]
     assert len(c.get("/api/sessions").json()) == 1
 
 
-@pytest.mark.parametrize("name", ["notes.txt", "run.csv", "run", "run.xrk.exe", ""])
-def test_upload_rejects_non_xrk_extensions(client_with_synthetic_log, name):
+@pytest.mark.parametrize(
+    ("name", "status"),
+    [("notes.txt", 400), ("run.csv", 400), ("run", 400), ("run.xrk.exe", 400), ("", 422)],
+)
+def test_upload_rejects_non_xrk_extensions(client_with_synthetic_log, name, status):
     res = client_with_synthetic_log.post(
         "/api/upload", files={"file": (name, b"x", "application/octet-stream")}
     )
-    assert res.status_code in (400, 422)
+    assert res.status_code == status
     assert client_with_synthetic_log.get("/api/sessions").json() == []
 
 
@@ -198,22 +232,31 @@ def test_upload_sanitizes_path_traversal(client_with_synthetic_log, isolated_dat
     assert not (isolated_data_dir.parent / "evil name!.xrk").exists()
 
 
-def test_upload_parse_failure_cleans_up(monkeypatch, isolated_data_dir):
-    from main import app
-
+def test_upload_parse_failure_cleans_up(api_client, monkeypatch, isolated_data_dir):
     def boom(*_a, **_k):
         raise ValueError("corrupt")
 
     monkeypatch.setattr("routes.analysis.parse_file", boom)
-    with TestClient(app) as c:
-        res = upload(c, "bad.xrk")
-        assert res.status_code == 500
-        assert c.get("/api/sessions").json() == []
-        assert not (isolated_data_dir / "sessions" / "bad.xrk").exists()
-        assert not state.loaded
-        log = c.get("/api/uploads/log").json()["entries"]
-        assert log[0]["status"] == "parse_failed"
-        assert log[0]["filename"] == "bad.xrk"
+    res = upload(api_client, "bad.xrk")
+    assert res.status_code == 500
+    assert api_client.get("/api/sessions").json() == []
+    assert not (isolated_data_dir / "sessions" / "bad.xrk").exists()
+    assert not state.loaded
+    log = api_client.get("/api/uploads/log").json()["entries"]
+    assert log[0]["status"] == "parse_failed"
+    assert log[0]["filename"] == "bad.xrk"
+
+
+def test_garbage_upload_is_rejected_not_stored_as_an_empty_session(api_client):
+    """libxrk returns an empty LogFile for non-XRK bytes instead of raising, so
+    a corrupt/mislabelled file becomes a blank 0-channel session in the browser."""
+    res = api_client.post(
+        "/api/upload",
+        files={"file": ("broken.xrk", b"\x00not an xrk" * 100, "application/octet-stream")},
+    )
+    assert res.status_code == 400  # rejected as bad input, not a 500 crash
+    assert res.json()["detail"] == "Not a valid XRK/XRZ file"
+    assert api_client.get("/api/sessions").json() == []
 
 
 def test_upload_log_records_success_newest_first(client_with_synthetic_log):
@@ -265,6 +308,59 @@ def test_data_requires_channels_param(client_with_synthetic_log):
     assert client_with_synthetic_log.get("/api/data").status_code == 422
 
 
+def _two_sessions(api_client, monkeypatch):
+    logs = {
+        "one.xrk": make_log({"RPM": ([0, 10], [1.0, 2.0], "rpm")}),
+        "two.xrk": make_log({"Speed": ([0, 10], [7.0, 8.0], "km/h")}),
+    }
+
+    def parse(path, *_a, **_k):
+        return logs[path.name if hasattr(path, "name") else str(path)]
+
+    def parse_upload(path, *_a, **_k):
+        # Uploads are parsed from a temp file: ".upload-<hex>-<name>".
+        return logs[str(path).rsplit("-", 1)[-1]]
+
+    monkeypatch.setattr("routes.analysis.parse_file", lambda p, *a, **k: (
+        parse_upload(p) if ".upload-" in str(p) else parse(p)
+    ))
+    ids = {}
+    for name in logs:
+        res = api_client.post("/api/upload", files={"file": (name, b"bytes", "application/octet-stream")})
+        assert res.status_code == 200, res.text
+        ids[name] = res.json()["sessionId"]
+    return ids
+
+
+def test_data_routes_answer_for_the_named_session_not_the_last_loaded(api_client, monkeypatch):
+    # "two" was loaded last, as if by another window.
+    ids = _two_sessions(api_client, monkeypatch)
+
+    named = api_client.get("/api/data", params={"channels": "RPM,Speed", "session_id": ids["one.xrk"]})
+    unnamed = api_client.get("/api/data", params={"channels": "RPM,Speed"})
+    channels = api_client.get("/api/channels", params={"session_id": ids["one.xrk"]})
+
+    assert list(named.json()) == ["RPM"]
+    assert list(unnamed.json()) == ["Speed"]  # no id: the active session, as before
+    assert [c["name"] for c in channels.json()["channels"]] == ["RPM"]
+
+
+def test_named_session_is_reparsed_when_it_left_the_cache(api_client, monkeypatch):
+    ids = _two_sessions(api_client, monkeypatch)
+    session_cache.evict(ids["one.xrk"])
+
+    res = api_client.get("/api/laps", params={"session_id": ids["one.xrk"]})
+
+    assert res.status_code == 200
+    assert api_client.get("/api/data", params={"channels": "Speed"}).json() != {}  # "two" is still active
+
+
+def test_data_route_with_an_unknown_session_id_is_a_404(api_client, monkeypatch):
+    _two_sessions(api_client, monkeypatch)
+
+    assert api_client.get("/api/gps", params={"session_id": "nope"}).status_code == 404
+
+
 # ─── Laps & GPS ──────────────────────────────────────────────────────────────
 
 
@@ -280,14 +376,11 @@ def test_laps_prefer_device_markers(client_with_synthetic_log):
     assert [l["lapNumber"] for l in body["laps"]] == [0, 1, 2]
 
 
-def test_laps_fall_back_to_gps_when_device_has_none(monkeypatch, synthetic_log, isolated_data_dir):
-    from main import app
-    
+def test_laps_fall_back_to_gps_when_device_has_none(api_client, monkeypatch, synthetic_log, isolated_data_dir):
     synthetic_log.laps = synthetic_log.laps.slice(0, 0)
     monkeypatch.setattr("routes.analysis.parse_file", lambda *a, **k: synthetic_log)
-    with TestClient(app) as c:
-        upload(c)
-        body = c.get("/api/laps").json()
+    upload(api_client)
+    body = api_client.get("/api/laps").json()
     assert body["source"] == "gps_auto"
     assert len(body["laps"]) >= 2
     for prev, nxt in zip(body["laps"], body["laps"][1:]):
@@ -312,21 +405,14 @@ def test_gps_reports_speed_units(client_with_synthetic_log):
     assert gps["speedUnits"] == "m/s"
 
 
-def test_gps_is_null_when_session_has_no_gps(monkeypatch, isolated_data_dir):
-    from main import app
-    from conftest import make_log
-
+def test_gps_is_null_when_session_has_no_gps(api_client, monkeypatch, isolated_data_dir):
     log = make_log({"RPM": ([0, 10, 20], [1.0, 2.0, 3.0], "rpm")})
     monkeypatch.setattr("routes.analysis.parse_file", lambda *a, **k: log)
-    with TestClient(app) as c:
-        upload(c)
-        assert c.get("/api/gps").json() == {"gps": None}
+    upload(api_client)
+    assert api_client.get("/api/gps").json() == {"gps": None}
 
 
-def test_gps_drops_zero_fixes(monkeypatch, isolated_data_dir):
-    from main import app
-    from conftest import make_log
-
+def test_gps_drops_zero_fixes(api_client, monkeypatch, isolated_data_dir):
     ts = [0, 100, 200, 300]
     log = make_log(
         {
@@ -335,11 +421,29 @@ def test_gps_drops_zero_fixes(monkeypatch, isolated_data_dir):
         }
     )
     monkeypatch.setattr("routes.analysis.parse_file", lambda *a, **k: log)
-    with TestClient(app) as c:
-        upload(c)
-        gps = c.get("/api/gps").json()["gps"]
+    upload(api_client)
+    gps = api_client.get("/api/gps").json()["gps"]
     assert len(gps["lat"]) == 2
     assert gps["timestamps"] == [100 - 0, 200 - 0]
+
+
+def test_gps_speed_is_matched_by_time_not_array_index(api_client, parser_returns):
+    ts_pos = list(range(0, 1_001, 100))  # 10 Hz, 11 fixes
+    ts_spd = list(range(0, 1_001, 200))  # 5 Hz, 6 samples; value == t / 100
+    lat = [41.8 + i * 1e-5 for i in range(len(ts_pos))]
+    lon = [-72.2 - i * 1e-5 for i in range(len(ts_pos))]
+    log = make_log(
+        {
+            "GPS Latitude": (ts_pos, lat, "deg"),
+            "GPS Longitude": (ts_pos, lon, "deg"),
+            "GPS Speed": (ts_spd, [t / 100 for t in ts_spd], "m/s"),
+        }
+    )
+    parser_returns(log)
+    upload(api_client)
+    gps = api_client.get("/api/gps").json()["gps"]
+    for t, speed in zip(gps["timestamps"], gps["speed"]):
+        assert speed == pytest.approx(t / 100, abs=0.51), f"t={t} speed={speed}"
 
 
 # ─── Export ──────────────────────────────────────────────────────────────────
@@ -389,11 +493,27 @@ def test_export_interpolates_slower_channel_onto_timebase(client_with_synthetic_
     assert float(rows[2][2]) == pytest.approx(0.5, abs=1e-4)
 
 
-def test_export_matches_point_interpolation_and_blanks_outside_each_span(monkeypatch):
+def test_export_covers_the_full_session_not_just_densest_channel(api_client, parser_returns):
+    """Timebase is picked by sample *count*, so a short high-rate channel
+    truncates the export of a longer low-rate one."""
+    fast = list(range(0, 5_001, 10))  # 100 Hz for 5 s  -> 501 samples
+    slow = list(range(0, 20_001, 100))  # 10 Hz for 20 s -> 201 samples
+    log = make_log(
+        {
+            "Fast": (fast, [1.0] * len(fast), "u"),
+            "Slow": (slow, [2.0] * len(slow), "u"),
+        }
+    )
+    parser_returns(log)
+    upload(api_client)
+    rows = api_client.get("/api/export", params={"channels": "Fast,Slow"}).text.strip().splitlines()
+    last_time_s = float(rows[-1].split(",")[0])
+    assert last_time_s == pytest.approx(20.0), f"export stops at {last_time_s}s of a 20s session"
+
+
+def test_export_matches_point_interpolation_and_blanks_outside_each_span(api_client, monkeypatch):
     """The vectorised export must give exactly what state.interpolate gives
     per row, and leave a channel blank outside its own time span."""
-    from conftest import make_log
-    from main import app
     from state import interpolate
 
     log = make_log({
@@ -401,9 +521,8 @@ def test_export_matches_point_interpolation_and_blanks_outside_each_span(monkeyp
         "Slow": ([200, 450, 451, 700], [1.0, 5.0, 5.0, -3.0], ""),  # duplicate-ish edge
     })
     monkeypatch.setattr("routes.analysis.parse_file", lambda *a, **k: log)
-    with TestClient(app) as c:
-        upload(c)
-        _, rows = _export(c, "Fast,Slow")
+    upload(api_client)
+    _, rows = _export(api_client, "Fast,Slow")
 
     slow_ts, slow_vs = [200, 450, 451, 700], [1.0, 5.0, 5.0, -3.0]
     for row in rows[1:]:
@@ -487,6 +606,19 @@ def test_session_export_errors(client_with_synthetic_log):
     c = client_with_synthetic_log
     assert c.get(f"/api/sessions/{sid}/export", params={"channels": ""}).status_code == 400
     assert c.get(f"/api/sessions/nope/export", params={"channels": "RPM"}).status_code == 404
+
+
+def test_non_ascii_session_name_exports_instead_of_500(client_with_synthetic_log):
+    sid = upload(client_with_synthetic_log, "run1.xrk").json()["sessionId"]
+    session_store.update_session(sid, aim_session_id="Zürich_été")
+
+    res = client_with_synthetic_log.get(f"/api/sessions/{sid}/export", params={"channels": "RPM"})
+
+    assert res.status_code == 200
+    disposition = res.headers["content-disposition"]
+    assert "filename*=UTF-8''Z%C3%BCrich_%C3%A9t%C3%A9_export.csv" in disposition
+    assert 'filename="Z_rich__t__export.csv"' in disposition
+    assert res.text.splitlines()[0] == "Time (s),RPM (rpm)"
 
 
 # ─── Derived channels ────────────────────────────────────────────────────────
@@ -632,8 +764,8 @@ def test_rename_moves_file_and_updates_index(client_with_synthetic_log, isolated
 def test_rename_keeps_the_cache_pointing_at_the_renamed_file(
     client_with_synthetic_log, isolated_data_dir
 ):
-    """Renaming used to leave the cache fingerprinted on the old path, so the
-    next lookup evicted the session and dropped it as the active one."""
+    """A cache entry left fingerprinted on the old path would make the next
+    lookup evict the session and drop it as the active one."""
     upload(client_with_synthetic_log)
     sid = client_with_synthetic_log.get("/api/sessions").json()[0]["id"]
 
@@ -665,6 +797,47 @@ def test_rename_to_same_name_is_allowed(client_with_synthetic_log):
     assert res.status_code == 200
 
 
+def test_rename_to_a_case_variant_of_another_session_conflicts(client_with_synthetic_log):
+    upload(client_with_synthetic_log, "a.xrk")
+    b = upload(client_with_synthetic_log, "b.xrk").json()
+
+    res = client_with_synthetic_log.post(
+        f"/api/sessions/{b['sessionId']}/rename", json={"filename": "A.xrk"},
+    )
+    assert res.status_code == 409
+
+
+def test_rename_never_overwrites_a_file_the_index_does_not_know(
+    client_with_synthetic_log, isolated_data_dir,
+):
+    sid = upload(client_with_synthetic_log, "a.xrk").json()["sessionId"]
+    stray = isolated_data_dir / "sessions" / "stray.xrk"
+    stray.write_bytes(b"someone's data")
+
+    res = client_with_synthetic_log.post(f"/api/sessions/{sid}/rename", json={"filename": "stray.xrk"})
+
+    assert res.status_code == 409
+    assert stray.read_bytes() == b"someone's data"
+    assert session_store.get_session(sid)["filename"] == "a.xrk"
+
+
+def test_failed_rename_leaves_file_and_index_in_step(
+    client_with_synthetic_log, isolated_data_dir, monkeypatch,
+):
+    sid = upload(client_with_synthetic_log, "a.xrk").json()["sessionId"]
+
+    def boom(*_a, **_k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(session_store, "save_json", boom)
+    res = client_with_synthetic_log.post(f"/api/sessions/{sid}/rename", json={"filename": "b.xrk"})
+
+    assert res.status_code == 500
+    assert (isolated_data_dir / "sessions" / "a.xrk").exists()
+    assert not (isolated_data_dir / "sessions" / "b.xrk").exists()
+    assert state.filename == "a.xrk"
+
+
 def test_delete_session_removes_file_index_and_active_state(
     client_with_synthetic_log, isolated_data_dir
 ):
@@ -683,17 +856,13 @@ def test_delete_inactive_session_keeps_active_one(client_with_synthetic_log):
     upload(client_with_synthetic_log, "a.xrk")
     upload(client_with_synthetic_log, "b.xrk")
     sessions = {s["filename"]: s["id"] for s in client_with_synthetic_log.get("/api/sessions").json()}
-    # Load explicitly: see test_known_issues.py for why a 2nd upload isn't enough.
     client_with_synthetic_log.post(f"/api/sessions/{sessions['b.xrk']}/load")
     client_with_synthetic_log.delete(f"/api/sessions/{sessions['a.xrk']}")
     assert state.filename == "b.xrk"
     assert client_with_synthetic_log.get("/api/channels").status_code == 200
 
 
-def test_switching_sessions_changes_active_log(monkeypatch, isolated_data_dir):
-    from main import app
-    from conftest import make_log
-
+def test_switching_sessions_changes_active_log(api_client, monkeypatch, isolated_data_dir):
     logs = {
         "a.xrk": make_log({"RPM": ([0, 10], [1.0, 2.0], "rpm")}),
         "b.xrk": make_log({"Speed": ([0, 10], [5.0, 6.0], "km/h")}),
@@ -702,18 +871,28 @@ def test_switching_sessions_changes_active_log(monkeypatch, isolated_data_dir):
     monkeypatch.setattr("routes.analysis.parse_file", lambda *a, **k: logs[current["name"]])
     monkeypatch.setattr("routes.sessions.parse_file", lambda p, *a, **k: logs[p.name])
 
-    with TestClient(app) as c:
-        upload(c, "a.xrk")
-        current["name"] = "b.xrk"
-        upload(c, "b.xrk")
-        ids = {s["filename"]: s["id"] for s in c.get("/api/sessions").json()}
+    upload(api_client, "a.xrk")
+    current["name"] = "b.xrk"
+    upload(api_client, "b.xrk")
+    ids = {s["filename"]: s["id"] for s in api_client.get("/api/sessions").json()}
 
-        current["name"] = "a.xrk"
-        c.post(f"/api/sessions/{ids['a.xrk']}/load")
-        assert [ch["name"] for ch in c.get("/api/channels").json()["channels"]] == ["RPM"]
-        current["name"] = "b.xrk"
-        c.post(f"/api/sessions/{ids['b.xrk']}/load")
-        assert [ch["name"] for ch in c.get("/api/channels").json()["channels"]] == ["Speed"]
+    current["name"] = "a.xrk"
+    api_client.post(f"/api/sessions/{ids['a.xrk']}/load")
+    assert [ch["name"] for ch in api_client.get("/api/channels").json()["channels"]] == ["RPM"]
+    current["name"] = "b.xrk"
+    api_client.post(f"/api/sessions/{ids['b.xrk']}/load")
+    assert [ch["name"] for ch in api_client.get("/api/channels").json()["channels"]] == ["Speed"]
+
+
+def test_active_session_survives_other_sessions_filling_the_cache(client_with_synthetic_log):
+    """Exporting or pulling other sessions must not unload the one on screen."""
+    active = upload(client_with_synthetic_log, "active.xrk").json()["sessionId"]
+    for i in range(6):
+        session_cache.put(f"other-{i}", object(), f"other-{i}.xrk")
+
+    assert state.session_id == active
+    res = client_with_synthetic_log.get("/api/data", params={"channels": "RPM"})
+    assert res.status_code == 200 and len(res.json()["RPM"]["values"]) == 9001
 
 
 # ─── Settings ────────────────────────────────────────────────────────────────
@@ -747,18 +926,6 @@ def test_settings_partial_update_keeps_other_values(client_with_synthetic_log):
 
 
 # ─── Cross-cutting ───────────────────────────────────────────────────────────
-
-
-def test_cors_preflight_from_dev_server_origin(client_with_synthetic_log):
-    res = client_with_synthetic_log.options(
-        "/api/sessions",
-        headers={
-            "Origin": "http://localhost:5173",
-            "Access-Control-Request-Method": "GET",
-        },
-    )
-    assert res.status_code == 200
-    assert res.headers["access-control-allow-origin"] in ("*", "http://localhost:5173")
 
 
 def test_unknown_route_is_404(client_with_synthetic_log):

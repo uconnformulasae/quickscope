@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import math
-
 import pytest
 
 from conftest import make_log
@@ -155,8 +153,18 @@ def test_channel_data_returns_plain_lists():
 def test_channel_data_output_is_json_safe():
     """inf/nan would make FastAPI's JSON encoder raise on the way out."""
     log = make_log({"X": ([0, 10, 20], [float("nan"), float("inf"), 1.0], "")})
-    values = channel_data("X", log.channels["X"])["values"]
-    assert all(v is None or math.isfinite(v) for v in values)
+    assert channel_data("X", log.channels["X"])["values"] == [None, None, 1.0]
+
+
+def test_dropout_samples_are_not_reported_as_zero():
+    log = make_log({"Pack_Voltage": ([0, 10, 20], [300.0, float("nan"), 298.0], "V")})
+    assert channel_data("Pack_Voltage", log.channels["Pack_Voltage"])["values"] == [300.0, None, 298.0]
+
+
+def test_dropout_samples_can_be_dropped_for_numeric_consumers():
+    log = make_log({"Pack_Voltage": ([0, 10, 20], [300.0, float("nan"), 298.0], "V")})
+    data = channel_data("Pack_Voltage", log.channels["Pack_Voltage"], drop_gaps=True)
+    assert data == {"timestamps": [0, 20], "values": [300.0, 298.0]}
 
 
 # ─── extract_session_info ────────────────────────────────────────────────────

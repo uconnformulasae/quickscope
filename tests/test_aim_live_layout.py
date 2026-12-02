@@ -2,19 +2,15 @@
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "backend"))
-sys.path.insert(0, str(ROOT / "docs" / "protocol" / "captures"))
+from parse_aim_stream import load_stream, parse_frames
+from services.aim_live_layout import decode_live_channels, parse_channel_layout
 
-from parse_aim_stream import load_stream, parse_frames  # noqa: E402
-from services.aim_live_layout import decode_live_channels, parse_channel_layout  # noqa: E402
-
-FIXTURE = ROOT / "docs" / "protocol" / "captures" / "fixtures" / "live_2026_follow_raw.txt"
-FIXTURE_707B = ROOT / "docs" / "protocol" / "captures" / "fixtures" / "live_707b_evo5_follow_raw.txt"
-FIXTURE_IC = ROOT / "docs" / "protocol" / "captures" / "fixtures" / "live_ic_494b_follow_raw.txt"
+FIXTURES = Path(__file__).resolve().parents[1] / "docs" / "protocol" / "captures" / "fixtures"
+FIXTURE = FIXTURES / "live_2026_follow_raw.txt"
+FIXTURE_707B = FIXTURES / "live_707b_evo5_follow_raw.txt"
+FIXTURE_IC = FIXTURES / "live_ic_494b_follow_raw.txt"
 
 
 def _layout_and_live(fixture: Path, live_len: int) -> tuple[list, bytes]:
@@ -40,7 +36,7 @@ def test_live_fixture_decodes_channels_from_layout() -> None:
 
 
 def test_707b_snapshot_recovers_trailing_channels() -> None:
-    """Regression test: the 113-channel EVO5 sends 707 B `Syst` live frames, not
+    """The 113-channel EVO5 sends 707 B `Syst` live frames, not
     691 B. Capping parse_channel_layout() at 691 silently drops any channel
     whose live_offset falls in the tail 16 bytes -- including Pack_Voltage,
     Pack_Current, Min_Cell_Voltage, and BMS_LV_input on this rig.
@@ -56,7 +52,7 @@ def test_707b_snapshot_recovers_trailing_channels() -> None:
     channels_691 = decode_live_channels(live, fields_691)
     channels_707 = decode_live_channels(live, fields_707)
 
-    # The old 691 B cap must not have recovered these tail channels...
+    # A 691 B cap loses these tail channels...
     for name in ("Pack_Voltage", "Pack_Current", "Min_Cell_Voltage", "BMS_LV_input"):
         assert name not in channels_691
     # ...but the 707 B cap (matching services.aim_live.LIVE_FRAME_SIZE_113CH) must.
@@ -70,7 +66,7 @@ def test_707b_snapshot_recovers_trailing_channels() -> None:
 
 
 def test_707b_snapshot_scales_millivolt_channels() -> None:
-    """Regression test: BMS aux / raw-ADC "*_Voltage" f32 channels are sent in
+    """BMS aux / raw-ADC "*_Voltage" f32 channels are sent in
     millivolts, unlike Pack_Voltage/Pack_Current which arrive pre-scaled in
     real V/A off the BMS CAN aggregate. Verified against wiresharklivedata.pcapng:
     Min_Cell_Voltage/BMS_LV_input/BSE_Voltage were displaying raw mV (e.g. 4012,
@@ -95,7 +91,7 @@ def test_707b_snapshot_scales_millivolt_channels() -> None:
 
 
 def test_707b_snapshot_decodes_bool_state_and_fault_channels() -> None:
-    """Regression test: type_code 512/514 channels (state/fault/alarm flags)
+    """Type_code 512/514 channels (state/fault/alarm flags)
     are f32 booleans, not int32 or f64. Two distinct bugs on this rig's 707 B
     frame, both confirmed against wiresharklivedata.pcapng:
 
@@ -131,7 +127,7 @@ def test_707b_snapshot_decodes_bool_state_and_fault_channels() -> None:
 
 
 def test_two_byte_channels_are_half_floats_on_both_cars() -> None:
-    """Regression test: 2-byte type 2/6 channels are IEEE f16, not int16.
+    """2-byte type 2/6 channels are IEEE f16, not int16.
     Read as int16 (x0.0001 for type 6, x0.001 for "*Voltage"), a parked car
     showed -2.4 g lateral / -1.74 g vertical, a 29.2 V External Voltage and a
     20008 C logger. As f16 the IMU reads gravity on Z only."""

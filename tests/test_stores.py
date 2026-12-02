@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 
 import pytest
 
@@ -40,6 +41,33 @@ def test_ids_are_unique_and_order_is_insertion_order():
     assert [s["id"] for s in session_store.list_sessions()] == ids
 
 
+def test_get_or_add_session_adds_once():
+    first, created_first = session_store.get_or_add_session("Run.xrk", source="manual_upload", track_name="A")
+    second, created_second = session_store.get_or_add_session("run.xrk", source="manual_upload", track_name="B")
+
+    assert (created_first, created_second) == (True, False)
+    assert second["id"] == first["id"]
+    assert [s["track_name"] for s in session_store.list_sessions()] == ["A"]
+
+
+def test_get_or_add_session_is_one_step_under_concurrency():
+    barrier = threading.Barrier(8)
+    ids: list[str] = []
+
+    def add():
+        barrier.wait()
+        ids.append(session_store.get_or_add_session("same.xrk", source="manual_upload")[0]["id"])
+
+    threads = [threading.Thread(target=add) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert len(set(ids)) == 1
+    assert len(session_store.list_sessions()) == 1
+
+
 def test_index_survives_reload_from_disk():
     entry = session_store.add_session("run.xrk", source="aim_device", recorded_at="2026-10-05T14:30:00")
     on_disk = json.loads(session_store.SESSIONS_FILE.read_text())
@@ -66,6 +94,11 @@ def test_failed_write_keeps_previous_index_intact(monkeypatch):
 
     assert session_store.SESSIONS_FILE.read_text() == before
     assert [s["filename"] for s in session_store.list_sessions()] == ["keep.xrk"]
+
+
+def test_corrupt_sessions_index_does_not_crash_startup():
+    session_store.SESSIONS_FILE.write_text("{ truncated")
+    assert session_store.list_sessions() == []
 
 
 @pytest.mark.parametrize("name", ["../escape.xrk", "a/../../escape.xrk", "/abs/escape.xrk"])
@@ -223,7 +256,7 @@ def test_update_drops_legacy_keys_already_in_the_file():
 
 @pytest.mark.parametrize("contents", ["", "{not json", "[1, 2]"])
 def test_update_recovers_from_a_corrupt_settings_file(contents):
-    """PUT /api/settings used to 500 on a damaged file; it must recover the
+    """PUT /api/settings must not 500 on a damaged file; it recovers the
     same way load() does: keep the bad file aside and start from defaults."""
     settings_store.SETTINGS_FILE.write_text(contents)
     out = settings_store.update({"aim_device_ip": "3.3.3.3"})

@@ -5,13 +5,9 @@ from __future__ import annotations
 import json
 
 import pytest
-from fastapi.testclient import TestClient
 
-from main import app
 from services import live_channel_cache, live_layout_store
 from services.live_layout_store import LayoutError
-
-client = TestClient(app)
 
 
 def _layout(layout_id: str = "layout-1", **overrides) -> dict:
@@ -143,30 +139,30 @@ def test_record_remembers_units_and_writes_when_they_change():
 # ─── routes ──────────────────────────────────────────────────────────────────
 
 
-def test_layout_routes_roundtrip():
-    assert client.get("/api/live/layouts").json()["layouts"] == []
+def test_layout_routes_roundtrip(api_client):
+    assert api_client.get("/api/live/layouts").json()["layouts"] == []
 
-    res = client.put("/api/live/layouts/layout-1", json=_layout())
+    res = api_client.put("/api/live/layouts/layout-1", json=_layout())
     assert res.status_code == 200
 
-    res = client.put("/api/live/layout-selection", json={"active": {"ev": "layout-1"}, "last_used": "layout-1"})
+    res = api_client.put("/api/live/layout-selection", json={"active": {"ev": "layout-1"}, "last_used": "layout-1"})
     assert res.json() == {"active": {"ev": "layout-1"}, "pinned": None, "last_used": "layout-1"}
 
-    body = client.get("/api/live/layouts").json()
+    body = api_client.get("/api/live/layouts").json()
     assert [l["id"] for l in body["layouts"]] == ["layout-1"]
     assert body["selection"]["last_used"] == "layout-1"
 
-    assert client.delete("/api/live/layouts/layout-1").status_code == 200
-    assert client.delete("/api/live/layouts/layout-1").status_code == 404
+    assert api_client.delete("/api/live/layouts/layout-1").status_code == 200
+    assert api_client.delete("/api/live/layouts/layout-1").status_code == 404
 
 
-def test_put_layout_route_returns_400_with_reason():
-    res = client.put("/api/live/layouts/builtin-ev", json=_layout("builtin-ev"))
+def test_put_layout_route_returns_400_with_reason(api_client):
+    res = api_client.put("/api/live/layouts/builtin-ev", json=_layout("builtin-ev"))
     assert res.status_code == 400
     assert "Built-in" in res.json()["detail"]
 
 
-def test_channels_route_validates_vehicle():
+def test_channels_route_validates_vehicle(api_client):
     live_channel_cache.record("UConn-IC", "1", {"S8_RPM"})
-    assert client.get("/api/live/channels?vehicle=ic").json()["channels"] == ["S8_RPM"]
-    assert client.get("/api/live/channels?vehicle=hybrid").status_code == 422
+    assert api_client.get("/api/live/channels?vehicle=ic").json()["channels"] == ["S8_RPM"]
+    assert api_client.get("/api/live/channels?vehicle=hybrid").status_code == 422

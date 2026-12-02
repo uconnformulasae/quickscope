@@ -7,13 +7,9 @@ import io
 import json
 
 import pytest
-from fastapi.testclient import TestClient
 
-from main import app
 from routes import analysis
 from services import live_layout_store, session_store, settings_store
-
-client = TestClient(app)
 
 
 # ─── Settings ────────────────────────────────────────────────────────────────
@@ -33,16 +29,16 @@ client = TestClient(app)
         {"aim_wifi_ssid": ["list"]},
     ],
 )
-def test_settings_rejects_invalid_values_and_keeps_the_old_ones(body):
-    before = client.get("/api/settings").json()
-    res = client.put("/api/settings", json=body)
+def test_settings_rejects_invalid_values_and_keeps_the_old_ones(api_client, body):
+    before = api_client.get("/api/settings").json()
+    res = api_client.put("/api/settings", json=body)
     assert res.status_code == 400
     assert isinstance(res.json()["detail"], str)
-    assert client.get("/api/settings").json() == before
+    assert api_client.get("/api/settings").json() == before
 
 
-def test_settings_normalises_valid_values():
-    res = client.put(
+def test_settings_normalises_valid_values(api_client):
+    res = api_client.put(
         "/api/settings",
         json={"aim_device_ip": " 192.168.4.1 ", "aim_device_port": "2001", "aim_wifi_ssid": " Car\nNet "},
     )
@@ -50,8 +46,8 @@ def test_settings_normalises_valid_values():
     assert res.json() == {"aim_device_ip": "192.168.4.1", "aim_device_port": 2001, "aim_wifi_ssid": "CarNet"}
 
 
-def test_settings_unknown_keys_are_still_ignored_not_rejected():
-    res = client.put("/api/settings", json={"railway_url": "x", "aim_device_port": 2000})
+def test_settings_unknown_keys_are_still_ignored_not_rejected(api_client):
+    res = api_client.put("/api/settings", json={"railway_url": "x", "aim_device_port": 2000})
     assert res.status_code == 200
     assert "railway_url" not in res.json()
 
@@ -69,18 +65,18 @@ def test_hand_edited_bad_settings_fall_back_to_defaults_per_key():
 # ─── Upload ──────────────────────────────────────────────────────────────────
 
 
-def test_upload_over_the_size_limit_is_rejected_and_nothing_is_left_on_disk(monkeypatch):
+def test_upload_over_the_size_limit_is_rejected_and_nothing_is_left_on_disk(api_client, monkeypatch):
     monkeypatch.setattr(analysis, "MAX_UPLOAD_BYTES", 1024)
-    res = client.post("/api/upload", files={"file": ("big.xrk", b"\0" * 4096, "application/octet-stream")})
+    res = api_client.post("/api/upload", files={"file": ("big.xrk", b"\0" * 4096, "application/octet-stream")})
     assert res.status_code == 413
     assert not any(session_store.SESSIONS_DIR.iterdir())
 
 
-def test_upload_log_records_a_cleaned_bounded_filename():
+def test_upload_log_records_a_cleaned_bounded_filename(api_client):
     raw = "evil\n\x1b[31m" + "x" * 1000 + ".exe"
-    res = client.post("/api/upload", files={"file": (raw, b"data", "application/octet-stream")})
+    res = api_client.post("/api/upload", files={"file": (raw, b"data", "application/octet-stream")})
     assert res.status_code == 400
-    logged = client.get("/api/uploads/log").json()["entries"][0]["filename"]
+    logged = api_client.get("/api/uploads/log").json()["entries"][0]["filename"]
     assert "\n" not in logged and "\x1b" not in logged
     assert len(logged) <= 255
 
@@ -95,30 +91,30 @@ def _make_session(name="run1.xrk"):
 
 
 @pytest.mark.parametrize("bad", ["", "   ", "..", ".hidden", "\x00\x01"])
-def test_rename_rejects_unusable_names(bad):
+def test_rename_rejects_unusable_names(api_client, bad):
     entry = _make_session()
-    res = client.post(f"/api/sessions/{entry['id']}/rename", json={"filename": bad})
+    res = api_client.post(f"/api/sessions/{entry['id']}/rename", json={"filename": bad})
     assert res.status_code == 400
     assert session_store.get_session(entry["id"])["filename"] == "run1.xrk"
 
 
-def test_rename_rejects_non_string_filename():
+def test_rename_rejects_non_string_filename(api_client):
     entry = _make_session()
-    res = client.post(f"/api/sessions/{entry['id']}/rename", json={"filename": 5})
+    res = api_client.post(f"/api/sessions/{entry['id']}/rename", json={"filename": 5})
     assert res.status_code == 422
 
 
-def test_rename_traversal_and_reserved_names_stay_inside_sessions_dir():
+def test_rename_traversal_and_reserved_names_stay_inside_sessions_dir(api_client):
     entry = _make_session()
-    res = client.post(f"/api/sessions/{entry['id']}/rename", json={"filename": "../../CON"})
+    res = api_client.post(f"/api/sessions/{entry['id']}/rename", json={"filename": "../../CON"})
     assert res.status_code == 200
     assert res.json()["filename"] == "_CON.xrk"
     assert (session_store.SESSIONS_DIR / "_CON.xrk").is_file()
 
 
-def test_rename_rejects_absurdly_long_input():
+def test_rename_rejects_absurdly_long_input(api_client):
     entry = _make_session()
-    res = client.post(f"/api/sessions/{entry['id']}/rename", json={"filename": "x" * 10_000})
+    res = api_client.post(f"/api/sessions/{entry['id']}/rename", json={"filename": "x" * 10_000})
     assert res.status_code == 400
 
 
@@ -158,32 +154,32 @@ def _export_rows(res):
     return list(csv.reader(io.StringIO(res.text)))
 
 
-def test_export_neutralises_formula_channel_names(loaded_formula_session):
-    res = client.get("/api/export", params={"channels": f"{loaded_formula_session},RPM"})
+def test_export_neutralises_formula_channel_names(api_client, loaded_formula_session):
+    res = api_client.get("/api/export", params={"channels": f"{loaded_formula_session},RPM"})
     header = _export_rows(res)[0]
     assert header[0] == "Time (s)"
     assert all(not cell.startswith(("=", "+", "-", "@")) for cell in header)
     assert header[1] == "'=HYPERLINK(\"http://evil\") (@cmd)"
 
 
-def test_export_cleans_units_from_the_convert_param(loaded_formula_session):
+def test_export_cleans_units_from_the_convert_param(api_client, loaded_formula_session):
     convert = json.dumps({"RPM": {"unit": "=1+1\n" + "x" * 100, "scale": 2, "offset": 0}})
-    header = _export_rows(client.get("/api/export", params={"channels": "RPM", "convert": convert}))[0]
+    header = _export_rows(api_client.get("/api/export", params={"channels": "RPM", "convert": convert}))[0]
     assert "\n" not in header[1]
     assert header[1].startswith("RPM (=1+1")  # mid-cell '=' is inert
     assert len(header[1]) <= len("RPM ()") + 32
 
 
 @pytest.mark.parametrize("scale", ["NaN", "Infinity", "-Infinity"])
-def test_export_rejects_non_finite_conversions(loaded_formula_session, scale):
+def test_export_rejects_non_finite_conversions(api_client, loaded_formula_session, scale):
     convert = '{"RPM": {"unit": "x", "scale": %s}}' % scale
-    res = client.get("/api/export", params={"channels": "RPM", "convert": convert})
+    res = api_client.get("/api/export", params={"channels": "RPM", "convert": convert})
     assert res.status_code == 400
 
 
-def test_export_numeric_cells_are_not_prefixed(loaded_formula_session):
+def test_export_numeric_cells_are_not_prefixed(api_client, loaded_formula_session):
     convert = json.dumps({"RPM": {"unit": "x", "scale": -1, "offset": 0}})
-    rows = _export_rows(client.get("/api/export", params={"channels": "RPM", "convert": convert}))
+    rows = _export_rows(api_client.get("/api/export", params={"channels": "RPM", "convert": convert}))
     assert rows[1][1] == "-1.00000"
 
 
@@ -191,21 +187,21 @@ def test_export_numeric_cells_are_not_prefixed(loaded_formula_session):
 
 
 @pytest.mark.parametrize(
-    "channels",
+    ("channels", "status"),
     [
-        [],
-        {"RPM": [1, 2, 3]},
-        {"RPM": {"timestamps": [0, 1]}},
-        {"RPM": {"timestamps": [0, 1], "values": [1]}},
+        ([], 422),  # not an object: request validation
+        ({"RPM": [1, 2, 3]}, 400),
+        ({"RPM": {"timestamps": [0, 1]}}, 400),
+        ({"RPM": {"timestamps": [0, 1], "values": [1]}}, 400),
     ],
 )
-def test_derived_rejects_malformed_channel_payloads(channels):
-    res = client.post("/api/derived/evaluate", json={"expression": "result = None", "channels": channels})
-    assert res.status_code in (400, 422)
+def test_derived_rejects_malformed_channel_payloads(api_client, channels, status):
+    res = api_client.post("/api/derived/evaluate", json={"expression": "result = None", "channels": channels})
+    assert res.status_code == status
 
 
-def test_derived_skips_non_numeric_result_timestamps_instead_of_500():
-    res = client.post(
+def test_derived_skips_non_numeric_result_timestamps_instead_of_500(api_client):
+    res = api_client.post(
         "/api/derived/evaluate",
         json={
             "expression": "result = {'timestamps': ['a', 1, None], 'values': [1, 2, 3]}",
@@ -217,8 +213,8 @@ def test_derived_skips_non_numeric_result_timestamps_instead_of_500():
 
 
 @pytest.mark.parametrize("bad_result", ["5", "'abc'", "None"])
-def test_derived_rejects_scalar_result_arrays_instead_of_500(bad_result):
-    res = client.post(
+def test_derived_rejects_scalar_result_arrays_instead_of_500(api_client, bad_result):
+    res = api_client.post(
         "/api/derived/evaluate",
         json={"expression": f"result = {{'timestamps': {bad_result}, 'values': [1]}}", "channels": {}},
     )
@@ -233,29 +229,29 @@ def _layout(layout_id="layout-1234abcd", **overrides):
 
 
 @pytest.mark.parametrize("bad_id", ["a b", "<img>", "x" * 65, "id%0A"])
-def test_layout_put_rejects_bad_ids(bad_id):
-    res = client.put(f"/api/live/layouts/{bad_id}", json=_layout(bad_id))
+def test_layout_put_rejects_bad_ids(api_client, bad_id):
+    res = api_client.put(f"/api/live/layouts/{bad_id}", json=_layout(bad_id))
     assert res.status_code == 400
     assert live_layout_store.load()["layouts"] == []
 
 
-def test_layout_name_is_cleaned_and_bounded():
-    res = client.put("/api/live/layouts/layout-1", json=_layout("layout-1", name=" Pit\x00 wall\n "))
+def test_layout_name_is_cleaned_and_bounded(api_client):
+    res = api_client.put("/api/live/layouts/layout-1", json=_layout("layout-1", name=" Pit\x00 wall\n "))
     assert res.status_code == 200
     assert res.json()["name"] == "Pit wall"
 
-    res = client.put("/api/live/layouts/layout-2", json=_layout("layout-2", name="x" * 500))
+    res = api_client.put("/api/live/layouts/layout-2", json=_layout("layout-2", name="x" * 500))
     assert res.status_code == 400
 
 
-def test_layout_name_that_is_only_control_characters_is_rejected():
-    res = client.put("/api/live/layouts/layout-1", json=_layout("layout-1", name="\x00\n\t"))
+def test_layout_name_that_is_only_control_characters_is_rejected(api_client):
+    res = api_client.put("/api/live/layouts/layout-1", json=_layout("layout-1", name="\x00\n\t"))
     assert res.status_code == 400
 
 
-def test_layout_selection_ignores_invalid_ids():
-    client.put("/api/live/layout-selection", json={"pinned": "layout-1"})
-    sel = client.put(
+def test_layout_selection_ignores_invalid_ids(api_client):
+    api_client.put("/api/live/layout-selection", json={"pinned": "layout-1"})
+    sel = api_client.put(
         "/api/live/layout-selection",
         json={"active": {"ev": "../evil", "ic": "layout-2"}, "pinned": "x" * 500, "last_used": "layout-3"},
     ).json()

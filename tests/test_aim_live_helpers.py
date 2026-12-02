@@ -34,11 +34,6 @@ from services.aim_protocol import (
 )
 
 
-@pytest.fixture(autouse=True)
-def _no_cached_device(monkeypatch):
-    monkeypatch.setattr(aim_device_cache, "_cached", None)
-
-
 # ── user_visible_error ─────────────────────────────────────────────────────
 
 
@@ -217,9 +212,48 @@ def test_parse_live_snapshot_header_without_layout():
     assert snap.subsystem == "Syst"
     assert snap.timestamp_ms == 123456
     assert snap.channels == {}
+    assert snap.raw == payload
     assert base64.b64decode(snap.raw_b64) == payload
 
 
 def test_parse_live_snapshot_rejects_short_payload():
     with pytest.raises(ValueError, match="too short"):
         parse_live_snapshot(b"\x00" * 11)
+
+
+def test_download_handshake_frames_match_the_race_studio_capture():
+    """The download path builds its hello/ack from the live client's payloads;
+    the device drops anything that isn't byte-for-byte what RS3 sends."""
+    from services.aim_connector import _ACK, _HANDSHAKE
+
+    assert _HANDSHAKE.hex() == "3c685354435008000000003e00000000060800003c535443500e003e"
+    assert _ACK.hex() == "3c685354435004000000003e000000003c5354435000003e"
+
+
+@pytest.mark.parametrize(
+    "noise",
+    [b"garbage", b"<x<y<", b"<h bad header....", b"\x00" * 30 + b"<", b"<<<<hh<"],
+)
+def test_resync_lands_where_dropping_one_byte_at_a_time_would(noise):
+    """Every reader skips noise with the same helper; it must reach the frame
+    a byte-at-a-time scan would reach."""
+    from services.aim_protocol import decode_frame, encode_frame, resync_offset
+
+    frame = encode_frame(b"STCP", b"\x01\x02\x03\x04")
+    buf, pos = noise + frame + b"tail", 0
+    for _ in range(len(buf)):
+        try:
+            decoded, consumed = decode_frame(buf, pos)
+            break
+        except ValueError:
+            pos = resync_offset(buf, pos)
+    assert decoded is not None and decoded.payload == b"\x01\x02\x03\x04"
+    assert pos == len(noise) and consumed == len(frame)
+
+
+def test_resync_keeps_a_possible_split_header_and_drops_plain_noise():
+    from services.aim_protocol import resync_offset
+
+    assert resync_offset(b"noise", 0) == 5          # nothing to keep
+    assert resync_offset(b"noise<", 0) == 5         # "<" may be half of "<h"
+    assert resync_offset(b"xx<hSTCP", 0) == 2       # next candidate frame
