@@ -66,6 +66,20 @@ def test_keepalive_sends_periodically_and_refreshes_cache() -> None:
     asyncio.run(body())
 
 
+def test_keepalive_ignores_replies_from_other_hosts():
+    from services.aim_device_cache import get_cached
+    from services.aim_keepalive import AimKeepalive
+
+    reply = b"\xec\x00\x00\x00" + b"\x00" * 120 + b"AiM-EVO5-00740-UConn-EV" + b"\x00" * 97
+    keepalive = AimKeepalive("10.0.0.1")
+
+    keepalive._on_reply(reply, "10.0.0.66")
+    assert get_cached() is None and keepalive.reply_count == 0
+
+    keepalive._on_reply(reply, "10.0.0.1")
+    assert get_cached().ip == "10.0.0.1" and keepalive.reply_count == 1
+
+
 def test_keepalive_falls_back_to_ephemeral_port_when_preferred_is_taken() -> None:
     async def body() -> None:
         device, device_transport, device_port = await _start_fake_device()

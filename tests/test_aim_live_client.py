@@ -459,3 +459,21 @@ def test_fetch_session_list_requires_handshake():
             await AimLiveClient(host="127.0.0.1").fetch_session_list()
 
     run(scenario())
+
+
+def test_client_is_not_connected_once_the_device_closes_its_end():
+    """``writer.is_closing()`` stays False after a peer close; the reader knows."""
+    from services.aim_live import AimLiveClient
+
+    class _Writer:
+        def is_closing(self):
+            return False
+
+    async def scenario():
+        c = AimLiveClient(host="10.0.0.1")
+        c._reader, c._writer = asyncio.StreamReader(), _Writer()
+        open_link = c.connected
+        c._reader.feed_eof()
+        return open_link, c.connected
+
+    assert asyncio.run(scenario()) == (True, False)

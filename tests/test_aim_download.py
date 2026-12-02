@@ -55,6 +55,8 @@ class _RecordingSocket:
             return header + payload + trailer
         self.timeouts_before_data += 1
         raise TimeoutError("timed out")
+
+
 def test_replayed_blocks_after_resume_do_not_shift_or_corrupt_the_file():
     """QS_Pull_242.pcapng: a mid-batch ACK made the device replay from an
     earlier offset. Replays must overwrite the same bytes, not append."""
@@ -81,6 +83,19 @@ def test_reassembler_tracks_gaps_and_contiguous_prefix():
     r.feed(100, b"b" * 100)
     assert len(r) == 300
     assert r.is_complete(300)
+
+
+def test_reassembler_ignores_a_block_far_beyond_the_file():
+    """One corrupt offset near 4 GB must not allocate ~4 GB of padding."""
+    from services.aim_connector import _IncrementalReassembler
+
+    r = _IncrementalReassembler(total_size=1000)
+    r.feed(0, b"a" * 500)
+    r.feed(0xFFFF_0000, b"b" * 500)
+    r.feed(500, b"c" * 500)
+
+    assert r.rejected == 1
+    assert len(r.file_data) == 1000 and r.is_complete(1000)
 
 
 def test_make_download_progress_ack_encodes_byte_count():
@@ -177,6 +192,8 @@ def test_prompt_next_batch_skips_ack_once_file_complete():
 
     assert (acked, sent) == (_BATCH_PAYLOAD_BYTES, 0)
     assert sock.sent == []
+
+
 def test_receive_file_data_short_pause_sends_no_mid_batch_ack(tmp_path, monkeypatch):
     """A pause shorter than _STALL_RESUME_S (normal after WiFi loss) must not
     ACK -- that is what corrupted QS_Pull_242."""
@@ -227,6 +244,31 @@ def test_receive_file_data_multi_batch_with_replay_yields_exact_file():
     assert result == file
     acks = [_ack_payload_bytes(item) for item in sock.sent]
     assert acks and acks[0] == 600
+
+
+def test_failed_download_trace_still_describes_the_stream_without_keeping_it(tmp_path):
+    """The trace summarises the stream (size, frame mix, last bytes) from
+    running counters rather than a copy of it."""
+    import json
+
+    from services.aim_connector import AimFileReceiver, BufferedSink
+    from services.aim_download_trace import AimDownloadTrace
+    from services.aim_protocol import encode_frame
+
+    block = encode_frame(b"STCP", (0).to_bytes(4, "little") + b"d" * 300)
+    trace = AimDownloadTrace("a_0001.xrz", 1000)
+    receiver = AimFileReceiver(1000, BufferedSink(), trace)
+    receiver.feed(block[:100])
+    receiver.feed(block[100:])
+
+    with pytest.raises(RuntimeError, match="Incomplete download"):
+        receiver.result()
+    trace.close(status="error")
+    events = [json.loads(line) for line in trace.path.read_text().splitlines()]
+    summary = next(e for e in events if e["event"] == "stream_analysis")
+    assert summary["raw_bytes"] == len(block)
+    assert summary["frame_counts"] == {"STCP:304": 1}
+    assert summary["tail_hex"] == block[-256:].hex()
 
 
 def _stcp_4byte_values(stream: bytes) -> list[int]:

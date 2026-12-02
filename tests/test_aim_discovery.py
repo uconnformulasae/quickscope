@@ -273,3 +273,13 @@ def test_probe_round_trip_over_a_real_socket(monkeypatch):
         assert time.monotonic() - started < 0.6
     finally:
         server.close()
+
+
+def test_one_rule_decides_which_host_to_dial(monkeypatch):
+    from services import aim_device_cache
+    from services.aim_discovery import resolve_device_host
+
+    assert resolve_device_host() == "10.0.0.1"                 # Settings default
+    aim_device_cache.record_from_parsed({"ip": "10.0.0.7"})
+    assert resolve_device_host() == "10.0.0.7"                 # last seen wins
+    assert resolve_device_host("192.168.4.1") == "192.168.4.1"  # explicit wins

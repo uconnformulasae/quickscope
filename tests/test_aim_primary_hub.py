@@ -116,6 +116,32 @@ def test_ensure_primary_closes_client_when_connect_fails(fake_client):
     assert hub.primary_connected is False
 
 
+def test_hub_drops_the_primary_after_a_failed_session_list():
+    from services.aim_primary_hub import AimPrimaryHub
+
+    class _Client:
+        connected = True
+        handshake_done = True
+        host = "10.0.0.1"
+        port = 2000
+        closed = False
+
+        async def fetch_session_list(self):
+            raise ConnectionError("AiM device closed the connection")
+
+        async def close(self):
+            self.closed = True
+
+    async def scenario():
+        hub, dead = AimPrimaryHub(), _Client()
+        hub._client = dead
+        with pytest.raises(ConnectionError):
+            await hub.list_sessions("10.0.0.1")
+        return hub.primary_connected, dead.closed
+
+    assert asyncio.run(scenario()) == (False, True)
+
+
 # ── list / live / download exclusion ───────────────────────────────────────
 
 

@@ -86,6 +86,64 @@ def test_aim_sessions_returns_error_on_connection_failure(api_client, monkeypatc
     assert log[0]["status"] == "list_failed"
 
 
+@pytest.mark.parametrize(
+    ("exc", "expected"),
+    [
+        (TimeoutError(), "did not answer in time"),
+        (OSError("No route to host"), "Could not connect"),
+        (RuntimeError("live handshake must complete before session list"), "Could not connect"),
+    ],
+)
+def test_aim_list_failures_are_reported_not_500(api_client, monkeypatch, exc, expected):
+    class _Hub:
+        async def list_sessions(self, host=None):  # noqa: ANN001
+            raise exc
+
+    monkeypatch.setattr("routes.sessions.aim_connector.discover_device", lambda: None)
+    monkeypatch.setattr("routes.sessions.get_aim_primary_hub", lambda: _Hub())
+
+    res = api_client.get("/api/aim/sessions")
+
+    assert res.status_code == 200
+    assert res.json()["ok"] is False and expected in res.json()["error"]
+
+
+def test_aim_list_while_live_says_live_is_active_not_check_wifi(api_client, monkeypatch):
+    from services.aim_primary_hub import AimLiveActiveError
+
+    class _Hub:
+        async def list_sessions(self, host=None):  # noqa: ANN001
+            raise AimLiveActiveError("Cannot list AiM sessions while live view is active.")
+
+    monkeypatch.setattr("routes.sessions.aim_connector.discover_device", lambda: None)
+    monkeypatch.setattr("routes.sessions.get_aim_primary_hub", lambda: _Hub())
+
+    error = api_client.get("/api/aim/sessions").json()["error"]
+
+    assert "live view is active" in error and "WiFi" not in error
+
+
+def test_aim_list_skips_udp_discovery_when_the_device_is_already_known(api_client, monkeypatch):
+    from services import aim_device_cache
+
+    class _Hub:
+        primary_connected = True
+
+        async def list_sessions(self, host=None):  # noqa: ANN001
+            self.host = host
+            return []
+
+    hub = _Hub()
+    probes = []
+    monkeypatch.setattr("routes.sessions.aim_connector.discover_device", lambda: probes.append(1))
+    monkeypatch.setattr("routes.sessions.get_aim_primary_hub", lambda: hub)
+    aim_device_cache.record_from_parsed({"ip": "10.0.0.7", "model": "EVO5"})
+    assert api_client.get("/api/aim/sessions").json()["ok"] is True
+    assert api_client.get("/api/aim/status").json()["device"]["ip"] == "10.0.0.7"
+
+    assert probes == [] and hub.host == "10.0.0.7"
+
+
 def test_aim_pull_downloads_indexes_and_logs(
     api_client, monkeypatch: pytest.MonkeyPatch, fake_keepalive
 ):
