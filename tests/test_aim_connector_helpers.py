@@ -14,11 +14,11 @@ from services import aim_connector, aim_device_cache, settings_store
 from services.aim_connector import (
     _ACK,
     _HANDSHAKE,
-    _build_download_request,
     _extract_session_csv,
     _is_stcp_file_payload,
     _open_device_socket,
     _send_and_await_frame,
+    build_download_request,
     discover_device,
     download_aim_session,
     parse_aim_session_csv_rows,
@@ -241,7 +241,7 @@ def test_parse_session_csv_rows_maps_fields_and_skips_bad_rows():
 
 
 def test_build_download_request_is_valid_stnc_frame_with_path():
-    request = _build_download_request("1:/mem/a_0242.xrz")
+    request = build_download_request("a_0242.xrz")
 
     frame, consumed = decode_frame(request)
     assert consumed == len(request)
@@ -254,7 +254,7 @@ def test_build_download_request_is_valid_stnc_frame_with_path():
 
 
 def test_build_download_request_truncates_long_paths_to_32_bytes():
-    frame, _ = decode_frame(_build_download_request("1:/mem/" + "x" * 64))
+    frame, _ = decode_frame(build_download_request("x" * 64))
 
     assert frame.payload[0x20:0x40] == (b"1:/mem/" + b"x" * 64)[:32]
 

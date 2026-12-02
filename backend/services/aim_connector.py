@@ -31,10 +31,12 @@ from services.aim_discovery import (
 from services.aim_device_cache import record_tcp_device
 from services.aim_download_trace import STREAM_TAIL_BYTES, AimDownloadTrace
 from services.aim_live import (
+    _STNC_FILE_REQUEST,
     STCP_4BYTE_ACK,
     STCP_CONTROL_OPS,
     STCP_HELLO,
     STCP_OPCODE_OFFSET,
+    _stnc_payload,
     decode_frame,
     encode_frame,
     resync_offset,
@@ -185,23 +187,6 @@ def parse_aim_session_csv_rows(csv_text: str) -> list[dict]:
         except (ValueError, KeyError):
             continue
     return sessions
-
-
-def _build_download_request(filepath: str) -> bytes:
-    """Build a STNC file request for the given device path."""
-    path_bytes = filepath.encode("ascii")[:32].ljust(32, b"\x00")
-
-    payload = bytearray(64)
-    payload[8] = 0x02
-    payload[10] = 0x04
-    payload[0x18] = 0x41  # 'A' marker
-    payload[0x20:0x20 + 32] = path_bytes
-
-    header = b"<hSTNC" + struct.pack("<I", 0x40) + b"\x00>"
-    checksum = sum(payload) & 0xFFFF
-    trailer = b"<STNC" + struct.pack("<H", checksum) + b">"
-
-    return header + bytes(payload) + trailer
 
 
 def _is_stcp_file_payload(payload: bytes) -> bool:
@@ -634,7 +619,9 @@ def device_file_path(filename: str) -> str:
 
 def build_download_request(filename: str) -> bytes:
     """STNC ``0x00040002`` file request (RS3_PULL_241/242: sent as-is on the list TCP)."""
-    return _build_download_request(device_file_path(filename))
+    payload = bytearray(_stnc_payload(_STNC_FILE_REQUEST))
+    payload[0x20:0x40] = device_file_path(filename).encode("ascii")[:32].ljust(32, b"\x00")
+    return encode_frame(b"STNC", bytes(payload))
 
 
 def file_size_from_info_payload(payload: bytes) -> int:
@@ -718,7 +705,7 @@ def download_aim_session(
         trace.log("handshake_ok")
 
         # Step 2: File request
-        request = _build_download_request(filepath)
+        request = build_download_request(filename)
         s.sendall(request)
         trace.log("file_request_sent", request_bytes=len(request))
 
