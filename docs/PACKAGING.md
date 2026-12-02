@@ -163,7 +163,3 @@ Usually a missing hidden-import — add it to `backend/quickscope-backend.spec`.
 **"damaged and can't be opened" on Mac** — build is unsigned and downloaded
 via browser (quarantine flag set). Fix: `xattr -d com.apple.quarantine
 /Applications/QuickScope.app`. The permanent fix is notarization (above).
-
-**"Bundle too large"** — pandas alone is ~80MB. Drop it by inlining the
-couple of `df.to_pandas()` calls in `backend/state.py` with direct PyArrow
-access. Deferred to a future change.
