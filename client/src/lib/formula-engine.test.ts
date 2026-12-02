@@ -260,6 +260,14 @@ describe('bracket-quoted channel names', () => {
     expect(formatChannelRef('sqrt')).toBe('[sqrt]');
     expect(formatChannelRef('1abc')).toBe('[1abc]');
   });
+
+  it('does not take names on Object.prototype for functions', () => {
+    for (const name of ['constructor', '__proto__']) {
+      expect(evaluateFormula(`${name}(A)`, channels)).toBe(`Unknown function: '${name}'`);
+      expect(checkFormula(`${name}(A)`, () => true)?.message).toBe(`Unknown function '${name}'`);
+      expect(formatChannelRef(name)).toBe(name);
+    }
+  });
 });
 
 describe('checkFormula (friendly diagnostics)', () => {

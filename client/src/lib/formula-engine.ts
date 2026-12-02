@@ -544,7 +544,7 @@ function evalNode(node: ASTNode, channels: ChannelMap): EvalResult {
       }
 
       // Single-arg math functions
-      const mathFn = MATH_FUNCS[name];
+      const mathFn = Object.hasOwn(MATH_FUNCS, name) ? MATH_FUNCS[name] : undefined;
       if (mathFn) {
         if (node.args.length !== 1) throw new Error(`${name}() takes 1 argument`);
         const arg = evalNode(node.args[0], channels);
@@ -624,7 +624,7 @@ const PLAIN_IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** How to write a channel code inside a formula: bare when it's a plain
  *  identifier that isn't also a function name, otherwise `[quoted]`. */
 export function formatChannelRef(code: string): string {
-  return PLAIN_IDENT.test(code) && !(code.toLowerCase() in FUNCTION_ARITY) ? code : `[${code}]`;
+  return PLAIN_IDENT.test(code) && !Object.hasOwn(FUNCTION_ARITY, code.toLowerCase()) ? code : `[${code}]`;
 }
 
 export interface FormulaProblem {
@@ -644,7 +644,7 @@ function checkNode(node: ASTNode, isKnown: (name: string) => boolean): FormulaPr
     case 'binop': return checkNode(node.left, isKnown) ?? checkNode(node.right, isKnown);
     case 'call': {
       const name = node.name.toLowerCase();
-      const arity = FUNCTION_ARITY[name];
+      const arity = Object.hasOwn(FUNCTION_ARITY, name) ? FUNCTION_ARITY[name] : undefined;
       if (arity === undefined) {
         return { message: `Unknown function '${node.name}'`, start: node.start, end: node.start + node.name.length };
       }
