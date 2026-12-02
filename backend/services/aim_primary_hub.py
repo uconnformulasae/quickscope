@@ -32,6 +32,8 @@ _hub: Optional[AimPrimaryHub] = None
 LOCK_WAIT_S = 30.0
 
 _LIVE_BUSY_MSG = "Live view is already open in another window. Close it first."
+_LIST_WHILE_LIVE_MSG = "Cannot list AiM sessions while live view is active. Close live view first."
+_DOWNLOAD_WHILE_LIVE_MSG = "Close live view before downloading logs from the AiM device."
 
 
 class LiveBusyError(ConnectionError):
@@ -114,9 +116,9 @@ class AimPrimaryHub:
         return client
 
     async def list_sessions(self, host: str | None = None) -> list[dict]:
-        self._raise_if_live("Cannot list AiM sessions while live view is active. Close live view first.")
+        self._raise_if_live(_LIST_WHILE_LIVE_MSG)
         async with self._lock:
-            self._raise_if_live("Cannot list AiM sessions while live view is active. Close live view first.")
+            self._raise_if_live(_LIST_WHILE_LIVE_MSG)
             client = await self.ensure_primary(host)
             return await self._fetch_list(client)
 
@@ -161,11 +163,10 @@ class AimPrimaryHub:
         retry the rest over the legacy download TCP; that error is returned in
         ``result.error`` rather than raised. Only ``AimLiveActiveError`` raises.
         """
-        live_msg = "Close live view before downloading logs from the AiM device."
-        self._raise_if_live(live_msg)
+        self._raise_if_live(_DOWNLOAD_WHILE_LIVE_MSG)
         result = PrimaryPullResult(remaining=list(filenames))
         async with self._lock:
-            self._raise_if_live(live_msg)
+            self._raise_if_live(_DOWNLOAD_WHILE_LIVE_MSG)
             try:
                 client = await self.ensure_primary(host)
                 sessions = self._cached_list(client)
@@ -238,7 +239,7 @@ class AimPrimaryHub:
 
     async def release_for_download(self) -> None:
         """Close primary TCP so the legacy ``download_aim_session`` can open its own socket."""
-        self._raise_if_live("Close live view before downloading logs from the AiM device.")
+        self._raise_if_live(_DOWNLOAD_WHILE_LIVE_MSG)
         async with self._lock:
             await self.close_primary()
             logger.info("AiM primary hub: released primary TCP for file download")
