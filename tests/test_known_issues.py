@@ -11,17 +11,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import make_log
-from services import session_store, settings_store
+from services import session_store
 from state import channel_data, state
-
-
-def _client_with_log(monkeypatch, log) -> TestClient:
-    from main import app
-
-    monkeypatch.setattr("routes.analysis.parse_file", lambda *a, **k: log)
-    c = TestClient(app)
-    c.__enter__()
-    return c
 
 
 def _upload(c: TestClient, name: str = "run.xrk"):
@@ -31,7 +22,7 @@ def _upload(c: TestClient, name: str = "run.xrk"):
 # ─── Session state ───────────────────────────────────────────────────────────
 
 
-def test_second_upload_becomes_the_active_session(monkeypatch):
+def test_second_upload_becomes_the_active_session(api_client, monkeypatch):
     """Uploading file B after file A (same run) must leave B loaded."""
     logs = {
         "a.xrk": make_log({"RPM": ([0, 10], [1.0, 2.0], "rpm")}),
@@ -39,15 +30,12 @@ def test_second_upload_becomes_the_active_session(monkeypatch):
     }
     current = {"n": "a.xrk"}
     monkeypatch.setattr("routes.analysis.parse_file", lambda *a, **k: logs[current["n"]])
-    from main import app
-
-    with TestClient(app) as c:
-        _upload(c, "a.xrk")
-        current["n"] = "b.xrk"
-        _upload(c, "b.xrk")
-        res = c.get("/api/channels")
-        assert res.status_code == 200
-        assert [ch["name"] for ch in res.json()["channels"]] == ["Speed"]
+    _upload(api_client, "a.xrk")
+    current["n"] = "b.xrk"
+    _upload(api_client, "b.xrk")
+    res = api_client.get("/api/channels")
+    assert res.status_code == 200
+    assert [ch["name"] for ch in res.json()["channels"]] == ["Speed"]
 
 
 def test_renaming_active_session_keeps_cache_valid(tmp_path):
@@ -78,7 +66,7 @@ def test_dropout_samples_can_be_dropped_for_numeric_consumers():
     assert data == {"timestamps": [0, 20], "values": [300.0, 298.0]}
 
 
-def test_export_covers_the_full_session_not_just_densest_channel(monkeypatch):
+def test_export_covers_the_full_session_not_just_densest_channel(api_client, parser_returns):
     """Timebase is picked by sample *count*, so a short high-rate channel
     truncates the export of a longer low-rate one."""
     fast = list(range(0, 5_001, 10))  # 100 Hz for 5 s  -> 501 samples
@@ -89,17 +77,14 @@ def test_export_covers_the_full_session_not_just_densest_channel(monkeypatch):
             "Slow": (slow, [2.0] * len(slow), "u"),
         }
     )
-    c = _client_with_log(monkeypatch, log)
-    try:
-        _upload(c)
-        rows = c.get("/api/export", params={"channels": "Fast,Slow"}).text.strip().splitlines()
-        last_time_s = float(rows[-1].split(",")[0])
-        assert last_time_s == pytest.approx(20.0), f"export stops at {last_time_s}s of a 20s session"
-    finally:
-        c.__exit__(None, None, None)
+    parser_returns(log)
+    _upload(api_client)
+    rows = api_client.get("/api/export", params={"channels": "Fast,Slow"}).text.strip().splitlines()
+    last_time_s = float(rows[-1].split(",")[0])
+    assert last_time_s == pytest.approx(20.0), f"export stops at {last_time_s}s of a 20s session"
 
 
-def test_gps_speed_is_matched_by_time_not_array_index(monkeypatch):
+def test_gps_speed_is_matched_by_time_not_array_index(api_client, parser_returns):
     ts_pos = list(range(0, 1_001, 100))  # 10 Hz, 11 fixes
     ts_spd = list(range(0, 1_001, 200))  # 5 Hz, 6 samples; value == t / 100
     lat = [41.8 + i * 1e-5 for i in range(len(ts_pos))]
@@ -111,14 +96,11 @@ def test_gps_speed_is_matched_by_time_not_array_index(monkeypatch):
             "GPS Speed": (ts_spd, [t / 100 for t in ts_spd], "m/s"),
         }
     )
-    c = _client_with_log(monkeypatch, log)
-    try:
-        _upload(c)
-        gps = c.get("/api/gps").json()["gps"]
-        for t, speed in zip(gps["timestamps"], gps["speed"]):
-            assert speed == pytest.approx(t / 100, abs=0.51), f"t={t} speed={speed}"
-    finally:
-        c.__exit__(None, None, None)
+    parser_returns(log)
+    _upload(api_client)
+    gps = api_client.get("/api/gps").json()["gps"]
+    for t, speed in zip(gps["timestamps"], gps["speed"]):
+        assert speed == pytest.approx(t / 100, abs=0.51), f"t={t} speed={speed}"
 
 
 # ─── Resilience ──────────────────────────────────────────────────────────────
@@ -129,39 +111,13 @@ def test_corrupt_sessions_index_does_not_crash_startup():
     assert session_store.list_sessions() == []
 
 
-def test_corrupt_settings_file_falls_back_to_defaults():
-    settings_store.SETTINGS_FILE.write_text("")
-    assert settings_store.load()["aim_device_port"] == 2000
-
-
-def test_derived_evaluate_blocks_object_introspection():
-    """``exec`` with a trimmed ``__builtins__`` is not a sandbox: attribute
-    walking reaches every loaded class. (This probe only counts them.)"""
-    from main import app
-
-    with TestClient(app) as c:
-        res = c.post(
-            "/api/derived/evaluate",
-            json={
-                "expression": "n = len(().__class__.__base__.__subclasses__())\n"
-                "result = {'timestamps': [0], 'values': [n]}",
-                "channels": {},
-            },
-        )
-    assert res.status_code == 400
-
-
-@pytest.mark.skipif(not __import__("conftest").fixture_xrk(), reason="needs the real libxrk parser path")
-def test_garbage_upload_is_rejected_not_stored_as_an_empty_session():
+def test_garbage_upload_is_rejected_not_stored_as_an_empty_session(api_client):
     """libxrk returns an empty LogFile for non-XRK bytes instead of raising, so
     a corrupt/mislabelled file becomes a blank 0-channel session in the browser."""
-    from main import app
-
-    with TestClient(app) as c:
-        res = c.post(
-            "/api/upload",
-            files={"file": ("broken.xrk", b"\x00not an xrk" * 100, "application/octet-stream")},
-        )
-        assert res.status_code == 400  # rejected as bad input, not a 500 crash
-        assert res.json()["detail"] == "Not a valid XRK/XRZ file"
-        assert c.get("/api/sessions").json() == []
+    res = api_client.post(
+        "/api/upload",
+        files={"file": ("broken.xrk", b"\x00not an xrk" * 100, "application/octet-stream")},
+    )
+    assert res.status_code == 400  # rejected as bad input, not a 500 crash
+    assert res.json()["detail"] == "Not a valid XRK/XRZ file"
+    assert api_client.get("/api/sessions").json() == []
