@@ -10,10 +10,11 @@ import io
 import struct
 import sys
 import threading
+import time
 
 import pytest
 
-from conftest import make_log
+from conftest import FakePullHub, make_log
 from main import app
 from routes import live as live_route
 from routes import sessions as sessions_route
@@ -60,7 +61,7 @@ def test_pull_target_trusts_the_local_file_when_the_size_is_unknown(tmp_path):
 
 
 def test_failed_download_leaves_the_clashing_local_file_alone(tmp_path, monkeypatch):
-    """It used to be deleted up front as "incomplete", before the download ran."""
+    """A failed download must not delete a local file that shares its name."""
     (tmp_path / "a.xrz").write_bytes(b"old")
 
     def refuse(**_kwargs):
@@ -127,7 +128,7 @@ def _control(sub_cmd: int, op: str, size: int = 0) -> bytes:
 
 def test_session_list_block_offsets_are_not_read_as_text():
     """Each block starts with its u32 offset. 0x4241 is the bytes "AB": left in,
-    they landed in the middle of whichever row crossed the block boundary."""
+    they would land in the middle of whichever row crossed the block boundary."""
     first = b"name,size,date,hour,nlap,veicolo,device\r\na_0001.xrk,1000,19/10/2026,10:0"
     second = b"0:00,3,CT16,EVO5\r\na_0002.xrk,2000,19/10/2026,11:00:00,0,CT16,EVO5\r\n"
     server = (
@@ -363,15 +364,60 @@ def test_muting_the_parser_does_not_swallow_other_threads_output(monkeypatch):
 # ─── Pulls queue instead of sharing progress ─────────────────────────────────
 
 
-def test_pull_lock_is_shared_within_a_loop_and_separate_across_loops():
-    async def pair():
-        return sessions_route._pull_lock(), sessions_route._pull_lock()
+def test_a_second_pull_waits_instead_of_resetting_the_first_pulls_progress(api_client, monkeypatch):
+    class _BlockingHub(FakePullHub):
+        """Holds the first pull mid-file until the test releases it."""
 
-    a1, a2 = asyncio.run(pair())
-    b1, _ = asyncio.run(pair())
+        def __init__(self):
+            super().__init__([{"filename": n, "size": 500} for n in ("a.xrz", "b.xrz")])
+            self.mid_file = threading.Event()
+            self.release = threading.Event()
 
-    assert a1 is a2
-    assert b1 is not a1
+        async def download_sessions(self, filenames, dest_dir_for, **kwargs):
+            if not self.release.is_set():
+                kwargs["on_file_start"](1, filenames[0], 500)
+                kwargs["on_progress"](250, 500)
+                self.mid_file.set()
+                while not self.release.is_set():
+                    await asyncio.sleep(0.01)
+            return await super().download_sessions(filenames, dest_dir_for, **kwargs)
+
+    hub = _BlockingHub()
+    second_pull_found_device = threading.Event()
+    discoveries = []
+
+    def discover():
+        discoveries.append(1)
+        if len(discoveries) == 2:
+            second_pull_found_device.set()
+        return {"ip": "10.0.0.1", "ssid": "AiM-TEST", "device_name": ""}
+
+    monkeypatch.setattr("routes.sessions.aim_connector.discover_device", discover)
+    monkeypatch.setattr("routes.sessions.get_aim_primary_hub", lambda: hub)
+    responses = {}
+
+    def pull(name):
+        responses[name] = api_client.post("/api/aim/pull", json={"filenames": [name]})
+
+    first = threading.Thread(target=pull, args=("a.xrz",))
+    first.start()
+    assert hub.mid_file.wait(5)
+    second = threading.Thread(target=pull, args=("b.xrz",))
+    second.start()
+    assert second_pull_found_device.wait(5)
+    time.sleep(0.1)  # the second pull's next step is the pull lock
+
+    progress = api_client.get("/api/aim/pull/progress").json()
+    hub.release.set()
+    first.join(5)
+    second.join(5)
+
+    assert (progress["file_index"], progress["filename"], progress["bytes_received"]) == (1, "a.xrz", 250)
+    assert [c for c in hub.calls if c.startswith("primary_download")] == [
+        "primary_download:a.xrz",
+        "primary_download:b.xrz",
+    ]
+    assert [responses[n].json()["downloaded"] for n in ("a.xrz", "b.xrz")] == [["a.xrz"], ["b.xrz"]]
 
 
 # ─── Health route ────────────────────────────────────────────────────────────
