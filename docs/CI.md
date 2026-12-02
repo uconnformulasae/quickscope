@@ -89,13 +89,13 @@ npm run check         # TypeScript only
 
 | Layer | Files | What it proves |
 |-------|-------|----------------|
-| Unit | `test_state_helpers`, `test_stores`, `test_lap_detection`, `test_session_cache*`, `test_aim_*` | Pure logic and protocol parsing |
-| API | `test_api.py`, `test_api_workflow.py`, `test_aim_routes.py`, `test_live_ws_*.py` | FastAPI routes and the live WebSocket on synthetic sessions |
+| Unit | `test_state_helpers`, `test_stores`, `test_lap_detection`, `test_session_cache`, `test_aim_*` | Pure logic and protocol parsing |
+| API | `test_api_workflow.py`, `test_origins.py`, `test_aim_routes.py`, `test_live_ws_*.py` | FastAPI routes and the live WebSocket on synthetic sessions |
 | Real session | `test_e2e_real_session.py` | Committed CT16-EV `.xrk` vs Race Studio CSV |
 | Process (`e2e`) | `test_e2e_process.py` | Real backend process + WebSocket |
 | Parser | `test_dll_regression.py`, `test_libxrk_regression.py`, `test_parse_fallback.py` | DLL (`windows` job) / libxrk (`backend` job) |
 | Frontend | `client/src/**/*.test.ts(x)` | Vitest (`frontend` job) |
 
-Skip slow tests while iterating: `pytest -m "not dll and not libxrk and not slow"`.
+Skip the slow layers while iterating: `pytest -m "not dll and not libxrk and not e2e"`.
 
 **macOS desktop:** `desktop-build` passes a single-arch `mac.target` override per job. arm64 builds on `macos-latest`; x64 builds on `macos-15-intel` (native Intel, not cross-compile). **Linux desktop:** x64 and arm64 use `ubuntu-latest` / `ubuntu-24.04-arm`; both need `libasound2t64` (not `libasound2`). **No Windows arm64 build:** PyPI has no `pyarrow` `win_arm64` wheels ([apache/arrow#47195](https://github.com/apache/arrow/issues/47195)), and compiling Arrow C++ in CI is too slow. Windows on ARM runs the `win-x64` installer under built-in x64 emulation. Revisit once official wheels ship.

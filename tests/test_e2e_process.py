@@ -200,7 +200,6 @@ def test_backend_migrates_a_cloud_sync_era_data_dir_on_boot(tmp_path):
         b.stop()
 
 
-@pytest.mark.slow
 def test_live_status_and_websocket_without_a_device(backend):
     """No AiM hardware: the live view must fail fast and visibly, not hang."""
     websockets = pytest.importorskip("websockets.sync.client")
