@@ -130,7 +130,7 @@ def from_gps(
     """
     valid = [
         (t, la, lo) for t, la, lo in zip(timestamps_ms, lats, lons)
-        if la is not None and lo is not None  # dropout
+        if la is not None and lo is not None
         and abs(la) > 0.1 and abs(lo) > 0.1 and math.isfinite(la) and math.isfinite(lo)
     ]
     if len(valid) < 10:

@@ -180,7 +180,7 @@ def rename_session(session_id: str, body: RenameRequest):
             raise HTTPException(500, "Could not rename the session file")
         new_path = str(target)
 
-    # Keep the in-memory caches pointing at the renamed file. rebind_file
+    # Keep the parsed-log cache pointing at the renamed file. rebind_file
     # re-fingerprints the new path so the next load is still a cache hit; the
     # active session's filename is read back from this entry.
     if new_path:
