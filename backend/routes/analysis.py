@@ -21,7 +21,7 @@ from services import session_store, lap_detection, upload_log, gps_preview, deri
 from services.csv_export import parse_export_query, streaming_csv_response
 from services.session_cache import session_cache
 from state import (
-    state, logger, CHART_COLORS,
+    state, logger,
     parse_file, extract_session_info, parse_recorded_at,
     channel_meta, channel_data, channel_arrays, gps_channel_names, interpolate,
 )
@@ -218,18 +218,7 @@ def _log_for(session_id: str | None):
 
 @router.get("/channels")
 def get_channels(session_id: str | None = Query(None)):
-    log = _log_for(session_id)
-    channels = []
-    for i, (name, table) in enumerate(sorted(log.channels.items())):
-        cm = channel_meta(name, table)
-        channels.append({
-            "name": name,
-            "units": cm["units"],
-            "sampleCount": table.num_rows,
-            "color": CHART_COLORS[i % len(CHART_COLORS)],
-            "index": i,
-        })
-    return {"channels": channels}
+    return {"channels": extract_session_info(_log_for(session_id))["channels"]}
 
 
 @router.get("/data")
