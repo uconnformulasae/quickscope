@@ -47,7 +47,7 @@ QuickScope.app / QuickScope.exe
      Windows:  %APPDATA%/QuickScope/data/
 ```
 
-The Electron main process (`electron/main.js`) picks a free port, starts the
+The Electron main process (`electron/main.cjs`) picks a free port, starts the
 backend with `QUICKSCOPE_DATA_DIR` and `QUICKSCOPE_PORT` env vars, waits for
 `/api/health` to answer as QuickScope, then loads the built Vite bundle in a `BrowserWindow`.
 A preload script injects `window.__QUICKSCOPE_BACKEND__` so the renderer's
@@ -133,17 +133,10 @@ In your repo → Settings → Secrets and variables → Actions, add:
 | `APPLE_API_KEY_ISSUER` | Issuer ID from App Store Connect |
 | `APPLE_TEAM_ID` | Your 10-character team ID |
 
-### Enable notarization
+### Notarization
 
-In `package.json`, change `"notarize": false` to:
-
-```json
-"notarize": {
-  "teamId": "YOUR_TEAM_ID"
-}
-```
-
-The next tag push will produce signed + notarized builds. Notarization adds
+When all six secrets are set, the Release workflow signs and notarizes both
+macOS builds; if any is missing it builds them unsigned. Notarization adds
 2–15 minutes to the Mac job — Apple's server scans for malware and returns a
 ticket that electron-builder staples to the DMG.
 

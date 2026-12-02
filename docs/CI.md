@@ -64,15 +64,10 @@ python scripts/extract_aim_streams.py ~/Downloads
 scripts/publish_aim_streams_release.sh
 ```
 
-## Branch protection
+## Required checks (to do)
 
-On `main`, enable required status checks:
-
-- `test / ubuntu`
-- `test / windows`
-- `docker`
-
-Remove legacy names (`test`, `dll-regression`, `libxrk-regression`, `smoke / smoke`, `desktop / *`, etc.) if they are still listed.
+The `main` ruleset has no required status checks, so a red CI run does not block a merge. A repo admin
+should add `backend`, `windows`, `frontend`, `audit` and `docker` as required checks.
 
 ## Local commands
 
@@ -90,16 +85,17 @@ npm run check         # TypeScript only
 | Action | Role |
 |--------|------|
 | [desktop-build](../.github/actions/desktop-build/action.yml) | `electron-builder` after PyInstaller + Vite |
+
 ## Test layers
 
 | Layer | Files | What it proves |
 |-------|-------|----------------|
 | Unit | `test_state_helpers`, `test_stores`, `test_lap_detection`, `test_session_cache*`, `test_aim_*` | Pure logic and protocol parsing |
-| API workflow | `test_api_workflow.py` | FastAPI journey on synthetic session |
+| API | `test_api.py`, `test_api_workflow.py`, `test_aim_routes.py`, `test_live_ws_*.py` | FastAPI routes and the live WebSocket on synthetic sessions |
 | Real session | `test_e2e_real_session.py` | Committed CT16-EV `.xrk` vs Race Studio CSV |
 | Process (`e2e`) | `test_e2e_process.py` | Real backend process + WebSocket |
-| Parser | `test_dll_regression.py`, `test_libxrk_regression.py` | DLL (Windows CI) / libxrk (Ubuntu CI) |
-| Frontend | `client/src/lib/*.test.ts` | Vitest |
+| Parser | `test_dll_regression.py`, `test_libxrk_regression.py`, `test_parse_fallback.py` | DLL (`windows` job) / libxrk (`backend` job) |
+| Frontend | `client/src/**/*.test.ts(x)` | Vitest (`frontend` job) |
 
 Skip slow tests while iterating: `pytest -m "not dll and not libxrk and not slow"`.
 
