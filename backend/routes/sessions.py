@@ -46,32 +46,42 @@ def list_sessions():
     return session_store.list_sessions()
 
 
-@router.post("/sessions/{session_id}/load")
-async def load_session(session_id: str):
+def _session_file(session_id: str) -> tuple[dict, Path]:
+    """A stored session's index entry and its file on disk."""
     entry = session_store.get_session(session_id)
     if not entry:
         raise HTTPException(404, "Session not found")
-
     local_path = session_store.repair_session_path(session_id, entry)
     if local_path is None:
         raise HTTPException(400, "Session file not available locally. Pull it first.")
+    return entry, local_path
 
-    cached = session_cache.get_valid(session_id, local_path)
-    if cached is not None:
-        log, _ = cached
-        session_cache.set_active(session_id)
-        state.filename = entry["filename"]
-    else:
-        try:
-            log = await asyncio.to_thread(
-                parse_file, local_path, PRIORITY_INTERACTIVE,
-            )
-        except Exception:
-            logger.exception("Failed to parse session file")
-            raise HTTPException(500, "Failed to parse session file")
-        session_cache.put(session_id, log, entry["filename"], local_path)
-        session_cache.set_active(session_id)
-        state.filename = entry["filename"]
+
+def parsed_session(session_id: str, parse_file) -> tuple[dict, object]:
+    """A stored session's index entry and parsed log, from the cache or ``parse_file``.
+
+    Blocking, and leaves the active session alone. Each route module passes
+    its own ``parse_file``.
+    """
+    entry, local_path = _session_file(session_id)
+    try:
+        log = session_cache.get_or_load(
+            session_id, local_path, lambda: parse_file(local_path, PRIORITY_INTERACTIVE),
+            filename=entry["filename"],
+        )
+    except Exception:
+        logger.exception("Failed to parse session file")
+        raise HTTPException(500, "Failed to parse session file")
+    return entry, log
+
+
+@router.post("/sessions/{session_id}/load")
+async def load_session(session_id: str):
+    entry, log = await asyncio.to_thread(parsed_session, session_id, parse_file)
+    # Both on the event loop with no await between: two loads at once must
+    # not leave one session active under the other's filename.
+    session_cache.set_active(session_id)
+    state.filename = entry["filename"]
 
     info = await asyncio.to_thread(extract_session_info, log)
     if entry.get("source") == "aim_device" and entry.get("recorded_at"):
@@ -79,41 +89,10 @@ async def load_session(session_id: str):
     return info
 
 
-async def _parsed_log_for_session(session_id: str):
-    """Load a session's parsed log from cache or disk without changing analysis UI state."""
-    entry = session_store.get_session(session_id)
-    if not entry:
-        raise HTTPException(404, "Session not found")
-
-    local_path = session_store.repair_session_path(session_id, entry)
-    if local_path is None:
-        raise HTTPException(400, "Session file not available locally. Pull it first.")
-
-    try:
-        log = await asyncio.to_thread(
-            session_cache.get_or_load,
-            session_id,
-            local_path,
-            lambda: parse_file(local_path, PRIORITY_INTERACTIVE),
-        )
-    except Exception:
-        logger.exception("Failed to parse session file")
-        raise HTTPException(500, "Failed to parse session file")
-
-    return entry, log, local_path
-
-
 @router.get("/sessions/{session_id}/file")
 async def download_session_file(session_id: str):
     """Export session data as an uncompressed ``.xrk`` (decompresses ``.xrz`` on disk)."""
-    entry = session_store.get_session(session_id)
-    if not entry:
-        raise HTTPException(404, "Session not found")
-
-    local_path = session_store.repair_session_path(session_id, entry)
-    if local_path is None:
-        raise HTTPException(400, "Session file not available locally. Pull it first.")
-
+    entry, local_path = _session_file(session_id)
     try:
         payload, download_name = await asyncio.to_thread(
             read_xrk_export_bytes,
@@ -145,7 +124,7 @@ async def export_session_csv(
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
-    entry, log, _local_path = await _parsed_log_for_session(session_id)
+    entry, log = await asyncio.to_thread(parsed_session, session_id, parse_file)
 
     try:
         return await asyncio.to_thread(

@@ -15,10 +15,9 @@ from sanitize import (
     InvalidInput, clean_text, is_finite_number, sanitize_filename,
     validate_channel_payload,
 )
-from parsers.parse_gate import PRIORITY_INTERACTIVE
+from routes.sessions import parsed_session
 from services import session_store, lap_detection, upload_log, gps_preview, derived_eval
 from services.csv_export import parse_export_query, streaming_csv_response
-from services.session_cache import session_cache
 from state import (
     state, logger,
     parse_file, extract_session_info, parse_recorded_at,
@@ -187,19 +186,7 @@ def _log_for(session_id: str | None):
     """
     if not session_id or session_id == state.session_id:
         return _active_log()
-    entry = session_store.get_session(session_id)
-    if not entry:
-        raise HTTPException(404, "Session not found")
-    local_path = session_store.repair_session_path(session_id, entry)
-    if local_path is None:
-        raise HTTPException(400, "Session file not available locally. Pull it first.")
-    try:
-        return session_cache.get_or_load(
-            session_id, local_path, lambda: parse_file(local_path, PRIORITY_INTERACTIVE),
-        )
-    except Exception:
-        logger.exception("Failed to parse session file")
-        raise HTTPException(500, "Failed to parse session file")
+    return parsed_session(session_id, parse_file)[1]
 
 
 @router.get("/channels")

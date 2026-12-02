@@ -143,12 +143,14 @@ class SessionCache:
         session_id: str,
         local_path: Path,
         loader: Callable[[], T],
+        *,
+        filename: str | None = None,
     ) -> T:
         cached = self.get_valid(session_id, local_path)
         if cached is not None:
             return cached[0]  # type: ignore[return-value]
         log = loader()
-        self.put(session_id, log, local_path.name, local_path)
+        self.put(session_id, log, filename or local_path.name, local_path)
         return log
 
     def evict(self, session_id: str) -> None:
