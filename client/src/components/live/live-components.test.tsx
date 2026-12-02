@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
+import '../../test/dom-setup';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { directionLabel, fmt } from './widgets';
 import { LiveDashboard } from './LiveDashboard';
 import { EV_DEFAULT_LAYOUT, IC_DEFAULT_LAYOUT } from './default-layouts';
 import { type LiveLayout } from './layout-schema';
 import { type Snapshot } from './live-channels';
 import { LiveView } from '../LiveView';
-
-afterEach(cleanup);
+import { routeFetch } from '../../test/fetch';
 
 // jsdom has no matchMedia; report a narrow window so LiveDashboard stacks the
 // widgets instead of measuring a react-grid-layout grid.
@@ -20,8 +20,6 @@ beforeEach(() => {
     removeEventListener: () => {},
   }));
 });
-
-afterEach(() => vi.unstubAllGlobals());
 
 function renderDashboard(layout: LiveLayout, latest: Snapshot | null, totalReceived = 1) {
   return render(
@@ -194,12 +192,10 @@ describe('LiveView', () => {
     FakeWebSocket.instances = [];
     vi.stubGlobal('WebSocket', FakeWebSocket);
     // No saved layouts or cached channels: LiveView falls back to the built-ins.
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => ({
-      ok: true,
-      json: async () => (String(url).includes('/layouts')
-        ? { layouts: [], selection: {} }
-        : { vehicle: 'ev', channels: [], units: {} }),
-    })));
+    routeFetch({
+      '/api/live/layouts': () => ({ layouts: [], selection: {} }),
+      '/api/live/channels': () => ({ vehicle: 'ev', channels: [], units: {} }),
+    });
   });
 
   const ws = () => FakeWebSocket.instances[FakeWebSocket.instances.length - 1];

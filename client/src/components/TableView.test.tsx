@@ -1,24 +1,16 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import '../test/dom-setup';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TableView } from './TableView';
 import { AnalysisPanel } from './AnalysisPanel';
-import { makeChannel, makeSamples, makeSession } from '../test-fixtures';
+import { fakeLayout, makeChannel, makeSamples, makeSession } from '../test/fixtures';
 import { createCursorStore } from '../lib/cursorStore';
 
 beforeEach(() => {
-  // jsdom has no layout; give the scroll container a size so the virtualizer renders rows.
-  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(600);
-  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(800);
-  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
-    x: 0, y: 0, top: 0, left: 0, bottom: 600, right: 800, width: 800, height: 600, toJSON: () => ({}),
-  } as DOMRect);
+  // Give the scroll container a size so the virtualizer renders rows.
+  fakeLayout({ width: 800, height: 600 });
   HTMLElement.prototype.scrollTo = () => {};
-});
-
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
 });
 
 function session() {

@@ -22,7 +22,7 @@ describe('binary search', () => {
     }
   });
 
-  it('nearestIndex picks the closer neighbour, the earlier one on a tie, and clamps', () => {
+  it('nearestIndex picks the closer neighbour, the later one on a tie, and clamps', () => {
     expect([-5, 4, 5, 6, 26, 99].map(v => nearestIndex(times, v))).toEqual([0, 0, 1, 1, 4, 4]);
     expect(nearestIndex([], 5)).toBe(0);
   });

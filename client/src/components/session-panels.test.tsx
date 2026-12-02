@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import '../test/dom-setup';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ExportDialog } from './ExportDialog';
 import { ChannelSidebar } from './ChannelSidebar';
-import { makeChannel, makeSamples, makeSession } from '../test-fixtures';
+import { makeChannel, makeSamples, makeSession } from '../test/fixtures';
 import type { DerivedChannel } from '../lib/useXRKStore';
 import { PreferencesProvider } from '../lib/usePreferences';
 import { CHANNEL_PALETTE } from '../lib/channelColors';
@@ -13,11 +14,6 @@ let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   fetchMock = vi.fn();
   vi.stubGlobal('fetch', fetchMock);
-});
-
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
 });
 
 function session() {
@@ -92,7 +88,6 @@ describe('ExportDialog', () => {
     expect(createObjectURL).toHaveBeenCalled();
     expect(click).toHaveBeenCalled();
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:x');
-    click.mockRestore();
   });
 
   it('closes from Cancel and the backdrop but not from inside', () => {

@@ -141,41 +141,46 @@ describe('trace bounds and label order', () => {
 
 describe('frame cache', () => {
   // A redraw that only moves the cursor must not walk the samples again.
-  function cachedDc() {
-    const made = makeDc('separate');
-    made.dc.compare = null;
-    made.dc.cache = new WeakMap();
-    const samples = () => made.dc.channelDataMap.get(1)!.allSamples;
-    return { ...made, entry: () => made.dc.cache!.get(samples()) };
+  // 10,000 samples over the 5 s view: far more than the plot's 920 px.
+  const dense = Array.from({ length: 10_000 }, (_, i) => ({ timestamp: i / 2, value: i % 100 }));
+
+  function countingDc() {
+    const { dc } = makeDc('separate');
+    dc.compare = null;
+    dc.cache = new WeakMap();
+    let reads = 0;
+    /** The samples, counting every element read. */
+    const counted = (samples: ChannelSample[]) => new Proxy(samples, {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) reads++;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    dc.channelDataMap.get(1)!.allSamples = counted(dense);
+    /** Draws one frame and returns how many samples it read. */
+    const draw = () => { reads = 0; drawStrips(dc); return reads; };
+    return { dc, counted, draw };
   }
 
   it('reuses one scan across frames at the same zoom', () => {
-    const { dc, entry } = cachedDc();
-    drawStrips(dc);
-    const first = entry();
-    drawStrips(dc);
-    expect(first).toBeDefined();
-    expect(entry()).toBe(first);
+    const { draw } = countingDc();
+    expect(draw()).toBeGreaterThanOrEqual(dense.length);
+    expect(draw()).toBeLessThan(dense.length);
   });
 
   it('rescans when the zoom changes', () => {
-    const { dc, entry } = cachedDc();
-    drawStrips(dc);
-    const first = entry();
-    dc.xRange = [1, 4];
-    drawStrips(dc);
-    expect(entry()).not.toBe(first);
-    expect(entry()).toMatchObject({ x0: 1, x1: 4 });
+    const { dc, draw } = countingDc();
+    draw();
+    dc.xRange = [1, 4]; // 6,000 samples in view
+    expect(draw()).toBeGreaterThanOrEqual(6_000);
+    expect(draw()).toBeLessThan(6_000);
   });
 
   it('scans a channel again when it gets new data', () => {
-    const { dc, entry } = cachedDc();
-    drawStrips(dc);
-    const first = entry();
-    dc.channelDataMap.get(1)!.allSamples = lap(5);
-    drawStrips(dc);
-    expect(entry()).toBeDefined();
-    expect(entry()).not.toBe(first);
+    const { dc, counted, draw } = countingDc();
+    draw();
+    dc.channelDataMap.get(1)!.allSamples = counted([...dense]);
+    expect(draw()).toBeGreaterThanOrEqual(dense.length);
   });
 
   it('draws the same thing with and without the cache', () => {
