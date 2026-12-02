@@ -56,8 +56,6 @@ export interface SessionInfo {
   totalSamples: number;
   lapCount: number;
   recordedAt?: string | null;
-  /** Set by the upload endpoint: id of the stored session. */
-  sessionId?: string;
 }
 
 export interface GPSData {
@@ -267,7 +265,7 @@ export interface UploadProgress {
 export async function uploadFile(
   file: File,
   onProgress?: (p: UploadProgress) => void,
-): Promise<SessionInfo> {
+): Promise<SessionInfo & { sessionId: string }> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `${API_BASE}/api/upload`, true);

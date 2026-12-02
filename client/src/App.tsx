@@ -242,11 +242,11 @@ export default function App() {
       });
       if (!isCurrentSession(generation)) return;
       setProgress({ stage: 'Fetching channel data...', percent: 50 });
-      setDataSession(info.sessionId ?? null);
-      setLoadedSessionId(info.sessionId ?? null);
+      setDataSession(info.sessionId);
+      setLoadedSessionId(info.sessionId);
       setLoadedSessionSource('manual_upload');
       setLoadedSessionExportBase(sanitizeExportFilePart(pathStem(file.name)));
-      await buildAndSetSession(info, file.name, info.sessionId ?? file.name, generation);
+      await buildAndSetSession(info, file.name, info.sessionId, generation);
     } catch (err) {
       if (!isCurrentSession(generation)) return;
       setError(`Failed to upload XRK file: ${err instanceof Error ? err.message : String(err)}`);

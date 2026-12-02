@@ -296,9 +296,7 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
       });
       const updated = await listSessions();
       setSessions(updated);
-      const newest = info.sessionId
-        ? updated.find(s => s.id === info.sessionId)
-        : updated.find(s => s.filename === file.name);
+      const newest = updated.find(s => s.id === info.sessionId);
       if (newest) {
         await onSessionLoaded(
           info,
@@ -307,7 +305,7 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
           newest.source,
           quickscopeSessionDisplayName(newest),
         );
-      } else if (info.sessionId) {
+      } else {
         await onSessionLoaded(info, info.sessionId, file.name, 'manual_upload', pathStem(file.name));
       }
     } catch (err) {
