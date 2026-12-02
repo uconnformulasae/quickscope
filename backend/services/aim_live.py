@@ -1355,7 +1355,7 @@ class AimLiveClient:
         if aim_connector.reuse_local_file(out_path, expected_size, on_progress):
             return out_path
 
-        trace = AimDownloadTrace(filename, expected_size or 0)
+        trace = AimDownloadTrace(filename, expected_size)
         trace.log("connect", device_ip=self.host, port=self.port, transport="primary")
         try:
             file_data = await self._receive_file(

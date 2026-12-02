@@ -59,7 +59,7 @@ def test_log_frame_records_cmd_length_and_opcode(log_dir):
     trace = AimDownloadTrace("x.xrz")
     payload = bytearray(64)
     payload[24] = ord("D")
-    trace.log_frame(Frame(cmd=b"STCP", flag=0, payload=bytes(payload), trailer=0), ack_sent=True)
+    trace.log_frame(Frame(cmd=b"STCP", flag=0, payload=bytes(payload), trailer=0))
     trace.log_frame(Frame(cmd=b"STCP", flag=0, payload=b"\x00" * 10, trailer=0))
     payload[24] = 5
     trace.log_frame(Frame(cmd=b"STCP", flag=0, payload=bytes(payload), trailer=0))
@@ -68,7 +68,6 @@ def test_log_frame_records_cmd_length_and_opcode(log_dir):
     frames = [e for e in _events(trace) if e["event"] == "frame"]
     assert frames[0]["cmd"] == "STCP"
     assert frames[0]["payload_len"] == 64
-    assert frames[0]["ack_sent"] is True
     assert frames[0]["opcode"] == "D"
     assert "opcode" not in frames[1]
     assert frames[2]["opcode"] == 5

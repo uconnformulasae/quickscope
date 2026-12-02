@@ -347,7 +347,7 @@ def _drain_download_frames_incremental(
                 if trace is not None and reassembler.rejected != rejected:
                     trace.log("block_out_of_range", file_offset=file_offset, block_bytes=len(data))
         elif trace is not None and len(frame.payload) <= 64:
-            trace.log_frame(frame, ack_sent=False)
+            trace.log_frame(frame)
     return frame_buffer[pos:] if pos else frame_buffer
 
 
@@ -724,7 +724,7 @@ def download_aim_session(
     logger.info("Downloading %s via AiM device port %d ...", filepath, port)
 
     s, device_ip = _open_device_socket(timeout=30)
-    trace = AimDownloadTrace(filename, expected_size or 0)
+    trace = AimDownloadTrace(filename, expected_size)
     try:
         logger.info("Downloading %s from %s:%d (trace: %s)", filepath, device_ip, port, trace.path)
         trace.log("connect", device_ip=device_ip, port=port, filepath=filepath)
