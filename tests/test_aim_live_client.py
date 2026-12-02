@@ -388,14 +388,10 @@ def test_device_drop_reconnects_and_keeps_streaming():
 
     assert device.connections == 2
     assert len(snaps) == 6
-    rpms = [s.channels["RPM"] for s in snaps]
-    assert rpms[:2] == [1000.0, 1001.0]
-    # Known bug, not asserted until fixed: a snapshot already decoded when the
-    # reader hits the drop is discarded with the queue, so the third one (1002)
-    # can go missing. Only require that data keeps moving forward.
-    assert rpms == sorted(set(rpms))
+    # the snapshot that arrived with the drop is delivered, not lost
+    assert [s.channels["RPM"] for s in snaps] == [1000.0 + i for i in range(6)]
     assert statuses[0]["state"] == "reconnecting"
-    assert statuses[0]["snapshots"] in (2, 3)  # 2 when the bug above drops the last one
+    assert statuses[0]["snapshots"] == 3
     assert statuses[-1]["state"] == "live"
     assert statuses[-1]["gap_ms"] >= 0
     # the reconnect redid the full handshake on the new socket

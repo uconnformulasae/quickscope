@@ -924,12 +924,19 @@ class AimLiveClient:
                         timeout=SNAPSHOT_WAIT_S,
                         return_when=asyncio.FIRST_COMPLETED,
                     )
-                    if reader_task in done or pump_task in done:
+                    # Snapshots decoded before a drop are delivered before the
+                    # drop is handled.
+                    if get_task in done:
+                        snap = get_task.result()
+                    elif not queue.empty():
+                        get_task.cancel()
+                        snap = queue.get_nowait()
+                    elif reader_task in done or pump_task in done:
                         get_task.cancel()
                         failed = reader_task if reader_task in done else pump_task
                         device_error = failed.exception()
                         break
-                    if get_task not in done:
+                    else:
                         get_task.cancel()
                         self._poll_a_timeouts += 1
                         idle = asyncio.get_running_loop().time() - (self._last_rx_at or 0.0)
@@ -945,7 +952,6 @@ class AimLiveClient:
                             logger.debug(msg, SNAPSHOT_WAIT_S, self._poll_a_timeouts)
                         continue
 
-                    snap = get_task.result()
                     self._poll_a_timeouts = 0
                     self._snapshots_yielded += 1
                     self._record_snapshot_gap()
