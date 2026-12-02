@@ -150,14 +150,14 @@ def test_reupload_over_a_device_pull_keeps_the_device_date(client_with_synthetic
 
 
 @pytest.mark.parametrize(
-    "bad_parse",
+    ("bad_parse", "status"),
     [
-        pytest.param(lambda *a, **k: (_ for _ in ()).throw(RuntimeError("corrupt")), id="parser-raises"),
-        pytest.param(lambda *a, **k: type("EmptyLog", (), {"channels": {}})(), id="no-channels"),
+        pytest.param(lambda *a, **k: (_ for _ in ()).throw(RuntimeError("corrupt")), 500, id="parser-raises"),
+        pytest.param(lambda *a, **k: type("EmptyLog", (), {"channels": {}})(), 400, id="no-channels"),
     ],
 )
 def test_failed_reupload_keeps_existing_session_file(
-    client_with_synthetic_log, isolated_data_dir, monkeypatch, bad_parse
+    client_with_synthetic_log, isolated_data_dir, monkeypatch, bad_parse, status
 ):
     c = client_with_synthetic_log
     upload(c)
@@ -167,18 +167,21 @@ def test_failed_reupload_keeps_existing_session_file(
     monkeypatch.setattr("routes.analysis.parse_file", bad_parse)
     res = c.post("/api/upload", files={"file": ("run1.xrk", b"garbage", "application/octet-stream")})
 
-    assert res.status_code in (400, 500)
+    assert res.status_code == status
     assert stored_file.read_bytes() == b"bytes"
     assert [p.name for p in stored_file.parent.iterdir()] == ["run1.xrk"]
     assert len(c.get("/api/sessions").json()) == 1
 
 
-@pytest.mark.parametrize("name", ["notes.txt", "run.csv", "run", "run.xrk.exe", ""])
-def test_upload_rejects_non_xrk_extensions(client_with_synthetic_log, name):
+@pytest.mark.parametrize(
+    ("name", "status"),
+    [("notes.txt", 400), ("run.csv", 400), ("run", 400), ("run.xrk.exe", 400), ("", 422)],
+)
+def test_upload_rejects_non_xrk_extensions(client_with_synthetic_log, name, status):
     res = client_with_synthetic_log.post(
         "/api/upload", files={"file": (name, b"x", "application/octet-stream")}
     )
-    assert res.status_code in (400, 422)
+    assert res.status_code == status
     assert client_with_synthetic_log.get("/api/sessions").json() == []
 
 

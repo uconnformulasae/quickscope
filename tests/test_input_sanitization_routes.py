@@ -191,17 +191,17 @@ def test_export_numeric_cells_are_not_prefixed(loaded_formula_session):
 
 
 @pytest.mark.parametrize(
-    "channels",
+    ("channels", "status"),
     [
-        [],
-        {"RPM": [1, 2, 3]},
-        {"RPM": {"timestamps": [0, 1]}},
-        {"RPM": {"timestamps": [0, 1], "values": [1]}},
+        ([], 422),  # not an object: request validation
+        ({"RPM": [1, 2, 3]}, 400),
+        ({"RPM": {"timestamps": [0, 1]}}, 400),
+        ({"RPM": {"timestamps": [0, 1], "values": [1]}}, 400),
     ],
 )
-def test_derived_rejects_malformed_channel_payloads(channels):
+def test_derived_rejects_malformed_channel_payloads(channels, status):
     res = client.post("/api/derived/evaluate", json={"expression": "result = None", "channels": channels})
-    assert res.status_code in (400, 422)
+    assert res.status_code == status
 
 
 def test_derived_skips_non_numeric_result_timestamps_instead_of_500():

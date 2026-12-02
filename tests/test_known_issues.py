@@ -7,7 +7,6 @@ means one of those bugs has come back.
 
 from __future__ import annotations
 
-import math
 
 import pytest
 from fastapi.testclient import TestClient
@@ -71,8 +70,7 @@ def test_renaming_active_session_keeps_cache_valid(tmp_path):
 
 def test_dropout_samples_are_not_reported_as_zero():
     log = make_log({"Pack_Voltage": ([0, 10, 20], [300.0, float("nan"), 298.0], "V")})
-    values = channel_data("Pack_Voltage", log.channels["Pack_Voltage"])["values"]
-    assert values[1] is None or math.isnan(values[1]), "a sensor dropout became 0.0 V"
+    assert channel_data("Pack_Voltage", log.channels["Pack_Voltage"])["values"] == [300.0, None, 298.0]
 
 
 def test_dropout_samples_can_be_dropped_for_numeric_consumers():

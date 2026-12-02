@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 
 import pytest
 
@@ -155,8 +154,7 @@ def test_channel_data_returns_plain_lists():
 def test_channel_data_output_is_json_safe():
     """inf/nan would make FastAPI's JSON encoder raise on the way out."""
     log = make_log({"X": ([0, 10, 20], [float("nan"), float("inf"), 1.0], "")})
-    values = channel_data("X", log.channels["X"])["values"]
-    assert all(v is None or math.isfinite(v) for v in values)
+    assert channel_data("X", log.channels["X"])["values"] == [None, None, 1.0]
 
 
 # ─── extract_session_info ────────────────────────────────────────────────────
