@@ -81,11 +81,11 @@ The script auto-finds `*_rs.csv` in the same directory when the names match.
 
 ## CI regression
 
-DLL tests run in CI on **`windows-latest`** (`pytest -m dll` in `ci.yml`). libxrk tests run on **`ubuntu-latest`** (`pytest -m libxrk` via `pytest -m "not dll"`). Both use the committed fixture pair; the Windows job also fetches the MatLabXRK DLL from [laz-/xrk](https://github.com/laz-/xrk).
+DLL tests run in the `windows` CI job (`windows-latest`). libxrk tests run in the `backend` job (`ubuntu-latest`, `pytest -m "not dll"`). Both use the committed fixture pair; the Windows job also fetches the MatLabXRK DLL from [laz-/xrk](https://github.com/laz-/xrk).
 
 Force libxrk locally with `QUICKSCOPE_PARSER=libxrk` or `npm run test:libxrk`.
 
-See [docs/CI.md](../../docs/CI.md) for runner setup and branch protection.
+See [docs/CI.md](../../docs/CI.md) for the CI jobs.
 
 ## Requirements
 
