@@ -47,7 +47,7 @@ def _record_legacy_downloads(monkeypatch, hub, *, fail: bool = False):
         keepalive = FakeKeepalive.instances[-1]
         hub.calls.append(
             f"legacy_download:{filename}:keepalive="
-            f"{'on' if keepalive.started and not keepalive.stopped else 'off'}"
+            f"{'on' if keepalive.running else 'off'}"
         )
         sizes.append(expected_size)
         if fail:

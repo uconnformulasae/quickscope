@@ -11,6 +11,7 @@ import asyncio
 
 import pytest
 
+from conftest import FakeKeepalive
 from fake_aim_device import FakeAimDevice, expected_channels
 from services import aim_device_cache, aim_live
 from services.aim_live import AimLiveClient, Identity
@@ -25,38 +26,9 @@ from services.aim_protocol import (
 )
 
 
-class FakeKeepalive:
-    """Stands in for the UDP aim-ka keep-alive."""
-
-    instances: list["FakeKeepalive"] = []
-    fail_start = False
-
-    def __init__(self, host: str) -> None:
-        self.host = host
-        self.running = False
-        self.stopped = False
-        self.bound_port = 50000
-        self.sent_count = 3
-        self.reply_count = 2
-        self.last_reply_age_s = 0.5
-        FakeKeepalive.instances.append(self)
-
-    async def start(self) -> None:
-        if FakeKeepalive.fail_start:
-            raise OSError("address in use")
-        self.running = True
-
-    async def stop(self) -> None:
-        self.running = False
-        self.stopped = True
-
-
 @pytest.fixture(autouse=True)
-def _fast_and_offline(monkeypatch):
+def _fast_and_offline(monkeypatch, fake_keepalive):
     """No UDP, a cached device identity, and protocol timers shrunk for tests."""
-    FakeKeepalive.instances = []
-    FakeKeepalive.fail_start = False
-    monkeypatch.setattr(aim_live, "AimKeepalive", FakeKeepalive)
     monkeypatch.setattr(aim_device_cache, "_cached", None)
     monkeypatch.setattr(aim_live, "SETUP_DRAIN_IDLE_S", 0.03)
     monkeypatch.setattr(aim_live, "POST_SETUP_DRAIN_IDLE_S", 0.03)

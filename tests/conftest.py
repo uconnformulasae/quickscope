@@ -121,27 +121,37 @@ def sync_aim_indexer(request, monkeypatch):
 
 
 class FakeKeepalive:
-    """Stands in for ``AimKeepalive`` so route tests never open UDP sockets."""
+    """Stands in for ``AimKeepalive`` so tests never open UDP sockets."""
 
     instances: list["FakeKeepalive"] = []
+    fail_start = False
 
     def __init__(self, host: str, **_kwargs) -> None:
         self.host = host
-        self.started = False
+        self.running = False
         self.stopped = False
+        self.bound_port = 50000
+        self.sent_count = 3
+        self.reply_count = 2
+        self.last_reply_age_s = 0.5
         FakeKeepalive.instances.append(self)
 
     async def start(self) -> None:
-        self.started = True
+        if FakeKeepalive.fail_start:
+            raise OSError("address in use")
+        self.running = True
 
     async def stop(self) -> None:
+        self.running = False
         self.stopped = True
 
 
 @pytest.fixture
 def fake_keepalive(monkeypatch):
     FakeKeepalive.instances = []
+    FakeKeepalive.fail_start = False
     monkeypatch.setattr("routes.sessions.AimKeepalive", FakeKeepalive)
+    monkeypatch.setattr("services.aim_live.AimKeepalive", FakeKeepalive)
     return FakeKeepalive
 
 
