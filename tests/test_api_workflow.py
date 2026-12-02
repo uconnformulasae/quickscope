@@ -136,6 +136,19 @@ def test_reupload_of_a_different_log_refreshes_the_index_entry(monkeypatch, isol
     }
 
 
+def test_reupload_over_a_device_pull_keeps_the_device_date(client_with_synthetic_log):
+    from services import session_store
+
+    pulled = session_store.add_session(
+        filename="run1.xrk", source="aim_device", recorded_at="2026-10-01T14:30:00",
+    )
+    upload(client_with_synthetic_log)
+    [entry] = client_with_synthetic_log.get("/api/sessions").json()
+
+    assert entry["id"] == pulled["id"]
+    assert entry["recorded_at"] == "2026-10-01T14:30:00"
+
+
 @pytest.mark.parametrize(
     "bad_parse",
     [

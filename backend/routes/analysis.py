@@ -138,6 +138,10 @@ async def upload_file(
     )
     if not created:
         # The file under this name was just replaced: describe the new log.
+        # A device-pulled session keeps the logger's date, which load_session
+        # treats as authoritative over the file's own date fields.
+        if entry.get("source") == "aim_device" and entry.get("recorded_at"):
+            fields.pop("recorded_at")
         entry = session_store.update_session(entry["id"], **fields) or entry
     state.activate(entry["id"], log, filename, dest)
 
