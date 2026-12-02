@@ -114,26 +114,21 @@ def streaming_csv_response(
         columns.append(column)
 
     def _csv_chunks():
-        output = io.StringIO()
-        writer = csv.writer(output)
+        header = io.StringIO()
         # Channel names and units come from the XRK file or the request; a
         # leading "=" would run as a formula when the CSV is opened in Excel.
-        writer.writerow([csv_safe_cell(h) for h in headers])
+        csv.writer(header).writerow([csv_safe_cell(h) for h in headers])
+        yield header.getvalue().encode("utf-8")
 
-        # Format a whole chunk per column, then zip into rows: indexing numpy
-        # scalars one cell at a time costs millions of calls on a long session.
+        # Data cells are bare numbers, so one %-format per row replaces the
+        # csv writer. "nan" only ever comes from a cell with no sample, which
+        # is written blank.
+        row = "%.6f" + ",%.5f" * len(columns) + "\r\n"
+        seconds = timebase / 1000
         for start in range(0, len(timebase), _EXPORT_CHUNK_ROWS):
             stop = start + _EXPORT_CHUNK_ROWS
-            cells = [[f"{ts / 1000:.6f}" for ts in timebase[start:stop].tolist()]]
-            for col in columns:
-                cells.append([f"{v:.5f}" if v == v else "" for v in col[start:stop].tolist()])
-            writer.writerows(zip(*cells))
-            yield output.getvalue().encode("utf-8")
-            output.seek(0)
-            output.truncate(0)
-        tail = output.getvalue()
-        if tail:
-            yield tail.encode("utf-8")
+            rows = zip(seconds[start:stop].tolist(), *(col[start:stop].tolist() for col in columns))
+            yield "".join(map(row.__mod__, rows)).replace("nan", "").encode("utf-8")
 
     basename = quickscope_export_basename(filename, aim_session_id)
 
