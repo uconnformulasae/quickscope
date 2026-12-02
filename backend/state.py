@@ -6,15 +6,14 @@ Used across route modules — import from here instead of duplicating.
 
 import logging
 import math
-
-import numpy as np
 from datetime import datetime as _dt
 from pathlib import Path
 from typing import Optional
 
+import numpy as np
 from libxrk import ChannelMetadata
 
-from sanitize import sanitize_filename  # noqa: F401  (re-exported for routes)
+from services.session_cache import session_cache
 
 logger = logging.getLogger("quickscope")
 
@@ -28,11 +27,7 @@ CHART_COLORS = [
 # ─── In-memory state (active session for analysis) ──────────────────────────
 #
 # Parsed logs live in session_cache (LRU, keyed by session_id). SessionState
-# exposes the active entry for legacy routes that read state.log.
-
-from services.session_cache import session_cache
-
-_PENDING_ID = "__pending__"
+# exposes the active entry for routes that read state.log.
 
 
 class SessionState:
@@ -48,16 +43,6 @@ class SessionState:
             return None
         entry = session_cache.get(sid)
         return entry[0] if entry else None
-
-    @log.setter
-    def log(self, value):
-        if value is None:
-            session_cache.clear_active()
-            return
-        # A freshly parsed log is unbound until session_id is assigned. Never write
-        # it under the previously active session's key: that overwrites its cache entry.
-        session_cache.put(_PENDING_ID, value, self._filename or "")
-        session_cache.set_active(_PENDING_ID)
 
     @property
     def filename(self):
@@ -81,18 +66,6 @@ class SessionState:
     def session_id(self):
         return session_cache.active_id
 
-    @session_id.setter
-    def session_id(self, value):
-        if value is None:
-            session_cache.clear_active()
-            return
-        pending = session_cache.get(_PENDING_ID)
-        if pending is not None and value != _PENDING_ID:
-            log, fn = pending
-            session_cache.evict(_PENDING_ID)
-            session_cache.put(value, log, fn)
-        session_cache.set_active(value)
-
     def activate(self, session_id: str, log, filename: str, local_path: Path | None = None):
         """Cache ``log`` under ``session_id`` and make it the active session.
 
@@ -102,16 +75,10 @@ class SessionState:
         session_cache.set_active(session_id)
         self._filename = filename
 
-    def discard_pending(self):
-        """Drop a log that was never bound to a session id (e.g. failed upload)."""
-        session_cache.evict(_PENDING_ID)
-        self._filename = None
-
     def clear(self):
         sid = session_cache.active_id
         if sid is not None:
             session_cache.evict(sid)
-        session_cache.evict(_PENDING_ID)
         self._filename = None
 
     @property
@@ -152,6 +119,13 @@ def channel_data(name: str, table, *, drop_gaps: bool = False) -> dict:
     return {"timestamps": ts.tolist(), "values": values}
 
 
+def gps_channel_names(channels) -> tuple[Optional[str], Optional[str]]:
+    """Names of the session's latitude and longitude channels, if it has them."""
+    lat = next((n for n in channels if "latitude" in n.lower()), None)
+    lon = next((n for n in channels if "longitude" in n.lower()), None)
+    return lat, lon
+
+
 def channel_arrays(name: str, table) -> tuple[np.ndarray, np.ndarray]:
     """``(timecodes, values)`` as numpy arrays, straight from Arrow.
 
@@ -181,7 +155,7 @@ def parse_file(file_path: str | Path, priority: int | None = None):
     return parse_xrk(file_path, priority=priority)
 
 
-def extract_session_info(log, filename: str) -> dict:
+def extract_session_info(log) -> dict:
     meta = log.metadata or {}
     metadata = {
         "vehicle": meta.get("Vehicle", ""),

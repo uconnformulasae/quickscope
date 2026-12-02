@@ -149,9 +149,7 @@ def loaded_formula_session():
     from state import state
 
     name = "=HYPERLINK(\"http://evil\")"  # no comma: ?channels= is comma-separated
-    state.log = _FakeLog({name: _channel_table(name, units="@cmd"), "RPM": _channel_table("RPM")})
-    state.filename = "run.xrk"
-    state.session_id = "s1"
+    state.activate("s1", _FakeLog({name: _channel_table(name, units="@cmd"), "RPM": _channel_table("RPM")}), "run.xrk")
     return name
 
 

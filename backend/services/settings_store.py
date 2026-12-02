@@ -3,7 +3,6 @@ Settings persistence backed by ./data/settings.json.
 """
 
 import threading
-from pathlib import Path
 
 from config import DATA_DIR
 from services.json_store import load_json, save_json
@@ -35,21 +34,16 @@ class SettingsError(InvalidInput):
 _lock = threading.Lock()
 
 
-def _ensure_dir():
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-
-
 def load() -> dict:
     with _lock:
         return _load_unlocked()
 
 
 def _load_unlocked() -> dict:
-    _ensure_dir()
     # Missing or unreadable (kept aside for recovery): fall back to defaults.
     stored = load_json(SETTINGS_FILE, lambda data: isinstance(data, dict))
     if stored is None:
-        _save_unlocked(DEFAULTS)
+        save_json(SETTINGS_FILE, DEFAULTS)
         return dict(DEFAULTS)
     known = {}
     for k, v in stored.items():
@@ -62,13 +56,8 @@ def _load_unlocked() -> dict:
     merged = {**DEFAULTS, **known}
     if merged != stored:
         # Rewrite so dropped keys and repaired values stop round-tripping.
-        _save_unlocked(merged)
+        save_json(SETTINGS_FILE, merged)
     return merged
-
-
-def _save_unlocked(settings: dict):
-    _ensure_dir()
-    save_json(SETTINGS_FILE, settings)
 
 
 def validate(partial: dict) -> dict:
@@ -93,5 +82,5 @@ def update(partial: dict) -> dict:
         # can't turn PUT /api/settings into a 500.
         current = _load_unlocked()
         current.update(filtered)
-        _save_unlocked(current)
+        save_json(SETTINGS_FILE, current)
         return current

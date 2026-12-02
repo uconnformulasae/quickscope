@@ -85,7 +85,7 @@ def index_one(job: IndexJob) -> bool:
     aim_pull_progress.set_index_status(job.filename, "running")
     try:
         log = parse_file(job.path, PRIORITY_PREVIEW)
-        info = extract_session_info(log, job.filename)
+        info = extract_session_info(log)
     except Exception as exc:
         logger.warning("AiM index: parse failed for %s: %s", job.filename, exc)
         session_store.update_session(job.session_id, index_status="failed")

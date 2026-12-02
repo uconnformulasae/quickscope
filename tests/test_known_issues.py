@@ -34,12 +34,7 @@ def _upload(c: TestClient, name: str = "run.xrk"):
 
 
 def test_second_upload_becomes_the_active_session(monkeypatch):
-    """Uploading file B after file A (same run) must leave B loaded.
-
-    Actual: ``state.log = log`` writes B's log under A's cache key, then
-    ``state.session_id = B`` activates an id with no cache entry. Result:
-    ``/api/channels`` -> 400 "No file loaded" and A's cached log is B's data.
-    """
+    """Uploading file B after file A (same run) must leave B loaded."""
     logs = {
         "a.xrk": make_log({"RPM": ([0, 10], [1.0, 2.0], "rpm")}),
         "b.xrk": make_log({"Speed": ([0, 10], [5.0, 6.0], "km/h")}),
@@ -55,16 +50,6 @@ def test_second_upload_becomes_the_active_session(monkeypatch):
         res = c.get("/api/channels")
         assert res.status_code == 200
         assert [ch["name"] for ch in res.json()["channels"]] == ["Speed"]
-
-
-def test_second_upload_does_not_overwrite_first_sessions_cache(monkeypatch):
-    from services.session_cache import session_cache
-
-    a = make_log({"RPM": ([0, 10], [1.0, 2.0], "rpm")})
-    b = make_log({"Speed": ([0, 10], [5.0, 6.0], "km/h")})
-    state.log, state.filename, state.session_id = a, "a.xrk", "A"
-    state.log, state.filename, state.session_id = b, "b.xrk", "B"
-    assert session_cache.get("A")[0] is a
 
 
 def test_renaming_active_session_keeps_cache_valid(tmp_path):

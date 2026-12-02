@@ -164,11 +164,7 @@ def _late_gps_log():
 def test_gps_laps_stay_on_session_time_when_gps_starts_late():
     log = _late_gps_log()
 
-    def channel(name):
-        from state import channel_data
-        return channel_data(name, log.channels[name])
-
-    laps, source = lap_detection.detect_laps(log, channel)
+    laps, source = lap_detection.detect_laps(log)
 
     assert source == "gps_auto" and len(laps) >= 2
     # Laps are ~30 s apart starting from the first fix, on the session clock.
