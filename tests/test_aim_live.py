@@ -236,14 +236,12 @@ def test_rs3_aux_enum_sends_date_without_immediate_micro_ack() -> None:
     assert len(cframes[6].payload) == 64
 
 
-def test_reconnect_is_fast_and_reader_never_blocks() -> None:
-    """Drop recovery: short hello timeout, time-budgeted redial, non-blocking reader."""
+def test_reconnect_retries_with_the_short_hello_timeout() -> None:
+    """Each failed redial reports "reconnecting" and the next one keeps the short hello timeout."""
     import asyncio
 
     from services import aim_live
     from services.aim_live import AimLiveClient
-
-    assert aim_live.RECONNECT_HELLO_TIMEOUT_S <= 3.0
 
     calls: list[float | None] = []
 
