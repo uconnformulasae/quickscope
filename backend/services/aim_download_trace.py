@@ -60,7 +60,7 @@ class AimDownloadTrace:
             "payload_len": len(frame.payload),
             "ack_sent": ack_sent,
         }
-        if len(frame.payload) == 64 and len(frame.payload) > 24:
+        if len(frame.payload) == 64:
             fields["opcode"] = chr(frame.payload[24]) if 32 <= frame.payload[24] < 127 else frame.payload[24]
         self.log("frame", **fields)
 

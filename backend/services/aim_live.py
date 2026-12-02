@@ -317,7 +317,7 @@ def _describe_frame(frame: Frame) -> str:
     if frame.cmd != b"STCP":
         return f"{cmd} len={len(pl)}"
     n = len(pl)
-    if n == 64 and n > 24:
+    if n == 64:
         op = chr(pl[24]) if 32 <= pl[24] < 127 else f"0x{pl[24]:02x}"
         hint = struct.unpack("<I", pl[16:20])[0]
         return f"STCP len=64 op={op} next_len_hint={hint} (->{hint + 4}B payload)"
@@ -795,7 +795,7 @@ class AimLiveClient:
             # Live.pcapng enum: date (+ micro on system passes) only; no micro on 4 B / Q before blob.
             if len(pl) == 4:
                 continue
-            if len(pl) == 64 and len(pl) > 24:
+            if len(pl) == 64:
                 op = pl[24]
                 if op in (_STCP_OP_A, _STCP_OP_H):
                     await self._respond_stcp64(
@@ -888,7 +888,7 @@ class AimLiveClient:
                 continue
             if len(pl) == 4:
                 await self._send_stcp(STCP_4BYTE_ACK)
-            elif len(pl) == 64 and len(pl) > 24:
+            elif len(pl) == 64:
                 await self._respond_stcp64(pl, phase=label)
             elif is_layout_blob(pl):
                 self._ingest_channel_layout(pl, phase=label)
@@ -991,7 +991,7 @@ class AimLiveClient:
             if len(pl) == 4:
                 # Server 4B STCP during live poll is not echoed by RS3.
                 continue
-            if len(pl) == 64 and len(pl) > 24:
+            if len(pl) == 64:
                 op = pl[24]
                 if op in (_STCP_OP_Q, _STCP_OP_I, _STCP_OP_E):
                     await self._pay_micro_if_owed()
@@ -1323,7 +1323,7 @@ class AimLiveClient:
             if len(pl) == 4:
                 collected.extend(pl)
                 await self._send_stcp(STCP_4BYTE_ACK)
-            elif len(pl) == 64 and len(pl) > 24 and pl[24] in STCP_CONTROL_OPS:
+            elif len(pl) == 64 and pl[24] in STCP_CONTROL_OPS:
                 collected.extend(pl)
                 if pl[24] == _STCP_OP_Q and _stnc_sub_cmd(pl) == STNC_GET_SESSIONS:
                     csv_len = struct.unpack_from("<I", pl, 16)[0]
