@@ -67,9 +67,6 @@ def test_keepalive_sends_periodically_and_refreshes_cache() -> None:
 
 
 def test_keepalive_ignores_replies_from_other_hosts():
-    from services.aim_device_cache import get_cached
-    from services.aim_keepalive import AimKeepalive
-
     reply = b"\xec\x00\x00\x00" + b"\x00" * 120 + b"AiM-EVO5-00740-UConn-EV" + b"\x00" * 97
     keepalive = AimKeepalive("10.0.0.1")
 

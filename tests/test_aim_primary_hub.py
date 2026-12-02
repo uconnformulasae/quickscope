@@ -152,8 +152,6 @@ def test_ensure_primary_closes_client_when_connect_fails(fake_client):
 
 
 def test_hub_drops_the_primary_after_a_failed_session_list():
-    from services.aim_primary_hub import AimPrimaryHub
-
     class _Client:
         connected = True
         handshake_done = True

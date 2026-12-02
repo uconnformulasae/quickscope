@@ -21,7 +21,6 @@ from services.aim_live import (
 from services.aim_protocol import (
     STNC_ENUM_AUX,
     STNC_LIVE_POLL_A,
-    STNC_LIVE_POLL_B,
     STNC_SETUP_SELECTORS,
     STNC_SYSTEM,
     decode_frame,
@@ -368,8 +367,6 @@ def test_ictestoct1_capture_layout_detected_and_decoded() -> None:
 
 def test_ic_snapshot_timestamp_falls_back_to_master_clk() -> None:
     """IC `kkk` live frames leave bytes 8-11 zero; the time is in Master Clk."""
-    from parse_aim_stream import load_stream, parse_frames
-    from services.aim_live import parse_live_snapshot
     from services.aim_live_layout import parse_channel_layout
 
     _, s2c = load_stream(CAPTURES / "fixtures" / "live_ic_494b_follow_raw.txt")

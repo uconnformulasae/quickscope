@@ -141,8 +141,6 @@ def test_case_variant_upload_replaces_the_same_session(client_with_synthetic_log
 
 
 def test_reupload_of_a_different_log_refreshes_the_index_entry(api_client, monkeypatch, isolated_data_dir):
-    from conftest import make_log
-
     logs = iter([
         make_log({"RPM": ([0, 10_000], [1.0, 2.0], "rpm")}),
         make_log(
@@ -172,8 +170,6 @@ def test_reupload_of_a_different_log_refreshes_the_index_entry(api_client, monke
 
 
 def test_reupload_over_a_device_pull_keeps_the_device_date(client_with_synthetic_log):
-    from services import session_store
-
     pulled = session_store.add_session(
         filename="run1.xrk", source="aim_device", recorded_at="2026-10-01T14:30:00",
     )
@@ -412,8 +408,6 @@ def test_gps_reports_speed_units(client_with_synthetic_log):
 
 
 def test_gps_is_null_when_session_has_no_gps(api_client, monkeypatch, isolated_data_dir):
-    from conftest import make_log
-
     log = make_log({"RPM": ([0, 10, 20], [1.0, 2.0, 3.0], "rpm")})
     monkeypatch.setattr("routes.analysis.parse_file", lambda *a, **k: log)
     upload(api_client)
@@ -421,8 +415,6 @@ def test_gps_is_null_when_session_has_no_gps(api_client, monkeypatch, isolated_d
 
 
 def test_gps_drops_zero_fixes(api_client, monkeypatch, isolated_data_dir):
-    from conftest import make_log
-
     ts = [0, 100, 200, 300]
     log = make_log(
         {
@@ -524,7 +516,6 @@ def test_export_covers_the_full_session_not_just_densest_channel(api_client, par
 def test_export_matches_point_interpolation_and_blanks_outside_each_span(api_client, monkeypatch):
     """The vectorised export must give exactly what state.interpolate gives
     per row, and leave a channel blank outside its own time span."""
-    from conftest import make_log
     from state import interpolate
 
     log = make_log({
@@ -874,8 +865,6 @@ def test_delete_inactive_session_keeps_active_one(client_with_synthetic_log):
 
 
 def test_switching_sessions_changes_active_log(api_client, monkeypatch, isolated_data_dir):
-    from conftest import make_log
-
     logs = {
         "a.xrk": make_log({"RPM": ([0, 10], [1.0, 2.0], "rpm")}),
         "b.xrk": make_log({"Speed": ([0, 10], [5.0, 6.0], "km/h")}),

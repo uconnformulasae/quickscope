@@ -221,13 +221,10 @@ def test_parse_live_snapshot_rejects_short_payload():
 
 
 def test_snapshot_base64_is_only_built_on_demand():
-    from services.aim_live import parse_live_snapshot
-
     payload = b"\x00" * 4 + b"Syst" + (1234).to_bytes(4, "little") + b"\x01" * 100
     snap = parse_live_snapshot(payload)
 
     assert snap.raw == payload
-    import base64
     assert base64.b64decode(snap.raw_b64) == payload
 
 

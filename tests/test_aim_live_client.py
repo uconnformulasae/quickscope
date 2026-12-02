@@ -511,7 +511,6 @@ def test_session_list_block_offsets_are_not_read_as_text():
 
 def test_client_is_not_connected_once_the_device_closes_its_end():
     """``writer.is_closing()`` stays False after a peer close; the reader knows."""
-    from services.aim_live import AimLiveClient
 
     class _Writer:
         def is_closing(self):

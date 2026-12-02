@@ -87,7 +87,6 @@ def test_reassembler_tracks_gaps_and_contiguous_prefix():
 
 def test_reassembler_ignores_a_block_far_beyond_the_file():
     """One corrupt offset near 4 GB must not allocate ~4 GB of padding."""
-    from services.aim_connector import _IncrementalReassembler
 
     r = _IncrementalReassembler(total_size=1000)
     r.feed(0, b"a" * 500)
@@ -252,8 +251,6 @@ def test_failed_download_trace_still_describes_the_stream_without_keeping_it(tmp
     import json
 
     from services.aim_connector import AimFileReceiver, BufferedSink
-    from services.aim_download_trace import AimDownloadTrace
-    from services.aim_protocol import encode_frame
 
     block = encode_frame(b"STCP", (0).to_bytes(4, "little") + b"d" * 300)
     trace = AimDownloadTrace("a_0001.xrz", 1000)

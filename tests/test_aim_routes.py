@@ -129,8 +129,6 @@ def test_aim_list_while_live_says_live_is_active_not_check_wifi(api_client, monk
 
 
 def test_aim_list_skips_udp_discovery_when_the_device_is_already_known(api_client, monkeypatch):
-    from services import aim_device_cache
-
     class _Hub:
         primary_connected = True
 
