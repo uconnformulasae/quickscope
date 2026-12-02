@@ -405,6 +405,7 @@ def test_device_drop_reconnects_and_keeps_streaming():
 
 def test_stalled_device_is_redialed(monkeypatch):
     monkeypatch.setattr(aim_live, "STALL_RECONNECT_S", 0.3)
+    monkeypatch.setattr(aim_live, "SNAPSHOT_WAIT_S", 0.2)
     aim_device_cache.record_from_parsed({"ip": "127.0.0.1", "model": "EVO5"})
 
     async def scenario():
@@ -418,7 +419,7 @@ def test_stalled_device_is_redialed(monkeypatch):
 
     assert device.connections == 2
     assert len(snaps) == 3
-    assert client._poll_a_timeouts == 0  # reset by the first snapshot after the redial
+    assert client.poll_timeouts == 0  # reset by the first snapshot after the redial
 
 
 def test_reconnect_gives_up_after_budget():

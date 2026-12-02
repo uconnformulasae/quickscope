@@ -125,6 +125,9 @@ RECONNECT_BUDGET_S = 60.0
 # No frame of any kind from the device for this long == the link is dead even
 # if the FIN never arrives; redial instead of waiting.
 STALL_RECONNECT_S = 3.0
+# stream() waits this long for a snapshot before counting a poll timeout and
+# checking for a stall.
+SNAPSHOT_WAIT_S = 2.0
 
 _ENUM_BLOB_MIN_LEN = 3400
 
@@ -338,7 +341,7 @@ class AimLiveClient:
 
     @property
     def poll_timeouts(self) -> int:
-        """Consecutive 2 s waits that ended without a live snapshot."""
+        """Consecutive SNAPSHOT_WAIT_S waits that ended without a live snapshot."""
         return self._poll_a_timeouts
 
     @property
@@ -918,7 +921,7 @@ class AimLiveClient:
                     get_task = asyncio.ensure_future(queue.get())
                     done, _pending = await asyncio.wait(
                         {get_task, reader_task, pump_task},
-                        timeout=2.0,
+                        timeout=SNAPSHOT_WAIT_S,
                         return_when=asyncio.FIRST_COMPLETED,
                     )
                     if reader_task in done or pump_task in done:
@@ -935,11 +938,11 @@ class AimLiveClient:
                                 f"no data from AiM device for {idle:.1f}s"
                             )
                             break
-                        msg = "AiM live stream: no live snapshot within 2s (poll_pair_timeouts=%d)."
+                        msg = "AiM live stream: no live snapshot within %gs (poll_pair_timeouts=%d)."
                         if self._poll_a_timeouts == 1 or self._poll_a_timeouts % 10 == 0:
-                            logger.warning(msg, self._poll_a_timeouts)
+                            logger.warning(msg, SNAPSHOT_WAIT_S, self._poll_a_timeouts)
                         else:
-                            logger.debug(msg, self._poll_a_timeouts)
+                            logger.debug(msg, SNAPSHOT_WAIT_S, self._poll_a_timeouts)
                         continue
 
                     snap = get_task.result()
