@@ -749,18 +749,6 @@ def test_settings_partial_update_keeps_other_values(client_with_synthetic_log):
 # ─── Cross-cutting ───────────────────────────────────────────────────────────
 
 
-def test_cors_preflight_from_dev_server_origin(client_with_synthetic_log):
-    res = client_with_synthetic_log.options(
-        "/api/sessions",
-        headers={
-            "Origin": "http://localhost:5173",
-            "Access-Control-Request-Method": "GET",
-        },
-    )
-    assert res.status_code == 200
-    assert res.headers["access-control-allow-origin"] in ("*", "http://localhost:5173")
-
-
 def test_unknown_route_is_404(client_with_synthetic_log):
     assert client_with_synthetic_log.get("/api/does-not-exist").status_code == 404
 

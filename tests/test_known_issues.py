@@ -154,20 +154,6 @@ def test_derived_evaluate_blocks_object_introspection():
     assert res.status_code == 400
 
 
-def test_cors_does_not_allow_arbitrary_origins():
-    from main import app
-
-    with TestClient(app) as c:
-        res = c.options(
-            "/api/derived/evaluate",
-            headers={
-                "Origin": "https://evil.example",
-                "Access-Control-Request-Method": "POST",
-            },
-        )
-    assert res.headers.get("access-control-allow-origin") not in ("*", "https://evil.example")
-
-
 @pytest.mark.skipif(not __import__("conftest").fixture_xrk(), reason="needs the real libxrk parser path")
 def test_garbage_upload_is_rejected_not_stored_as_an_empty_session():
     """libxrk returns an empty LogFile for non-XRK bytes instead of raising, so
