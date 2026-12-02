@@ -425,6 +425,25 @@ export function TelemetryChart({
     return xRangeRef.current || [0, sessionDuration];
   }, [sessionDuration]);
 
+  /** Publish cursor A at most every 60 ms while it follows the mouse, so the
+   *  GPS map keeps up without re-rendering on every mousemove. */
+  const scheduleCursorEmit = useCallback(() => {
+    if (!onCursorTimeChange || cursorEmitTimer.current) return;
+    cursorEmitTimer.current = setTimeout(() => {
+      cursorEmitTimer.current = null;
+      if (cursorXRef.current !== null) onCursorTimeChange(cursorXRef.current);
+    }, 60);
+  }, [onCursorTimeChange]);
+
+  /** Publish t now, dropping a pending throttled emit. */
+  const emitCursorNow = useCallback((t: number | null) => {
+    if (cursorEmitTimer.current) {
+      clearTimeout(cursorEmitTimer.current);
+      cursorEmitTimer.current = null;
+    }
+    onCursorTimeChange?.(t);
+  }, [onCursorTimeChange]);
+
   /** Mirror placed cursor times onto the canvas (data-cursor-a/b) for tests
    *  and debugging — DOM only, no React state. */
   const syncCursorAttrs = useCallback(() => {
@@ -473,18 +492,13 @@ export function TelemetryChart({
     if (which === 'A') {
       cursorXRef.current = t;
       clickedXRef.current = t;
-      if (onCursorTimeChange && !cursorEmitTimer.current) {
-        cursorEmitTimer.current = setTimeout(() => {
-          cursorEmitTimer.current = null;
-          if (cursorXRef.current !== null) onCursorTimeChange(cursorXRef.current);
-        }, 60);
-      }
+      scheduleCursorEmit();
     } else {
       cursor2XRef.current = t;
     }
     syncCursorAttrs();
     requestDraw();
-  }, [getEffectiveXRange, xToTime, leftMargin, rightMargin, onCursorTimeChange, syncCursorAttrs]);
+  }, [getEffectiveXRange, xToTime, leftMargin, rightMargin, scheduleCursorEmit, syncCursorAttrs]);
 
   // Store wheel handler deps in a ref so the native listener stays stable
   const wheelDepsRef = useRef({ sessionDuration, getEffectiveXRange, xToTime, commitXRange, leftMargin, rightMargin });
@@ -572,17 +586,11 @@ export function TelemetryChart({
       // In non-delta mode, the hover IS the cursor
       if (!deltaModeRef.current) {
         cursorXRef.current = hoverXRef.current;
-        // Throttle state emit so GPS map updates without causing excessive re-renders
-        if (onCursorTimeChange && !cursorEmitTimer.current) {
-          cursorEmitTimer.current = setTimeout(() => {
-            cursorEmitTimer.current = null;
-            if (cursorXRef.current !== null) onCursorTimeChange(cursorXRef.current);
-          }, 60);
-        }
+        scheduleCursorEmit();
       }
       requestDraw();
     }
-  }, [sessionDuration, getEffectiveXRange, xToTime, commitXRange, leftMargin, rightMargin, onCursorTimeChange, moveDraggedCursor, cursorAtX, labelChannelsAt]);
+  }, [sessionDuration, getEffectiveXRange, xToTime, commitXRange, leftMargin, rightMargin, scheduleCursorEmit, moveDraggedCursor, cursorAtX, labelChannelsAt]);
 
   /** Place a cursor where the user clicked or tapped. In delta mode the first
    *  goes to A and later ones move B (shift moves A); otherwise it is the cursor. */
@@ -594,15 +602,11 @@ export function TelemetryChart({
       // Publish the placed cursor right away (GPS marker, etc.) instead
       // of waiting on the hover throttle, and remember it for mouse leave.
       clickedXRef.current = t;
-      if (cursorEmitTimer.current) {
-        clearTimeout(cursorEmitTimer.current);
-        cursorEmitTimer.current = null;
-      }
-      onCursorTimeChange?.(t);
+      emitCursorNow(t);
     }
     syncCursorAttrs();
     requestDraw();
-  }, [onCursorTimeChange, syncCursorAttrs]);
+  }, [emitCursorNow, syncCursorAttrs]);
 
   const handleMouseUp = useCallback((e: React.MouseEvent) => {
     if (dragCursorRef.current) {
@@ -642,14 +646,10 @@ export function TelemetryChart({
       // The hover cursor goes away with the mouse, but a click-placed cursor
       // stays (and keeps the GPS marker where the user put it).
       cursorXRef.current = clickedXRef.current;
-      if (cursorEmitTimer.current) {
-        clearTimeout(cursorEmitTimer.current);
-        cursorEmitTimer.current = null;
-      }
-      onCursorTimeChange?.(clickedXRef.current);
+      emitCursorNow(clickedXRef.current);
     }
     requestDraw();
-  }, [onCursorTimeChange]);
+  }, [emitCursorNow]);
 
   const handleDoubleClick = useCallback(() => commitXRange(null), [commitXRange]);
 
@@ -775,14 +775,10 @@ export function TelemetryChart({
     cursorXRef.current = null;
     cursor2XRef.current = null;
     clickedXRef.current = null;
-    if (cursorEmitTimer.current) {
-      clearTimeout(cursorEmitTimer.current);
-      cursorEmitTimer.current = null;
-    }
-    onCursorTimeChange?.(null);
+    emitCursorNow(null);
     syncCursorAttrs();
     commitXRange(null);
-  }, [commitXRange, onCursorTimeChange, syncCursorAttrs]);
+  }, [commitXRange, emitCursorNow, syncCursorAttrs]);
 
   const closeDelta = useCallback(() => setDeltaMode(false), []);
 
