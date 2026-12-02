@@ -4,7 +4,7 @@ import type { ActiveChannel, DerivedChannel } from '../../lib/useXRKStore';
 import { resolveChannel, resolveSamples, getPlotlyColors } from './analysis-helpers';
 import { usePlotlyChart } from './usePlotlyChart';
 import { useDisplaySamples } from '../../lib/useDisplaySamples';
-import { sampleLowerBound } from '../../lib/binary-search';
+import { pairByNearestTime } from '../../lib/binary-search';
 import type { Theme } from '../../lib/useTheme';
 
 export function XYPlotTab({ session, activeChannels, xChannelId, yChannelId, onChannelChange, derivedChannels, derivedSamplesMap, theme }: {
@@ -35,46 +35,13 @@ export function XYPlotTab({ session, activeChannels, xChannelId, yChannelId, onC
   usePlotlyChart(chartRef, xChan && yChan ? () => {
     const pc = getPlotlyColors();
 
-    const xSamplesRaw = resolveSamples(xChan.index, session, derivedSamplesMap, display, derivedChannels);
-    const ySamplesRaw = resolveSamples(yChan.index, session, derivedSamplesMap, display, derivedChannels);
-    if (xSamplesRaw.length === 0 || ySamplesRaw.length === 0) return null;
-
-    const xSamples = xSamplesRaw;
-    const ySamples = ySamplesRaw;
+    const xSamples = resolveSamples(xChan.index, session, derivedSamplesMap, display, derivedChannels);
+    const ySamples = resolveSamples(yChan.index, session, derivedSamplesMap, display, derivedChannels);
+    if (xSamples.length === 0 || ySamples.length === 0) return null;
 
     const yDuration = ySamples[ySamples.length - 1].timestamp - ySamples[0].timestamp;
     const yMeanDt = ySamples.length > 1 && yDuration > 0 ? yDuration / (ySamples.length - 1) : 1000;
-    const maxDeltaMs = Math.max(100, yMeanDt * 2.5);
-
-    const xs: number[] = [];
-    const ys: number[] = [];
-
-    for (const xs_sample of xSamples) {
-      const ts = xs_sample.timestamp;
-      const lo = sampleLowerBound(ySamples, ts);
-
-      let bestIdx = -1;
-      let minDiff = Infinity;
-      if (lo < ySamples.length) {
-        const diff = Math.abs(ySamples[lo].timestamp - ts);
-        if (diff < minDiff) {
-          minDiff = diff;
-          bestIdx = lo;
-        }
-      }
-      if (lo > 0) {
-        const diff = Math.abs(ySamples[lo - 1].timestamp - ts);
-        if (diff < minDiff) {
-          minDiff = diff;
-          bestIdx = lo - 1;
-        }
-      }
-
-      if (bestIdx !== -1 && minDiff <= maxDeltaMs) {
-        xs.push(xs_sample.value);
-        ys.push(ySamples[bestIdx].value);
-      }
-    }
+    const { xs, ys } = pairByNearestTime(xSamples, ySamples, Math.max(100, yMeanDt * 2.5));
 
     const trace = {
       type: 'scattergl',

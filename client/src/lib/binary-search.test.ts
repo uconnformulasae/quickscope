@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  lowerBound, nearestIndex, nearestSampleIndex, sampleLowerBound, sampleUpperBound, upperBound,
+  lowerBound, nearestIndex, nearestSampleIndex, pairByNearestTime, sampleLowerBound, sampleUpperBound, upperBound,
 } from './binary-search';
 
 const times = [0, 10, 10, 20, 30];
@@ -30,5 +30,14 @@ describe('binary search', () => {
   it('nearestSampleIndex is -1 only for an empty array', () => {
     expect(nearestSampleIndex([], 5)).toBe(-1);
     expect([-5, 14, 16, 99].map(v => nearestSampleIndex(samples, v))).toEqual([0, 2, 3, 4]);
+  });
+
+  it('pairByNearestTime pairs each x with the nearest y in time, within the tolerance', () => {
+    const x = [0, 5, 14, 40].map(t => ({ timestamp: t, value: t + 100 }));
+    const y = [0, 10, 20].map(t => ({ timestamp: t, value: t }));
+    // 5 is equally far from 0 and 10: the later y sample wins. 40 is 20 ms
+    // from the last y sample, outside the 6 ms tolerance.
+    expect(pairByNearestTime(x, y, 6)).toEqual({ xs: [100, 105, 114], ys: [0, 10, 10] });
+    expect(pairByNearestTime(x, [], 6)).toEqual({ xs: [], ys: [] });
   });
 });
