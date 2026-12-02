@@ -630,10 +630,11 @@ export default function App() {
       </Presence>
 
       {/* Export CSV dialog */}
-      <Presence show={!!(exportDialogOpen && session)}>
-        {exportDialogOpen && session && (
+      <Presence show={!!(exportDialogOpen && session && loadedSessionId)}>
+        {exportDialogOpen && session && loadedSessionId && (
         <ExportDialog
           session={session}
+          sessionId={loadedSessionId}
           preselectedChannelIds={activeChannels.map(c => c.channelId)}
           fileName={state.fileName}
           exportBaseName={loadedSessionExportBase ?? undefined}

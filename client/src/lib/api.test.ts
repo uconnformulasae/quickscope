@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   deleteSession,
-  exportCSV,
   exportSessionCSV,
   fetchSessionFile,
   fetchAimPullLog,
@@ -188,16 +187,9 @@ describe('analysis endpoints', () => {
     await expect(fetchGPSPreview('s1')).rejects.toThrow('Failed to fetch GPS preview: 500');
   });
 
-  it('exports CSV as a blob', async () => {
-    fetchMock.mockResolvedValue(jsonResponse('a,b'));
-    const blob = await exportCSV(['RPM', 'Speed']);
-    expect(blob).toBeInstanceOf(Blob);
-    expect(fetchMock).toHaveBeenCalledWith(`${BASE}/api/export?channels=RPM%2CSpeed`);
-  });
-
   it('throws when export fails', async () => {
     fetchMock.mockResolvedValue(jsonResponse({}, { status: 400 }));
-    await expect(exportCSV(['RPM'])).rejects.toThrow('Export failed: 400');
+    await expect(exportSessionCSV('sid-1', ['RPM'])).rejects.toThrow('Export failed: 400');
   });
 
   it('exports a stored session CSV as a blob', async () => {

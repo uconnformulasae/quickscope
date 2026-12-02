@@ -33,7 +33,7 @@ function session() {
 
 describe('ExportDialog', () => {
   it('pre-selects channels with data, sorted, and hides empty ones', () => {
-    render(<ExportDialog session={session()} fileName="run.xrk" onClose={() => {}} />);
+    render(<ExportDialog session={session()} sessionId="s1" fileName="run.xrk" onClose={() => {}} />);
     const names = screen.getAllByRole('button').map((b) => b.textContent ?? '');
     const brakeIdx = names.findIndex((n) => n.startsWith('Brake'));
     const rpmIdx = names.findIndex((n) => n.startsWith('RPM'));
@@ -46,19 +46,19 @@ describe('ExportDialog', () => {
   });
 
   it('pre-selects only the channels open in the chart', () => {
-    render(<ExportDialog session={session()} preselectedChannelIds={[2]} fileName="run.xrk" onClose={() => {}} />);
+    render(<ExportDialog session={session()} sessionId="s1" preselectedChannelIds={[2]} fileName="run.xrk" onClose={() => {}} />);
     expect(screen.getByText('1 / 2 selected')).toBeTruthy();
     expect(screen.getByText('~300 rows')).toBeTruthy();
   });
 
   it('falls back to all channels when none of the open ones are exportable', () => {
     // 3 has no samples and 10000 is a derived channel; neither appears in the list.
-    render(<ExportDialog session={session()} preselectedChannelIds={[3, 10000]} fileName="run.xrk" onClose={() => {}} />);
+    render(<ExportDialog session={session()} sessionId="s1" preselectedChannelIds={[3, 10000]} fileName="run.xrk" onClose={() => {}} />);
     expect(screen.getByText('2 / 2 selected')).toBeTruthy();
   });
 
   it('toggles, filters and selects/deselects all', () => {
-    render(<ExportDialog session={session()} fileName="run.xrk" onClose={() => {}} />);
+    render(<ExportDialog session={session()} sessionId="s1" fileName="run.xrk" onClose={() => {}} />);
     fireEvent.click(screen.getByText('Deselect All'));
     expect(screen.getByText('0 / 2 selected')).toBeTruthy();
     expect(screen.getByText('Select channels to export')).toBeTruthy();
@@ -84,11 +84,11 @@ describe('ExportDialog', () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
     const onClose = vi.fn();
 
-    render(<ExportDialog session={session()} fileName="run.XRK" onClose={onClose} />);
+    render(<ExportDialog session={session()} sessionId="s1" fileName="run.XRK" onClose={onClose} />);
     fireEvent.click(screen.getByText('Export 2 channels'));
 
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(String(fetchMock.mock.calls[0][0])).toContain('/api/export?channels=Brake%2CRPM');
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/api/sessions/s1/export?channels=Brake%2CRPM');
     expect(createObjectURL).toHaveBeenCalled();
     expect(click).toHaveBeenCalled();
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:x');
@@ -97,7 +97,7 @@ describe('ExportDialog', () => {
 
   it('closes from Cancel and the backdrop but not from inside', () => {
     const onClose = vi.fn();
-    const { container } = render(<ExportDialog session={session()} fileName={null} onClose={onClose} />);
+    const { container } = render(<ExportDialog session={session()} sessionId="s1" fileName={null} onClose={onClose} />);
     fireEvent.click(screen.getByText('Export CSV'));
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('Cancel'));

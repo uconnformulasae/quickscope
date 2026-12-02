@@ -1,7 +1,7 @@
 import { useState, useMemo, useCallback } from 'react';
 import { X, Download, Search, CheckSquare, Square } from 'lucide-react';
 import type { XRKSession } from '../lib/xrk-parser';
-import { exportCSV, exportSessionCSV, type ExportConversions } from '../lib/api';
+import { exportSessionCSV, type ExportConversions } from '../lib/api';
 import { sanitizeExportFilePart } from '../lib/sessionDisplayName';
 import { useDisplaySamples } from '../lib/useDisplaySamples';
 import { getConverter, linearCoefficients } from '../lib/units';
@@ -15,8 +15,8 @@ interface ExportDialogProps {
   exportBaseName?: string;
   /** Active analysis session (in-app export). */
   session?: XRKSession;
-  /** Stored session id for export from the session browser. */
-  sessionId?: string;
+  /** Stored session the CSV is read from. */
+  sessionId: string;
   /** Channel list from loadSession when not opening the log in analysis. */
   browserChannels?: CsvExportChannel[];
   /**
@@ -153,9 +153,7 @@ export function ExportDialog({
           if (!conv.identity) convert[c.name] = { unit: conv.unit, ...linearCoefficients(conv) };
         }
       }
-      const blob = sessionId
-        ? await exportSessionCSV(sessionId, channelNames, convert)
-        : await exportCSV(channelNames, convert);
+      const blob = await exportSessionCSV(sessionId, channelNames, convert);
       const baseName = exportBaseName
         ? sanitizeExportFilePart(exportBaseName)
         : fileName
