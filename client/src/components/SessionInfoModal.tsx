@@ -36,9 +36,10 @@ interface FieldDef {
 }
 
 function formatDuration(ms: number): string {
-  const totalSec = ms / 1000;
-  const min = Math.floor(totalSec / 60);
-  const sec = (totalSec % 60).toFixed(2);
+  // Round before splitting, so 119.996 s carries into 2:00.00 instead of 1:60.00.
+  const centis = Math.round(ms / 10);
+  const min = Math.floor(centis / 6000);
+  const sec = ((centis % 6000) / 100).toFixed(2);
   return `${min}:${sec.padStart(5, '0')}`;
 }
 
