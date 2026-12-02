@@ -5,7 +5,7 @@
 import { useState, useCallback, useMemo, useRef } from 'react';
 import { toColumns, toSamples, type XRKSession, type ChannelSample, type ChannelData, type ParseProgress } from './xrk-parser';
 import { evaluateFormula, extractChannelNames, type ChannelMap } from './formula-engine';
-import { API_BASE, fetchChannelData } from './api';
+import { evaluatePython, fetchChannelData } from './api';
 import { createCursorStore } from './cursorStore';
 
 export interface ActiveChannel {
@@ -191,17 +191,7 @@ async function computePythonSamples(
     if (data) payload[name] = data;
   }
   try {
-    const resp = await fetch(`${API_BASE}/api/derived/evaluate`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ expression, channels: payload }),
-    });
-    if (!resp.ok) {
-      const body = await resp.json().catch(() => ({ message: resp.statusText }));
-      return body.detail || body.message || `Server error: ${resp.status}`;
-    }
-    const result = await resp.json();
-    return toSamples(result);
+    return toSamples(await evaluatePython(expression, payload));
   } catch (err) {
     return err instanceof Error ? err.message : String(err);
   }

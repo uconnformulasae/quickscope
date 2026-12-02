@@ -370,6 +370,17 @@ export async function fetchChannelData(
   return new Map(Object.entries(data));
 }
 
+/** Run a derived channel's Python script on the backend against `channels`. */
+export async function evaluatePython(expression: string, channels: Record<string, ChannelData>): Promise<ChannelData> {
+  const res = await fetch(`${API_BASE}/api/derived/evaluate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ expression, channels }),
+  });
+  if (!res.ok) throw await detailError(res, 'Server error');
+  return res.json();
+}
+
 export async function fetchGPS(): Promise<GPSData | null> {
   const res = await fetch(`${API_BASE}/api/gps${dataSessionParam('?')}`);
   if (!res.ok) {
