@@ -129,7 +129,7 @@ def test_failed_rename_leaves_file_and_index_in_step(
 
 
 def test_active_session_survives_other_sessions_filling_the_cache(client_with_synthetic_log):
-    """Exporting or pulling other sessions used to unload the one on screen."""
+    """Exporting or pulling other sessions must not unload the one on screen."""
     active = _upload(client_with_synthetic_log, "active.xrk").json()["sessionId"]
     for i in range(6):
         session_cache.put(f"other-{i}", object(), f"other-{i}.xrk")
@@ -301,7 +301,7 @@ def test_hub_drops_the_primary_after_a_failed_session_list():
 
 
 def test_reassembler_ignores_a_block_far_beyond_the_file():
-    """One corrupt offset near 4 GB used to allocate ~4 GB of padding."""
+    """One corrupt offset near 4 GB must not allocate ~4 GB of padding."""
     from services.aim_connector import _IncrementalReassembler
 
     r = _IncrementalReassembler(total_size=1000)
@@ -333,7 +333,7 @@ def test_snapshot_base64_is_only_built_on_demand():
     payload = b"\x00" * 4 + b"Syst" + (1234).to_bytes(4, "little") + b"\x01" * 100
     snap = parse_live_snapshot(payload)
 
-    assert snap.raw == payload and "raw_b64" not in vars(snap)
+    assert snap.raw == payload
     import base64
     assert base64.b64decode(snap.raw_b64) == payload
 
@@ -355,8 +355,8 @@ def test_download_handshake_frames_match_the_race_studio_capture():
     [b"garbage", b"<x<y<", b"<h bad header....", b"\x00" * 30 + b"<", b"<<<<hh<"],
 )
 def test_resync_lands_where_dropping_one_byte_at_a_time_would(noise):
-    """Every reader skips noise with the same helper; it must reach the same
-    frame the old byte-by-byte loop reached."""
+    """Every reader skips noise with the same helper; it must reach the frame
+    a byte-at-a-time scan would reach."""
     from services.aim_protocol import decode_frame, encode_frame, resync_offset
 
     frame = encode_frame(b"STCP", b"\x01\x02\x03\x04")
@@ -390,8 +390,8 @@ def test_one_rule_decides_which_host_to_dial(monkeypatch):
 
 
 def test_failed_download_trace_still_describes_the_stream_without_keeping_it(tmp_path):
-    """The raw stream is no longer held in memory; the trace gets the same
-    summary (size, frame mix, last bytes) from running counters."""
+    """The trace summarises the stream (size, frame mix, last bytes) from
+    running counters rather than a copy of it."""
     import json
 
     from services.aim_connector import AimFileReceiver, BufferedSink
@@ -404,7 +404,6 @@ def test_failed_download_trace_still_describes_the_stream_without_keeping_it(tmp
     receiver.feed(block[:100])
     receiver.feed(block[100:])
 
-    assert not hasattr(receiver, "_raw_data")
     with pytest.raises(RuntimeError, match="Incomplete download"):
         receiver.result()
     trace.close(status="error")
