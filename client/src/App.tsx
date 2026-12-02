@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildLapWindows } from './lib/lap-compare';
 import { useSessionViewPersistence } from './lib/useSessionViewPersistence';
 import { applyChannelColors } from './lib/channelColors';
@@ -22,11 +22,12 @@ import { ExportDialog } from './components/ExportDialog';
 import { SessionInfoModal } from './components/SessionInfoModal';
 import { SessionBrowser } from './components/SessionBrowser';
 import { SettingsDialog } from './components/SettingsDialog';
-import { LiveView } from './components/LiveView';
 import { Presence } from './lib/motion';
 import { ResizeHandle } from './components/ResizeHandle';
 import { Upload } from 'lucide-react';
 import { formatRate } from './lib/format-bytes';
+
+const LiveView = lazy(() => import('./components/LiveView').then(m => ({ default: m.LiveView })));
 
 type View = 'browser' | 'analysis' | 'live';
 
@@ -400,7 +401,9 @@ export default function App() {
   if (view === 'live') {
     return (
       <div className="flex flex-col h-full bg-background overflow-hidden">
-        <LiveView onBack={() => setView('browser')} aimDevice={liveAimDevice} />
+        <Suspense fallback={null}>
+          <LiveView onBack={() => setView('browser')} aimDevice={liveAimDevice} />
+        </Suspense>
       </div>
     );
   }

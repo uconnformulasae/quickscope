@@ -1,16 +1,14 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
 import type { XRKSession } from '../lib/xrk-parser';
 import type { ActiveChannel, AnalysisTab, TimeRange, DerivedChannel } from '../lib/useXRKStore';
 import type { ChannelSample } from '../lib/xrk-parser';
 import { BarChart3, Activity, ScatterChart, Timer, MapPin, type LucideIcon } from 'lucide-react';
-import { GPSMapView } from './GPSMapView';
 import { StatsTab } from './analysis/StatsTab';
 import { LapAnalysisTab } from './analysis/LapAnalysisTab';
 import { HistogramTab } from './analysis/HistogramTab';
 import { XYPlotTab } from './analysis/XYPlotTab';
 import { useCursorTime, type CursorStore } from '../lib/cursorStore';
 import type { Theme } from '../lib/useTheme';
-import type { ComponentProps } from 'react';
 
 interface AnalysisPanelProps {
   session: XRKSession;
@@ -33,6 +31,8 @@ interface AnalysisPanelProps {
   onToggleLap: (index: number) => void;
   onSetSelectedLaps: (indices: number[]) => void;
 }
+
+const GPSMapView = lazy(() => import('./GPSMapView').then(m => ({ default: m.GPSMapView })));
 
 /** GPS map that follows the live cursor. Subscribing here, and not in the
  *  panel, keeps a mouse move over the chart from re-rendering the other tabs. */
@@ -157,7 +157,9 @@ export function AnalysisPanel({
           />
         )}
         {analysisTab === 'gps' && (
-          <LiveCursorGPSMap cursorStore={cursorStore} sessionKey={session.metadata} lapMarkers={session.lapMarkers} selectedLaps={selectedLaps} />
+          <Suspense fallback={null}>
+            <LiveCursorGPSMap cursorStore={cursorStore} sessionKey={session.metadata} lapMarkers={session.lapMarkers} selectedLaps={selectedLaps} />
+          </Suspense>
         )}
         </div>
       </div>
