@@ -50,7 +50,7 @@ function drawCursorLine(
 function getStripYRange(dc: DrawContext, strip: StripLayout, def: { units: string }): [number, number] {
   // Use the same smoothed Y-ranges that the trace was drawn with
   if (dc.chartMode === 'overlay') {
-    const shared = dc.sharedYRanges.get(def.units || '');
+    const shared = dc.sharedYRanges.get(def.units);
     if (shared) return shared;
   } else {
     const smoothed = dc.smoothedYRanges.get(`ch:${strip.channelId}`);

@@ -15,7 +15,7 @@ export function buildLapWindows(markers: LapMarker[]): LapWindow[] {
   for (let i = 0; i < markers.length - 1; i++) {
     const startMs = markers[i].timestamp;
     const endMs = markers[i + 1].timestamp;
-    out.push({ index: i, lapNumber: markers[i].lapNumber ?? i + 1, startMs, endMs, durationMs: endMs - startMs });
+    out.push({ index: i, lapNumber: markers[i].lapNumber, startMs, endMs, durationMs: endMs - startMs });
   }
   return out;
 }

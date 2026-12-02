@@ -76,7 +76,7 @@ export function computeOverlayYRanges(dc: DrawContext): void {
   for (const strip of dc.strips) {
     const data = dc.channelDataMap.get(strip.channelId);
     if (!data) continue;
-    const units = data.def.units || '';
+    const units = data.def.units;
     let [mn, mx] = channelValueRange(dc, strip.channelId, data.allSamples);
     if (!isFinite(mn)) { mn = 0; mx = 1; }
     const existing = unitMinMax.get(units);
@@ -153,7 +153,7 @@ export function drawStrips(dc: DrawContext): void {
     const { allSamples, def } = data;
     const series = seriesOf(dc, allSamples);
 
-    const [yMin, yMax] = computeStripYRange(dc, strip, allSamples, def.units || '');
+    const [yMin, yMax] = computeStripYRange(dc, strip, allSamples, def.units);
     // Min-max per-pixel optimization for rendering (pixel-identical output)
     const ds = series.trace;
     const ySpan = yMax - yMin || 1;
@@ -272,13 +272,13 @@ export function drawStrips(dc: DrawContext): void {
     // so no later channel's line paints over a box.
     const mm = series.minMax;
     pendingMarkers.push({
-      strip, mm, valToY, units: def.units || '',
+      strip, mm, valToY, units: def.units,
       trace: {
         xs: labelTrace.map(p => dc.timeToX(p.timestamp / 1000, xRange, plotW)),
         ys: labelTrace.map(p => valToY(p.value)),
       },
     });
-    if (chartMode !== 'overlay') drawMinMaxReadout(dc, strip, mm, def.units || '');
+    if (chartMode !== 'overlay') drawMinMaxReadout(dc, strip, mm, def.units);
 
     // Y-axis
     drawYAxis(dc, strip, yTicks, valToY, def, overlayAxesDrawn);
@@ -407,7 +407,7 @@ function drawYAxis(
   const { ctx, w, lm, rm, chartMode } = dc;
 
   if (chartMode === 'overlay') {
-    const units = def.units || '';
+    const units = def.units;
     const axisInfo = dc.overlayAxisLayout.unitAxes.get(units);
     if (!axisInfo) return;
     const { side, sideIndex } = axisInfo;
@@ -491,7 +491,7 @@ function overlayLegendEntries(dc: DrawContext): LegendEntry[] {
     const data = dc.channelDataMap.get(strip.channelId);
     if (!data) continue;
     const mm = seriesOf(dc, data.allSamples).minMax;
-    const label = mm ? `${data.def.shortName} (${minMaxText(mm, data.def.units || '')})` : data.def.shortName;
+    const label = mm ? `${data.def.shortName} (${minMaxText(mm, data.def.units)})` : data.def.shortName;
     entries.push({ label, color: strip.color, dash: [] });
   }
   dc.compare?.laps.forEach((lap, i) => entries.push({

@@ -112,7 +112,7 @@ const LIGHT_COLOR_MAP: Record<string, string> = {
 /** Map a channel color to a light-mode variant if needed. */
 export function resolveChartColor(hex: string, theme: 'dark' | 'light'): string {
   if (theme === 'dark') return hex;
-  return LIGHT_COLOR_MAP[hex.toLowerCase()] || LIGHT_COLOR_MAP[hex] || hex;
+  return LIGHT_COLOR_MAP[hex.toLowerCase()] || hex;
 }
 
 const DARK_COLOR_MAP: Record<string, string> = Object.fromEntries(
