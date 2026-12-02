@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useRef } from 'react';
 import { Check } from 'lucide-react';
+import { usePopoverDismiss } from '../lib/usePopoverDismiss';
 
 export interface UnitMenuChannel {
   shortName: string;
@@ -27,21 +28,7 @@ interface ChartUnitMenuProps {
 export function ChartUnitMenu({ channels, options, current, defaultUnit, overridden, x, y, onPick, onClose }: ChartUnitMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   const title = channels.map(c => c.shortName).join(', ');
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    // Defer so the click that opened the menu doesn't close it.
-    const t = setTimeout(() => window.addEventListener('mousedown', onDown), 0);
-    return () => {
-      clearTimeout(t);
-      window.removeEventListener('keydown', onKey);
-      window.removeEventListener('mousedown', onDown);
-    };
-  }, [onClose]);
+  usePopoverDismiss(ref, onClose);
 
   const item = 'w-full flex items-center gap-2 px-2.5 py-1 text-left text-xs rounded hover:bg-muted/60';
 
