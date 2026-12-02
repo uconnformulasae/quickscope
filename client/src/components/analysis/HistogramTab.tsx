@@ -1,7 +1,8 @@
 import { useRef } from 'react';
 import type { XRKSession, ChannelSample } from '../../lib/xrk-parser';
 import type { ActiveChannel, DerivedChannel } from '../../lib/useXRKStore';
-import { resolveChannel, resolveSamples, getPlotlyColors } from './analysis-helpers';
+import { getPlotlyColors } from './analysis-helpers';
+import { resolveChannel, resolveSamples } from '../../lib/resolve-channel';
 import { usePlotlyChart } from './usePlotlyChart';
 import { useDisplaySamples } from '../../lib/useDisplaySamples';
 import type { Theme } from '../../lib/useTheme';

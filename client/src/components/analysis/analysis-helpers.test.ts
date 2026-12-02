@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { formatNum, resolveChannel, resolveSamples } from './analysis-helpers';
+import { formatNum } from './analysis-helpers';
+import { resolveChannel, resolveSamples } from '../../lib/resolve-channel';
 import type { ChannelDef, XRKSession } from '../../lib/xrk-parser';
 import type { DerivedChannel } from '../../lib/useXRKStore';
 

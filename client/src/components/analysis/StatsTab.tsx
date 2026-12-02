@@ -3,7 +3,8 @@ import type { XRKSession, ChannelSample } from '../../lib/xrk-parser';
 import { computeStats, formatTime } from '../../lib/xrk-parser';
 import type { ActiveChannel, TimeRange, DerivedChannel } from '../../lib/useXRKStore';
 import { TrendingUp, Crosshair } from 'lucide-react';
-import { resolveChannel, resolveSamples, formatNum } from './analysis-helpers';
+import { formatNum } from './analysis-helpers';
+import { resolveChannel, resolveSamples } from '../../lib/resolve-channel';
 import { useDisplaySamples } from '../../lib/useDisplaySamples';
 import { samplesInRange } from '../../lib/binary-search';
 

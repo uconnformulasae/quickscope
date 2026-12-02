@@ -17,6 +17,7 @@ import { usePreferences } from '../lib/usePreferences';
 import { convertibleUnits, resolveDisplayUnit } from '../lib/units';
 import { ChartUnitMenu } from './ChartUnitMenu';
 import { useDisplaySamples } from '../lib/useDisplaySamples';
+import { resolveChannel, resolveSamples } from '../lib/resolve-channel';
 import { buildLapWindows, selectedWindows, shiftToLap, lapColor } from '../lib/lap-compare';
 import { formatLapTime } from '../lib/xrk-parser';
 import { createValueStore, useStoreValue, type ValueStore } from '../lib/cursorStore';
@@ -122,28 +123,16 @@ export function TelemetryChart({
     ? Math.max(...compareLaps.map(l => l.durationMs)) / 1000
     : session.durationMs / 1000;
 
-  // Resolve channels: get definition + all samples for each visible channel
   const baseChannelDataMap = useMemo(() => {
     const map = new Map<number, ChartChannel>();
     for (const ac of activeChannels) {
-      const sessionChan = session.channels.get(ac.channelId);
-      if (sessionChan) {
-        const d = display(ac.channelId, sessionChan.shortName, sessionChan.units, session.samples.get(ac.channelId) || []);
-        map.set(ac.channelId, {
-          def: { shortName: sessionChan.shortName, units: d.unit, color: ac.color },
-          allSamples: d.samples,
-        });
-        continue;
-      }
-      // Check derived
-      const dc = derivedChannels?.find(d => d.id === ac.channelId);
-      if (dc) {
-        const d = display(ac.channelId, dc.name, dc.units, derivedSamplesMap?.get(ac.channelId) || []);
-        map.set(ac.channelId, {
-          def: { shortName: dc.name, units: d.unit, color: ac.color },
-          allSamples: d.samples,
-        });
-      }
+      const chan = resolveChannel(ac.channelId, session, derivedChannels);
+      if (!chan) continue;
+      const d = display(ac.channelId, chan.shortName, chan.units, resolveSamples(ac.channelId, session, derivedSamplesMap));
+      map.set(ac.channelId, {
+        def: { shortName: chan.shortName, units: d.unit, color: ac.color },
+        allSamples: d.samples,
+      });
     }
     return map;
   }, [activeChannels, session, derivedChannels, derivedSamplesMap, display]);
@@ -904,10 +893,8 @@ export function TelemetryChart({
 
       {unitMenu && (() => {
         const chans = unitMenu.channelIds.flatMap(id => {
-          const sc = session.channels.get(id);
-          const dc = derivedChannels?.find(d => d.id === id);
-          const shortName = sc?.shortName ?? dc?.name;
-          return shortName === undefined ? [] : [{ shortName, rawUnit: sc?.units ?? dc?.units ?? '' }];
+          const chan = resolveChannel(id, session, derivedChannels);
+          return chan ? [{ shortName: chan.shortName, rawUnit: chan.units }] : [];
         });
         if (chans.length === 0) return null;
         const first = chans[0];
