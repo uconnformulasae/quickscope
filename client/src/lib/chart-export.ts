@@ -19,6 +19,7 @@ import {
   visibleMinMax, placeLabelBox, contrastText,
 } from './chart-utils';
 import { sampleLowerBound as lowerBound, sampleUpperBound as upperBound } from './binary-search';
+import { sanitizeFilePart } from './sessionDisplayName';
 
 // ─── Public types ───────────────────────────────────────────────────────────
 
@@ -232,13 +233,6 @@ function formatStamp(d: Date): string {
 function isFullSession(spec: ChartExportSpec): boolean {
   const [x0, x1] = spec.xRange;
   return x0 <= 0.0005 && x1 >= spec.sessionDurationSec - 0.0005;
-}
-
-function sanitizeFilePart(s: string): string {
-  return s
-    .replace(/[^A-Za-z0-9._+-]+/g, '-')
-    .replace(/-{2,}/g, '-')
-    .replace(/^[-.]+|[-.]+$/g, '');
 }
 
 /** `<session file base>_<start>-<end>_<channels>.png`, filesystem-safe. */
