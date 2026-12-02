@@ -173,14 +173,12 @@ describe('LapAnalysisTab', () => {
     expect(onSelect).toHaveBeenCalledWith([]);
   });
 
-  it('truncates long channel names with the full name on hover', () => {
+  it('shows the full name of a long channel on hover', () => {
     const long = 'LF_BRKTempCH1_VeryLongName';
     const sess = lapSession();
     sess.channels.set(1, { ...sess.channels.get(1)!, shortName: long });
     render(<LapAnalysisTab session={sess} activeChannels={[{ channelId: 1, color: '#f00' }]} />);
-    const names = screen.getAllByTitle(long);
-    expect(names.length).toBeGreaterThan(0);
-    expect(names[0].className).toContain('truncate');
+    expect(screen.getAllByTitle(long)[0].textContent).toBe(long);
   });
 
   it('shows each lap\'s gap to the best lap and flags much slower laps', () => {

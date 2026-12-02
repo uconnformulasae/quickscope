@@ -20,8 +20,8 @@ const deviceSessions = [
 
 function renderPicker() {
   const props = { onClose: vi.fn(), onDownloaded: vi.fn() };
-  render(<AimSessionPicker {...props} />);
-  return props;
+  const { container } = render(<AimSessionPicker {...props} />);
+  return { ...props, container };
 }
 
 describe('AimSessionPicker', () => {
@@ -134,11 +134,11 @@ describe('AimSessionPicker', () => {
 
   it('closes on Escape and backdrop click', async () => {
     routes['/api/aim/sessions'] = () => ({ ok: true, sessions: [] });
-    const props = renderPicker();
+    const { onClose, container } = renderPicker();
     await screen.findByText('No sessions found on device');
     fireEvent.keyDown(window, { key: 'Escape' });
     fireEvent.click(screen.getByText('AiM Device Sessions'));
-    fireEvent.click(document.querySelector('.fixed') as Element);
-    expect(props.onClose).toHaveBeenCalledTimes(2);
+    fireEvent.click(container.firstChild as Element);
+    expect(onClose).toHaveBeenCalledTimes(2);
   });
 });
