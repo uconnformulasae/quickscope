@@ -505,20 +505,22 @@ class AimLiveClient:
         tcp_timeout = timeout if tcp_timeout is None else tcp_timeout
         configured = self.host
         self._emit_trace("connect_begin", configured_host=configured, timeout_s=timeout)
-        cached = None
         # When the session browser already found the logger, skip redundant UDP.
-        if discover_first:
-            cached_fresh = get_cached()
-            if cached_fresh is not None:
-                discover_first = False
-                cached = cached_fresh
-                self._emit_trace(
-                    "discover_skipped",
-                    reason="recent_cache",
-                    ip=cached_fresh.ip,
-                    cache_age_s=round(cached_fresh.age_s(), 2),
-                )
-        if discover_first:
+        cached = get_cached() if discover_first else None
+        if cached is not None:
+            self.host = cached.ip
+            self.identity = Identity(
+                ip=cached.ip,
+                model=cached.model,
+                serial=cached.serial,
+                vehicle=cached.vehicle,
+            )
+            self._emit_trace(
+                "using_cached_device",
+                ip=cached.ip,
+                cache_age_s=round(cached.age_s(), 2),
+            )
+        elif discover_first:
             self.identity = await discover()
             if self.identity is None:
                 self._emit_trace("discover_failed")
@@ -535,29 +537,15 @@ class AimLiveClient:
                 vehicle=self.identity.vehicle,
             )
         else:
-            if cached is not None:
-                self.host = cached.ip
-                self.identity = Identity(
-                    ip=cached.ip,
-                    model=cached.model,
-                    serial=cached.serial,
-                    vehicle=cached.vehicle,
-                )
-                self._emit_trace(
-                    "using_cached_device",
-                    ip=cached.ip,
-                    cache_age_s=round(cached.age_s(), 2),
-                )
-            else:
-                self.host = resolve_device_host(configured)
-                self.identity = Identity(ip=self.host)
-                self._emit_trace("using_configured_host", ip=self.host)
+            self.host = resolve_device_host(configured)
+            self.identity = Identity(ip=self.host)
+            self._emit_trace("using_configured_host", ip=self.host)
         logger.info(
             "AiM live connect: TCP %s:%d (configured=%s discover_first=%s timeout=%.1fs)",
             self.host,
             self.port,
             configured,
-            discover_first,
+            discover_first and cached is None,
             timeout,
         )
         await self._ensure_keepalive()
