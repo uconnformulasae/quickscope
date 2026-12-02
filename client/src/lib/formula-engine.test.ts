@@ -159,6 +159,8 @@ describe('errors', () => {
     ['diff()', /takes 1 argument/],
     ['smooth(A)', /takes 2 arguments/],
     ['pow(1)', /takes 2 arguments/],
+    ['min(A)', /^min\(\) takes 2 arguments$/],
+    ['max(1, 2, 3)', /^max\(\) takes 2 arguments$/],
     ['(1 + 2', /./],
     ['1 +', /./],
     ['', /./],

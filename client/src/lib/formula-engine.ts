@@ -519,14 +519,16 @@ function evalNode(node: ASTNode, channels: ChannelMap): EvalResult {
       }
 
       // min/max with 2 args (scalar or channel)
-      if (name === 'min' && node.args.length === 2) {
+      if (name === 'min') {
+        if (node.args.length !== 2) throw new Error('min() takes 2 arguments');
         const a = evalNode(node.args[0], channels);
         const b = evalNode(node.args[1], channels);
         if (typeof a === 'number' && typeof b === 'number') return Math.min(a, b);
         return combine(a, b, Math.min);
       }
 
-      if (name === 'max' && node.args.length === 2) {
+      if (name === 'max') {
+        if (node.args.length !== 2) throw new Error('max() takes 2 arguments');
         const a = evalNode(node.args[0], channels);
         const b = evalNode(node.args[1], channels);
         if (typeof a === 'number' && typeof b === 'number') return Math.max(a, b);
