@@ -40,16 +40,18 @@ The Windows job fetches the MatLabXRK DLL from [laz-/xrk](https://github.com/laz
 
 ## AiM live / download protocol tests
 
-Two layers, so the device protocol is tested on every PR without hardware:
+Three layers, so the device protocol is tested on every PR without hardware:
 
 1. **Fake logger (always runs).** `tests/fake_aim_device.py` is an in-process TCP server that answers
    `AimLiveClient` the way the EVO5 does (hello, enumeration, channel layout, live polling, session list)
    and can simulate drops, stalls, a silent hello and line noise. `tests/test_aim_live_client.py` drives
    the real client against it. Nothing to download.
-2. **Capture replay (runs when streams are available).** `tests/test_aim_live.py` and
-   `tests/test_aim_download.py` replay real Race Studio / QuickScope Wireshark captures. Raw `.pcapng`
-   files are never committed; `scripts/extract_aim_streams.py` keeps only the AiM TCP payload bytes
-   (`<stem>.server.bin.gz` / `<stem>.client.bin.gz`). The `test / ubuntu` job downloads them from the
+2. **Committed live captures (always runs).** `tests/test_aim_live.py` replays Race Studio live sessions
+   trimmed into `docs/protocol/captures/fixtures/`.
+3. **Pull/download replay (runs when streams are available).** `tests/test_aim_download.py`,
+   `tests/test_aim_pull_sequence.py` and `tests/test_aim_primary_download.py` replay Race Studio / QuickScope
+   pull captures. Those captures are not committed; `scripts/extract_aim_streams.py` keeps only the AiM TCP
+   payload bytes (`<stem>.server.bin.gz` / `<stem>.client.bin.gz`). The `backend` job downloads them from the
    **`aim-streams-v1`** release into `tests/fixtures/aim_streams/`; if the release is missing, those tests skip.
 
 Tests look for a capture in this order: `$QUICKSCOPE_AIM_CAPTURES`, `tests/fixtures/aim_streams/`, the repo
