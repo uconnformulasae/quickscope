@@ -3,7 +3,7 @@ import { formatChartElapsed } from '../lib/time-format';
 import type { ChannelSample } from '../lib/xrk-parser';
 import { RotateCcw, ImageDown, X } from 'lucide-react';
 import {
-  type TelemetryChartProps, type StripLayout, type DrawContext, type ChartFrameCache,
+  type TelemetryChartProps, type StripLayout, type DrawContext, type ChartFrameCache, type ChartChannel,
   LEFT_MARGIN, RIGHT_MARGIN, BOTTOM_AXIS_HEIGHT, MIN_STRIP_HEIGHT, AXIS_WIDTH,
   clamp, clampWindow, zoomWindow, niceAxisTicks, getChartColors, toDarkChartColor,
 } from '../lib/chart-utils';
@@ -129,7 +129,7 @@ export function TelemetryChart({
 
   // Resolve channels: get definition + all samples for each visible channel
   const baseChannelDataMap = useMemo(() => {
-    const map = new Map<number, { def: { shortName: string; units: string; color: string }; allSamples: ChannelSample[] }>();
+    const map = new Map<number, ChartChannel>();
     for (const ac of activeChannels) {
       const sessionChan = session.channels.get(ac.channelId);
       if (sessionChan) {

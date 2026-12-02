@@ -2,7 +2,7 @@
  * Chart drawing functions — grid, traces, axes, labels, legend, x-axis.
  */
 import type { ChannelSample } from './xrk-parser';
-import type { ChartSeriesCacheEntry, DrawContext, StripLayout } from './chart-utils';
+import type { ChartChannel, ChartSeriesCacheEntry, DrawContext, StripLayout } from './chart-utils';
 import {
   MONO_FONT, AXIS_WIDTH, scaledFont,
   BOTTOM_AXIS_HEIGHT,
@@ -379,7 +379,7 @@ function drawMinMaxReadout(dc: DrawContext, strip: StripLayout, mm: VisibleMinMa
 function drawYAxis(
   dc: DrawContext, strip: StripLayout, yTicks: number[],
   valToY: (v: number) => number,
-  def: { shortName: string; units: string; color: string },
+  def: ChartChannel['def'],
   overlayAxesDrawn: Set<string>,
 ) {
   const { ctx, w, lm, rm, chartMode } = dc;

@@ -1,7 +1,7 @@
 /** Client for the QuickScope backend's HTTP and WebSocket API. */
 
 import { filenameFromContentDisposition } from './contentDisposition';
-import type { ChannelData, LapSource } from './xrk-parser';
+import type { ChannelData, LapSource, SessionMetadata } from './xrk-parser';
 
 export type { LapSource };
 
@@ -43,15 +43,7 @@ function dataSessionParam(prefix: '?' | '&'): string {
 // ─── Types ──────────────────────────────────────────────────────────────────
 
 export interface SessionInfo {
-  metadata: {
-    vehicle: string;
-    driver: string;
-    date: string;
-    time: string;
-    venue: string;
-    championship: string;
-    sessionType: string;
-  };
+  metadata: SessionMetadata;
   channels: {
     name: string;
     units: string;

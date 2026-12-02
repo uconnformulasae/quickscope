@@ -241,7 +241,7 @@ export function useAppState() {
     xyYChannelId: null,
     chartMode: 'separate',
     selectedLaps: [],
-    viewMode: 'chart' as ViewMode,
+    viewMode: 'chart',
     leftSidebarOpen: true,
     rightSidebarOpen: true,
     channelSearch: '',

@@ -1,9 +1,8 @@
 /**
  * Shared types, constants, and pure helper functions for the telemetry chart.
  */
-import type { ChannelSample } from './xrk-parser';
+import type { ChannelSample, XRKSession } from './xrk-parser';
 import type { ActiveChannel, TimeRange, DerivedChannel, ChartMode } from './useXRKStore';
-import type { XRKSession } from './xrk-parser';
 import type { LapWindow } from './lap-compare';
 import type { CursorStore } from './cursorStore';
 import type { Theme } from './useTheme';
@@ -47,6 +46,13 @@ export interface StripLayout {
   units: string;
 }
 
+/** A channel as the chart draws it: its display name and unit, trace colour
+ *  and samples (unit-converted, lap-relative in compare mode). */
+export interface ChartChannel {
+  def: { shortName: string; units: string; color: string };
+  allSamples: ChannelSample[];
+}
+
 /** Shared context passed to all chart drawing functions */
 export interface DrawContext {
   ctx: CanvasRenderingContext2D;
@@ -58,7 +64,7 @@ export interface DrawContext {
   xRange: [number, number];
   xTicks: number[];
   strips: StripLayout[];
-  channelDataMap: Map<number, { def: { shortName: string; units: string; color: string }; allSamples: ChannelSample[] }>;
+  channelDataMap: Map<number, ChartChannel>;
   chartMode: ChartMode;
   sharedYRanges: Map<string, [number, number]>;
   /** Canvas x of a time (seconds) at this frame's xRange and plot width. */
