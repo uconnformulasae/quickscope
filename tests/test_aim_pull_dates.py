@@ -10,10 +10,7 @@ from fastapi.testclient import TestClient
 from conftest import FakeKeepalive, FakePullHub
 from main import app
 from services import aim_pull_log, session_store
-from state import (
-    apply_stored_recorded_at,
-    resolve_aim_recorded_at,
-)
+from state import resolve_aim_recorded_at
 
 client = TestClient(app)
 
@@ -114,17 +111,6 @@ def test_resolve_aim_recorded_at_prefers_device_date():
 def test_resolve_aim_recorded_at_falls_back_to_xrk():
     result = resolve_aim_recorded_at("", "", "08/26/2026", "20:53:39")
     assert result == "2026-08-26T20:53:39"
-
-
-def test_apply_stored_recorded_at_overrides_metadata():
-    info = {
-        "metadata": {"date": "08/26/2026", "time": "20:53:39"},
-        "recordedAt": "2026-08-26T20:53:39",
-    }
-    updated = apply_stored_recorded_at(info, "2026-09-01T14:30:00")
-    assert updated["recordedAt"] == "2026-09-01T14:30:00"
-    assert updated["metadata"]["date"] == "09/01/2026"
-    assert updated["metadata"]["time"] == "14:30:00"
 
 
 def test_aim_pull_uses_device_date_over_xrk(

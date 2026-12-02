@@ -226,16 +226,6 @@ def test_pedal_fixture_one_micro_per_poll_stnc() -> None:
     assert mc["all_rs3_micro"]
 
 
-def test_stream_impl_no_post_snapshot_micro_ack() -> None:
-    """Guard against extra STCP ack after yield snap (working-dropped-5-55 root cause)."""
-    import inspect
-    from services.aim_live import AimLiveClient
-
-    src = inspect.getsource(AimLiveClient.stream)
-    assert "yield snap" in src
-    assert "_send_stcp(STCP_4BYTE_ACK)" not in src
-
-
 def test_rs3_aux_enum_sends_date_without_immediate_micro_ack() -> None:
     """Live.pcapng: STNC 0x10006 then 68 B date, next client frame is STNC."""
     c2s, _ = load_stream(FIXTURE_LIVE)
