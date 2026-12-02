@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING, AsyncIterator, Callable, Optional
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from services.aim_connector import BufferedSink
     from services.aim_download_trace import AimDownloadTrace
     from services.aim_live_trace import AimLiveTrace
 
@@ -1425,7 +1426,7 @@ class AimLiveClient:
             if pl[24] == _STCP_OP_Q:
                 return struct.unpack_from("<I", pl, 16)[0]
 
-    async def _flush_sink(self, sink) -> None:  # noqa: ANN001
+    async def _flush_sink(self, sink: BufferedSink) -> None:
         data = sink.take()
         if not data:
             return

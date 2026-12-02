@@ -23,7 +23,7 @@ from services import (
 from services.aim_discovery import resolve_device_host
 from services.aim_keepalive import AimKeepalive
 from services import aim_pull_indexer, aim_pull_progress
-from services.aim_primary_hub import AimLiveActiveError, get_aim_primary_hub
+from services.aim_primary_hub import AimLiveActiveError, AimPrimaryHub, get_aim_primary_hub
 from parsers.parse_gate import PRIORITY_INTERACTIVE
 from services.session_cache import session_cache
 from state import (
@@ -439,7 +439,7 @@ def _pull_lock() -> asyncio.Lock:
     return lock
 
 
-async def _run_pull(hub, filenames: list[str], batch: "_PullBatch", device_ip: str) -> dict:  # noqa: ANN001
+async def _run_pull(hub: AimPrimaryHub, filenames: list[str], batch: "_PullBatch", device_ip: str) -> dict:
     aim_pull_progress.begin_pull()
     try:
         try:
@@ -491,7 +491,7 @@ async def _start_download_keepalive(host: str) -> AimKeepalive | None:
 
 
 async def _download_legacy(
-    hub,  # noqa: ANN001
+    hub: AimPrimaryHub,
     filenames: list[str],
     device_meta_by_file: dict[str, dict],
     batch: "_PullBatch",
@@ -510,7 +510,7 @@ async def _download_legacy(
     try:
         for file_index, filename in enumerate(filenames, start=first_index):
             device_meta = device_meta_by_file.get(filename, {})
-            expected_size = int(device_meta.get("size", 0) or 0)
+            expected_size = device_meta.get("size", 0)
             aim_pull_progress.start_file(file_index, filename, expected_size)
             dest_dir = session_store.session_file_path(filename).parent
             started = time.monotonic()
@@ -577,7 +577,7 @@ class _PullBatch:
 
     def _register(self, filename: str, path: Path, duration_s: float, device_meta: dict) -> None:
         file_bytes = path.stat().st_size
-        expected_size = int(device_meta.get("size", 0) or 0)
+        expected_size = device_meta.get("size", 0)
         if expected_size > 0 and file_bytes < expected_size:
             raise RuntimeError(
                 f"Incomplete download: got {file_bytes} bytes, expected {expected_size} bytes"

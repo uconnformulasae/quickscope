@@ -174,7 +174,7 @@ class AimPrimaryHub:
                 result.device_meta_by_file = _meta_by_file(sessions)
                 for index, filename in enumerate(filenames, start=1):
                     meta = result.device_meta_by_file.get(filename, {})
-                    expected_size = int(meta.get("size", 0) or 0)
+                    expected_size = meta.get("size", 0)
                     if on_file_start is not None:
                         on_file_start(index, filename, expected_size)
                     started = time.monotonic()
