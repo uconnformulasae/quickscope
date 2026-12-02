@@ -25,7 +25,7 @@ function recordingContext() {
 
 const colors: ChartColors = {
   grid: 'grid', text: 'text', cursor: 'cursor', cursorPill: 'pill', cursorPillText: 'pillText',
-  deltaFill: 'deltaFill', deltaLine: 'deltaLine', deltaPanel: 'deltaPanel', deltaAccent: 'deltaAccent',
+  deltaFill: 'deltaFill', deltaLine: 'deltaLine',
   separator: 'sep', hoverLine: 'hover', lapMarker: 'lap', lapText: 'lapText',
 };
 

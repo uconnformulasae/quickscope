@@ -17,9 +17,8 @@ export interface TelemetryChartProps {
   onViewRangeChange: (range: TimeRange | null) => void;
   derivedChannels?: DerivedChannel[];
   derivedSamplesMap?: Map<number, ChannelSample[]>;
-  cursorTime?: number | null;
-  /** Live cursor shared with the rest of the app; takes the place of
-   *  `cursorTime` and lets the chart follow it without a React re-render. */
+  /** Live cursor shared with the rest of the app; the chart follows it
+   *  without a React re-render. */
   cursorStore?: CursorStore;
   onCursorTimeChange?: (t: number | null) => void;
   chartMode?: ChartMode;
@@ -71,8 +70,6 @@ export interface DrawContext {
   fontScale: number;
   /** Non-null in lap compare mode. */
   compare: CompareContext | null;
-  /** Height of the band above the strips (overlay legend); 0 when none. */
-  topInset?: number;
   /** Per-series results kept between frames (see ChartFrameCache). Optional:
    *  without it every frame recomputes, which is what the tests rely on. */
   cache?: ChartFrameCache;
@@ -149,8 +146,6 @@ export interface ChartColors {
   cursorPillText: string;
   deltaFill: string;
   deltaLine: string;
-  deltaPanel: string;
-  deltaAccent: string;
   separator: string;
   hoverLine: string;
   lapMarker: string;
@@ -167,8 +162,6 @@ export function getChartColors(el: HTMLElement): ChartColors {
     cursorPillText: s.getPropertyValue('--chart-cursor-pill-text').trim(),
     deltaFill: s.getPropertyValue('--chart-delta-fill').trim(),
     deltaLine: s.getPropertyValue('--chart-delta-line').trim(),
-    deltaPanel: s.getPropertyValue('--chart-delta-panel').trim(),
-    deltaAccent: s.getPropertyValue('--chart-delta-accent').trim(),
     separator: s.getPropertyValue('--chart-separator').trim(),
     hoverLine: s.getPropertyValue('--chart-hover-line').trim(),
     lapMarker: s.getPropertyValue('--chart-lap-marker').trim(),
@@ -205,20 +198,6 @@ export function interpolateValue(samples: ChannelSample[], tMs: number): number 
 export function nearestSample(samples: ChannelSample[], tMs: number): ChannelSample | null {
   if (samples.length === 0) return null;
   return samples[nearestSampleIndex(samples, tMs)];
-}
-
-export function brightenColor(hex: string, amount: number): string {
-  // Expand shorthand #rgb to #rrggbb so it parses as three byte pairs.
-  if (/^#[0-9a-f]{3}$/i.test(hex)) {
-    hex = `#${hex[1]}${hex[1]}${hex[2]}${hex[2]}${hex[3]}${hex[3]}`;
-  }
-  const r = parseInt(hex.slice(1, 3), 16);
-  const g = parseInt(hex.slice(3, 5), 16);
-  const b = parseInt(hex.slice(5, 7), 16);
-  const nr = clamp(Math.round(r + (255 - r) * amount), 0, 255);
-  const ng = clamp(Math.round(g + (255 - g) * amount), 0, 255);
-  const nb = clamp(Math.round(b + (255 - b) * amount), 0, 255);
-  return `#${nr.toString(16).padStart(2, '0')}${ng.toString(16).padStart(2, '0')}${nb.toString(16).padStart(2, '0')}`;
 }
 
 /** Generate nice tick values for a range. */

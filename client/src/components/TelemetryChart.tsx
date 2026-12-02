@@ -50,7 +50,6 @@ export function TelemetryChart({
   onViewRangeChange,
   derivedChannels,
   derivedSamplesMap,
-  cursorTime,
   cursorStore,
   onCursorTimeChange,
   chartMode = 'separate',
@@ -209,33 +208,27 @@ export function TelemetryChart({
     };
   }, [chartMode, overlayAxisLayout, fontScale]);
 
-  // ─── New channel data: restart y-range smoothing and redraw ─────────────
+  // New channels or a new layout start without stale y-range lerp state.
   useEffect(() => {
-    // Reset smoothed Y-ranges so new channels start without stale lerp state
     smoothedYRanges.current.clear();
-    requestDraw();
-  }, [channelDataMap]);
+  }, [channelDataMap, chartMode]);
 
-  // ─── Sync external cursor (prop or shared store) → internal cursorXRef ──
-  const applyExternalCursor = useCallback((t: number | null | undefined) => {
-    if (t === undefined || t === cursorXRef.current) return;
-    cursorXRef.current = t;
-    if (t === null) clickedXRef.current = null;
-    requestDraw();
-  }, []);
-
-  useEffect(() => {
-    applyExternalCursor(cursorTime);
-  }, [cursorTime, applyExternalCursor]);
-
+  // ─── Sync the shared cursor store → internal cursorXRef ─────────────────
   // The store is read by subscription, not as a prop, so a cursor move set
   // from elsewhere (jump to a lap, a cleared session) redraws the canvas
   // without re-rendering this component.
   useEffect(() => {
     if (!cursorStore) return;
-    applyExternalCursor(cursorStore.get());
-    return cursorStore.subscribe(() => applyExternalCursor(cursorStore.get()));
-  }, [cursorStore, applyExternalCursor]);
+    const applyExternalCursor = () => {
+      const t = cursorStore.get();
+      if (t === cursorXRef.current) return;
+      cursorXRef.current = t;
+      if (t === null) clickedXRef.current = null;
+      requestDraw();
+    };
+    applyExternalCursor();
+    return cursorStore.subscribe(applyExternalCursor);
+  }, [cursorStore]);
 
   /** Mouse handlers must not call setState (it re-renders the chart on every
    *  move), so the pointer shape is written straight to the DOM. */
@@ -383,7 +376,6 @@ export function TelemetryChart({
     // on traces, lap labels or the delta panel.
     const legendBand = overlayLegendHeight(dc);
     if (legendBand > 0) {
-      dc.topInset = legendBand;
       dc.strips = strips.map(st => ({ ...st, top: st.top + legendBand, height: Math.max(20, st.height - legendBand) }));
     }
 
@@ -453,16 +445,6 @@ export function TelemetryChart({
 
     return () => ro.disconnect();
   }, [requiredCanvasHeight, numVisible]); // re-run when canvas appears or size changes
-
-  // Trigger redraws when data or display mode changes
-  useEffect(() => {
-    requestDraw();
-  }, [channelDataMap, visibleChannels, viewRange, chartMode]);
-
-  // Clear smoothed Y-ranges when chart mode changes to avoid stale lerp state
-  useEffect(() => {
-    smoothedYRanges.current.clear();
-  }, [chartMode]);
 
   // ─── Mouse events ─────────────────────────────────────────────────────
   const getEffectiveXRange = useCallback((): [number, number] => {

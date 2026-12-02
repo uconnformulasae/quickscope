@@ -67,8 +67,6 @@
     --chart-cursor-pill-text: #dde1ec;
     --chart-delta-fill: rgba(34,211,238,0.10);
     --chart-delta-line: rgba(34,211,238,0.7);
-    --chart-delta-panel: rgba(13,14,20,0.92);
-    --chart-delta-accent: #22d3ee;
     --chart-separator: rgba(255,255,255,0.08);
     --chart-hover-line: rgba(255,255,255,0.25);
     --chart-lap-marker: rgba(247,127,0,0.35);
@@ -106,8 +104,6 @@
     --chart-cursor-pill-text: #dde1ec;
     --chart-delta-fill: rgba(34,211,238,0.10);
     --chart-delta-line: rgba(34,211,238,0.7);
-    --chart-delta-panel: rgba(13,14,20,0.92);
-    --chart-delta-accent: #22d3ee;
     --chart-separator: rgba(255,255,255,0.08);
     --chart-hover-line: rgba(255,255,255,0.25);
     --chart-lap-marker: rgba(247,127,0,0.35);
@@ -161,8 +157,6 @@
     --chart-cursor-pill-text: #131520;
     --chart-delta-fill: rgba(14,165,201,0.12);
     --chart-delta-line: rgba(14,165,201,0.8);
-    --chart-delta-panel: rgba(255,255,255,0.95);
-    --chart-delta-accent: #0e7490;
     --chart-separator: rgba(0,0,0,0.08);
     --chart-hover-line: rgba(0,0,0,0.3);
     --chart-lap-marker: rgba(180,90,0,0.35);

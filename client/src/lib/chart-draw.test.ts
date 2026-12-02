@@ -31,7 +31,7 @@ function recordingContext() {
 
 const colors = {
   grid: 'grid', text: 'text', cursor: 'c', cursorPill: 'p', cursorPillText: 'pt', deltaFill: 'df', deltaLine: 'dl',
-  deltaPanel: 'dp', deltaAccent: 'da', separator: 'sep', hoverLine: 'h', lapMarker: 'lm', lapText: 'lt',
+  separator: 'sep', hoverLine: 'h', lapMarker: 'lm', lapText: 'lt',
 } as ChartColors;
 
 const lap = (offset: number): ChannelSample[] =>

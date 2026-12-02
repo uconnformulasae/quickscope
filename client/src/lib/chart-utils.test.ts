@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  brightenColor,
   clamp,
   contrastText,
   formatTimeSec,
@@ -99,20 +98,6 @@ describe('formatting', () => {
     expect(formatTimeSec(-0.0001)).toBe('0.0s');
     expect(formatTimeSec(-0.0004, 0.01)).toBe('0.000s');
     expect(formatTimeSec(-0.5)).toBe('-0.5s');
-  });
-});
-
-describe('brightenColor', () => {
-  it('moves toward white and stays a valid hex', () => {
-    expect(brightenColor('#000000', 0)).toBe('#000000');
-    expect(brightenColor('#000000', 1)).toBe('#ffffff');
-  });
-
-  it('expands shorthand #rgb before brightening', () => {
-    expect(brightenColor('#fff', 0)).toBe('#ffffff');
-    expect(brightenColor('#000', 0.5)).toBe('#808080');
-    expect(brightenColor('#f00', 0)).toBe('#ff0000');
-    expect(brightenColor('#ff0000', 0.5)).toBe('#ff8080');
   });
 });
 
