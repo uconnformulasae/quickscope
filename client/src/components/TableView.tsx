@@ -7,6 +7,7 @@ import { buildTableData } from '../lib/table-data';
 import { nearestIndex } from '../lib/binary-search';
 import { useDisplaySamples } from '../lib/useDisplaySamples';
 import { formatValue } from '../lib/chart-utils';
+import { resolveChannel } from '../lib/resolve-channel';
 
 interface TableViewProps {
   session: XRKSession;
@@ -34,18 +35,16 @@ export function TableView({
   const columns = useMemo(() => {
     return activeChannels
       .map(ac => {
-        const isDerived = ac.channelId >= 10000;
-        const channelDef = session.channels.get(ac.channelId);
-        const derivedDef = derivedChannels?.find(dc => dc.id === ac.channelId);
+        const chan = resolveChannel(ac.channelId, session, derivedChannels);
         return {
           channelId: ac.channelId,
-          name: isDerived ? (derivedDef?.name || `DC${ac.channelId}`) : (channelDef?.shortName || `Ch${ac.channelId}`),
-          rawUnits: isDerived ? (derivedDef?.units || '') : (channelDef?.units || ''),
+          name: chan?.shortName || `${ac.channelId >= 10000 ? 'DC' : 'Ch'}${ac.channelId}`,
+          rawUnits: chan?.units || '',
           color: ac.color,
         };
       })
       .map(c => ({ ...c, units: display.unitOf(c.name, c.rawUnits) }));
-  }, [activeChannels, session.channels, derivedChannels, display]);
+  }, [activeChannels, session, derivedChannels, display]);
 
   // Samples for the shown columns, in display units
   const allSamplesMap = useMemo(() => {
