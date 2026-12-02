@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   clamp,
+  clampWindow,
+  zoomWindow,
   contrastText,
   formatTimeSec,
   formatValue,
@@ -26,6 +28,19 @@ describe('clamp', () => {
     expect(clamp(5, 0, 10)).toBe(5);
     expect(clamp(-1, 0, 10)).toBe(0);
     expect(clamp(11, 0, 10)).toBe(10);
+  });
+});
+
+describe('clampWindow / zoomWindow', () => {
+  it('slides a window that overhangs either end back in, keeping its span', () => {
+    expect(clampWindow(-2, 3, 10)).toEqual([0, 5]);
+    expect(clampWindow(8, 12, 10)).toEqual([6, 10]);
+    expect(clampWindow(-1, 12, 10)).toEqual([0, 10]);
+  });
+
+  it('zooms out to the whole session (null) once a window covers 99.8 % of it', () => {
+    expect(zoomWindow(0.01, 9.99, 10)).toBeNull();
+    expect(zoomWindow(1, 9, 10)).toEqual([1, 9]);
   });
 });
 

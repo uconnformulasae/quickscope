@@ -5,7 +5,7 @@ import { RotateCcw, ImageDown, X } from 'lucide-react';
 import {
   type TelemetryChartProps, type StripLayout, type DrawContext, type ChartFrameCache,
   LEFT_MARGIN, RIGHT_MARGIN, BOTTOM_AXIS_HEIGHT, MIN_STRIP_HEIGHT, AXIS_WIDTH,
-  clamp, niceAxisTicks, getChartColors, toDarkChartColor,
+  clamp, clampWindow, zoomWindow, niceAxisTicks, getChartColors, toDarkChartColor,
 } from '../lib/chart-utils';
 import { computeOverlayYRanges, drawStrips, drawOverlayLegend, drawCompareLegend, drawXAxis, overlayLegendHeight } from '../lib/chart-draw';
 import { computeDelta, drawCursors, hitTestCursor } from '../lib/chart-cursors';
@@ -274,17 +274,16 @@ export function TelemetryChart({
     }
   }, [deltaMode]);
 
-  // ─── Debounced onViewRangeChange ───────────────────────────────────────
-  const emitViewRange = useCallback((range: [number, number] | null) => {
+  /** Show this x range (null: the whole session), redraw, and tell the parent
+   *  once the gesture settles. */
+  const commitXRange = useCallback((range: [number, number] | null) => {
+    xRangeRef.current = range;
+    requestDraw();
     // Compare zoom is lap-relative: it must not leak into the session viewRange.
     if (compareRef.current) return;
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
     debounceTimerRef.current = setTimeout(() => {
-      if (!range) {
-        onViewRangeChange(null);
-      } else {
-        onViewRangeChange({ startMs: range[0] * 1000, endMs: range[1] * 1000 });
-      }
+      onViewRangeChange(range && { startMs: range[0] * 1000, endMs: range[1] * 1000 });
     }, VIEW_RANGE_DEBOUNCE_MS);
   }, [onViewRangeChange]);
 
@@ -488,10 +487,10 @@ export function TelemetryChart({
   }, [getEffectiveXRange, xToTime, leftMargin, rightMargin, onCursorTimeChange, syncCursorAttrs]);
 
   // Store wheel handler deps in a ref so the native listener stays stable
-  const wheelDepsRef = useRef({ sessionDuration, getEffectiveXRange, xToTime, emitViewRange, leftMargin, rightMargin });
+  const wheelDepsRef = useRef({ sessionDuration, getEffectiveXRange, xToTime, commitXRange, leftMargin, rightMargin });
   useEffect(() => {
-    wheelDepsRef.current = { sessionDuration, getEffectiveXRange, xToTime, emitViewRange, leftMargin, rightMargin };
-  }, [sessionDuration, getEffectiveXRange, xToTime, emitViewRange, leftMargin, rightMargin]);
+    wheelDepsRef.current = { sessionDuration, getEffectiveXRange, xToTime, commitXRange, leftMargin, rightMargin };
+  }, [sessionDuration, getEffectiveXRange, xToTime, commitXRange, leftMargin, rightMargin]);
 
   // Attach native wheel listener once with { passive: false }
   useEffect(() => {
@@ -500,7 +499,7 @@ export function TelemetryChart({
 
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      const { sessionDuration: dur, getEffectiveXRange: getXR, xToTime: x2t, emitViewRange: emit, leftMargin: lm, rightMargin: rm } = wheelDepsRef.current;
+      const { sessionDuration: dur, getEffectiveXRange: getXR, xToTime: x2t, commitXRange: commit, leftMargin: lm, rightMargin: rm } = wheelDepsRef.current;
       const plotW = canvasSizeRef.current.w - lm - rm;
       if (plotW <= 0) return;
 
@@ -516,23 +515,8 @@ export function TelemetryChart({
       const newSpan = (xRange[1] - xRange[0]) * factor;
 
       const ratio = (mouseX - lm) / plotW;
-      let newStart = tAtMouse - ratio * newSpan;
-      let newEnd = newStart + newSpan;
-
-      const clampedSpan = Math.min(newSpan, dur);
-      if (newStart < 0) { newStart = 0; newEnd = clampedSpan; }
-      if (newEnd > dur) { newEnd = dur; newStart = dur - clampedSpan; }
-      newStart = Math.max(0, newStart);
-      newEnd = Math.min(dur, newEnd);
-
-      if (newEnd - newStart >= dur * 0.998) {
-        xRangeRef.current = null;
-        emit(null);
-      } else {
-        xRangeRef.current = [newStart, newEnd];
-        emit([newStart, newEnd]);
-      }
-      requestDraw();
+      const newStart = tAtMouse - ratio * newSpan;
+      commit(zoomWindow(newStart, newStart + newSpan, dur));
     };
 
     canvas.addEventListener('wheel', onWheel, { passive: false });
@@ -577,18 +561,7 @@ export function TelemetryChart({
       const origRange = dragStartRef.current.xRange;
       const span = origRange[1] - origRange[0];
       const timeDelta = -(dx / plotW) * span;
-      let newStart = origRange[0] + timeDelta;
-      let newEnd = origRange[1] + timeDelta;
-
-      // Clamp
-      if (newStart < 0) { newEnd -= newStart; newStart = 0; }
-      if (newEnd > sessionDuration) { newStart -= (newEnd - sessionDuration); newEnd = sessionDuration; }
-      newStart = Math.max(0, newStart);
-      newEnd = Math.min(sessionDuration, newEnd);
-
-      xRangeRef.current = [newStart, newEnd];
-      emitViewRange([newStart, newEnd]);
-      requestDraw();
+      commitXRange(clampWindow(origRange[0] + timeDelta, origRange[1] + timeDelta, sessionDuration));
     } else {
       const overLabel = labelChannelsAt(mouseX, e.clientY - rect.top) !== null;
       setCursorStyle(overLabel ? 'pointer' : deltaModeRef.current && cursorAtX(mouseX) ? 'ew-resize' : 'crosshair');
@@ -609,7 +582,7 @@ export function TelemetryChart({
       }
       requestDraw();
     }
-  }, [sessionDuration, getEffectiveXRange, xToTime, emitViewRange, leftMargin, rightMargin, onCursorTimeChange, moveDraggedCursor, cursorAtX, labelChannelsAt]);
+  }, [sessionDuration, getEffectiveXRange, xToTime, commitXRange, leftMargin, rightMargin, onCursorTimeChange, moveDraggedCursor, cursorAtX, labelChannelsAt]);
 
   /** Place a cursor where the user clicked or tapped. In delta mode the first
    *  goes to A and later ones move B (shift moves A); otherwise it is the cursor. */
@@ -678,11 +651,7 @@ export function TelemetryChart({
     requestDraw();
   }, [onCursorTimeChange]);
 
-  const handleDoubleClick = useCallback(() => {
-    xRangeRef.current = null;
-    emitViewRange(null);
-    requestDraw();
-  }, [emitViewRange]);
+  const handleDoubleClick = useCallback(() => commitXRange(null), [commitXRange]);
 
   // ─── Touch event handlers ────────────────────────────────────
   const handleTouchStart = useCallback((e: React.TouchEvent) => {
@@ -737,15 +706,7 @@ export function TelemetryChart({
       const origRange = touchStartRef.current.xRange;
       const span = origRange[1] - origRange[0];
       const timeDelta = -(dx / plotW) * span;
-      let newStart = origRange[0] + timeDelta;
-      let newEnd = origRange[1] + timeDelta;
-      if (newStart < 0) { newEnd -= newStart; newStart = 0; }
-      if (newEnd > sessionDuration) { newStart -= (newEnd - sessionDuration); newEnd = sessionDuration; }
-      newStart = Math.max(0, newStart);
-      newEnd = Math.min(sessionDuration, newEnd);
-      xRangeRef.current = [newStart, newEnd];
-      emitViewRange([newStart, newEnd]);
-      requestDraw();
+      commitXRange(clampWindow(origRange[0] + timeDelta, origRange[1] + timeDelta, sessionDuration));
     } else if (touches.length === 2 && pinchStartRef.current) {
       // Pinch zoom
       const t1 = touches[0];
@@ -759,24 +720,10 @@ export function TelemetryChart({
       const newSpan = span * factor;
       const tAtCenter = xToTime(centerX, origRange, plotW);
       const ratio = (centerX - leftMargin) / plotW;
-      let newStart = tAtCenter - ratio * newSpan;
-      let newEnd = newStart + newSpan;
-
-      if (newStart < 0) { newEnd -= newStart; newStart = 0; }
-      if (newEnd > sessionDuration) { newStart -= (newEnd - sessionDuration); newEnd = sessionDuration; }
-      newStart = Math.max(0, newStart);
-      newEnd = Math.min(sessionDuration, newEnd);
-
-      if (newEnd - newStart >= sessionDuration * 0.998) {
-        xRangeRef.current = null;
-        emitViewRange(null);
-      } else {
-        xRangeRef.current = [newStart, newEnd];
-        emitViewRange([newStart, newEnd]);
-      }
-      requestDraw();
+      const newStart = tAtCenter - ratio * newSpan;
+      commitXRange(zoomWindow(newStart, newStart + newSpan, sessionDuration));
     }
-  }, [sessionDuration, xToTime, emitViewRange, leftMargin, rightMargin, moveDraggedCursor]);
+  }, [sessionDuration, xToTime, commitXRange, leftMargin, rightMargin, moveDraggedCursor]);
 
   const handleTouchEnd = useCallback((e: React.TouchEvent) => {
     e.preventDefault();
@@ -825,7 +772,6 @@ export function TelemetryChart({
 
   // ─── Reset zoom from toolbar ──────────────────────────────────────────
   const resetZoom = useCallback(() => {
-    xRangeRef.current = null;
     cursorXRef.current = null;
     cursor2XRef.current = null;
     clickedXRef.current = null;
@@ -835,9 +781,8 @@ export function TelemetryChart({
     }
     onCursorTimeChange?.(null);
     syncCursorAttrs();
-    emitViewRange(null);
-    requestDraw();
-  }, [emitViewRange, onCursorTimeChange, syncCursorAttrs]);
+    commitXRange(null);
+  }, [commitXRange, onCursorTimeChange, syncCursorAttrs]);
 
   const closeDelta = useCallback(() => setDeltaMode(false), []);
 

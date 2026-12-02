@@ -176,6 +176,20 @@ export function clamp(v: number, lo: number, hi: number) {
   return Math.max(lo, Math.min(hi, v));
 }
 
+/** Slide a time window back inside [0, dur], keeping its span when it fits. */
+export function clampWindow(start: number, end: number, dur: number): [number, number] {
+  if (start < 0) { end -= start; start = 0; }
+  if (end > dur) { start -= end - dur; end = dur; }
+  return [Math.max(0, start), Math.min(dur, end)];
+}
+
+/** A zoomed window clamped into the session; null (the whole session) once it
+ *  covers 99.8 % of it, so zooming out ends on the unzoomed view. */
+export function zoomWindow(start: number, end: number, dur: number): [number, number] | null {
+  const range = clampWindow(start, end, dur);
+  return range[1] - range[0] >= dur * 0.998 ? null : range;
+}
+
 /** Interpolate value at time `t` given sorted samples.
  *  Finds the bracketing pair that `t` falls between and lerps. */
 export function interpolateValue(samples: ChannelSample[], tMs: number): number | null {
