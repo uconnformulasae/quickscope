@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ExportDialog } from './ExportDialog';
 import { ChannelSidebar } from './ChannelSidebar';
-import { makeChannel, makeSamples, makeSession } from '../test-fixtures';
+import { makeChannel, makeSamples, makeSession } from '../test/fixtures';
 import type { DerivedChannel } from '../lib/useXRKStore';
 import { PreferencesProvider } from '../lib/usePreferences';
 import { CHANNEL_PALETTE } from '../lib/channelColors';

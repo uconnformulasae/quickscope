@@ -6,7 +6,7 @@ import { SettingsDialog } from './SettingsDialog';
 import { SessionInfoModal } from './SessionInfoModal';
 import { SessionHeader } from './SessionHeader';
 import { useTheme } from '../lib/useTheme';
-import { makeSession } from '../test-fixtures';
+import { makeSession } from '../test/fixtures';
 
 let fetchMock: ReturnType<typeof vi.fn>;
 

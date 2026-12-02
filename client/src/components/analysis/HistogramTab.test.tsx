@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { makeSession, ramp } from '../../test/dom-setup';
+import { sessionWithChannels, ramp } from '../../test/fixtures';
 import { describe, expect, it, vi } from 'vitest';
 import { render } from '@testing-library/react';
 
@@ -13,7 +13,7 @@ vi.mock('./analysis-helpers', async (importOriginal) => ({
 import { HistogramTab } from './HistogramTab';
 
 describe('HistogramTab', () => {
-  const session = makeSession({
+  const session = sessionWithChannels({
     1: { name: 'RPM', samples: ramp(100) },
     2: { name: 'Speed', samples: ramp(100) },
   });

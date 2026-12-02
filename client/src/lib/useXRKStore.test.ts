@@ -2,37 +2,21 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAppState } from './useXRKStore';
-import type { ChannelDef, ChannelSample, XRKSession } from './xrk-parser';
+import { makeChannel, makeSamples, makeSession } from '../test/fixtures';
+import type { XRKSession } from './xrk-parser';
 
-function chan(index: number, shortName: string, fileSampleCount = 3): ChannelDef {
-  return {
-    index, shortName, longName: shortName, sampleRateRaw: 1_000_000, sampleRateHz: 1, units: '', color: '#fff', fileSampleCount,
-  };
-}
-
-const samples = (values: number[]): ChannelSample[] => values.map((v, i) => ({ timestamp: i * 1000, value: v }));
-
-function makeSession(overrides: Partial<XRKSession> = {}): XRKSession {
-  return {
-    metadata: { vehicle: 'CT16', driver: '', date: '', time: '', venue: '', championship: '', sessionType: '' },
-    channels: new Map([
-      [1, chan(1, 'A')],
-      [2, chan(2, 'B')],
-      [3, chan(3, 'Lazy')],
-      [4, chan(4, 'Empty', 0)],
-    ]),
-    samples: new Map([
-      [1, samples([1, 2, 3])],
-      [2, samples([10, 20, 30])],
-    ]),
-    lapMarkers: [],
-    lapSource: 'none',
-    durationMs: 2000,
-    totalSamples: 6,
-    logStartMs: null,
-    ...overrides,
-  };
-}
+/** Channels A and B are loaded, Lazy is fetched on demand, Empty has no data. */
+const fourChannelSession = (overrides: Partial<XRKSession> = {}) => makeSession({
+  channels: new Map([
+    [1, makeChannel(1, 'A')],
+    [2, makeChannel(2, 'B')],
+    [3, makeChannel(3, 'Lazy')],
+    [4, makeChannel(4, 'Empty', { fileSampleCount: 0 })],
+  ]),
+  samples: new Map([[1, makeSamples([1, 2, 3])], [2, makeSamples([10, 20, 30])]]),
+  totalSamples: 6,
+  ...overrides,
+});
 
 function setup() {
   return renderHook(() => useAppState());
@@ -92,7 +76,7 @@ describe('basic state', () => {
       result.current.beginLoading();
       result.current.setProgress({ stage: 'parse', percent: 50 });
     });
-    const session = makeSession();
+    const session = fourChannelSession();
     act(() => result.current.setSession(session, 'run.xrk'));
 
     expect(result.current.state).toMatchObject({
@@ -152,17 +136,17 @@ describe('basic state', () => {
 
   it('setChannelSamples stores samples on the session and is a no-op without one', () => {
     const { result } = setup();
-    act(() => result.current.setChannelSamples(3, samples([5]), result.current.getSessionGeneration()));
+    act(() => result.current.setChannelSamples(3, makeSamples([5]), result.current.getSessionGeneration()));
     expect(result.current.state.session).toBeNull();
 
-    act(() => result.current.setSession(makeSession(), 'run.xrk'));
-    act(() => result.current.setChannelSamples(3, samples([5]), result.current.getSessionGeneration()));
-    expect(result.current.state.session?.samples.get(3)).toEqual(samples([5]));
+    act(() => result.current.setSession(fourChannelSession(), 'run.xrk'));
+    act(() => result.current.setChannelSamples(3, makeSamples([5]), result.current.getSessionGeneration()));
+    expect(result.current.state.session?.samples.get(3)).toEqual(makeSamples([5]));
   });
 
   it('clearSession drops the session and channels', () => {
     const { result } = setup();
-    act(() => result.current.setSession(makeSession(), 'run.xrk'));
+    act(() => result.current.setSession(fourChannelSession(), 'run.xrk'));
     act(() => result.current.toggleChannel(1, '#f00'));
     act(() => result.current.clearSession());
     expect(result.current.state).toMatchObject({
@@ -189,7 +173,7 @@ describe('derived channels (formula mode)', () => {
 
   it('adds a derived channel, activates it and stores its samples', async () => {
     const { result } = setup();
-    act(() => result.current.setSession(makeSession(), 'run.xrk'));
+    act(() => result.current.setSession(fourChannelSession(), 'run.xrk'));
 
     let out = { error: '' } as { id: number } | { error: string };
     await act(async () => { out = await result.current.addDerivedChannel(sumDef); });
@@ -200,13 +184,13 @@ describe('derived channels (formula mode)', () => {
       expect.objectContaining({ id, name: 'Sum', expression: 'A + B' }),
     ]);
     expect(result.current.state.activeChannels.map((c) => c.channelId)).toContain(id);
-    expect(result.current.derivedSamplesMap.get(id)).toEqual(samples([11, 22, 33]));
+    expect(result.current.derivedSamplesMap.get(id)).toEqual(makeSamples([11, 22, 33]));
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('returns the evaluator error for a bad formula without changing state', async () => {
     const { result } = setup();
-    act(() => result.current.setSession(makeSession(), 'run.xrk'));
+    act(() => result.current.setSession(fourChannelSession(), 'run.xrk'));
 
     let out: unknown;
     await act(async () => { out = await result.current.addDerivedChannel({ ...sumDef, expression: 'Nope + 1' }); });
@@ -217,7 +201,7 @@ describe('derived channels (formula mode)', () => {
 
   it('previews without committing', async () => {
     const { result } = setup();
-    act(() => result.current.setSession(makeSession(), 'run.xrk'));
+    act(() => result.current.setSession(fourChannelSession(), 'run.xrk'));
 
     let out: unknown;
     await act(async () => { out = await result.current.previewDerivedChannel(sumDef); });
@@ -228,7 +212,7 @@ describe('derived channels (formula mode)', () => {
 
   it('updates and removes a derived channel', async () => {
     const { result } = setup();
-    act(() => result.current.setSession(makeSession(), 'run.xrk'));
+    act(() => result.current.setSession(fourChannelSession(), 'run.xrk'));
     let added = { error: '' } as { id: number } | { error: string };
     await act(async () => { added = await result.current.addDerivedChannel(sumDef); });
     const id = (added as { id: number }).id;
@@ -239,7 +223,7 @@ describe('derived channels (formula mode)', () => {
     });
     expect(updated).toEqual({ id });
     expect(result.current.state.derivedChannels[0]).toMatchObject({ id, name: 'Diff', expression: 'B - A' });
-    expect(result.current.derivedSamplesMap.get(id)).toEqual(samples([9, 18, 27]));
+    expect(result.current.derivedSamplesMap.get(id)).toEqual(makeSamples([9, 18, 27]));
 
     act(() => result.current.removeDerivedChannel(id));
     expect(result.current.state.derivedChannels).toEqual([]);
@@ -249,7 +233,7 @@ describe('derived channels (formula mode)', () => {
 
   it('update reports a missing channel id', async () => {
     const { result } = setup();
-    act(() => result.current.setSession(makeSession(), 'run.xrk'));
+    act(() => result.current.setSession(fourChannelSession(), 'run.xrk'));
     let out: unknown;
     await act(async () => { out = await result.current.updateDerivedChannel(424242, sumDef); });
     expect(out).toEqual({ error: 'Channel not found' });
@@ -262,7 +246,7 @@ describe('derived channels (formula mode)', () => {
       json: async () => ({ Lazy: { timestamps: [0, 1000, 2000], values: [100, 200, 300] } }),
     });
     const { result } = setup();
-    act(() => result.current.setSession(makeSession(), 'run.xrk'));
+    act(() => result.current.setSession(fourChannelSession(), 'run.xrk'));
 
     let out: unknown;
     await act(async () => {
@@ -273,12 +257,12 @@ describe('derived channels (formula mode)', () => {
     expect(String(fetchMock.mock.calls[0][0])).toContain('/api/data?channels=Lazy');
     expect(out).toEqual({ timestamps: [0, 1000, 2000], values: [101, 202, 303] });
     // Fetched samples are persisted on the session so later evaluations skip the fetch.
-    expect(result.current.state.session?.samples.get(3)).toEqual(samples([100, 200, 300]));
+    expect(result.current.state.session?.samples.get(3)).toEqual(makeSamples([100, 200, 300]));
   });
 
   it('does not fetch channels the device recorded no data for', async () => {
     const { result } = setup();
-    act(() => result.current.setSession(makeSession(), 'run.xrk'));
+    act(() => result.current.setSession(fourChannelSession(), 'run.xrk'));
 
     await act(async () => {
       await result.current.previewDerivedChannel({ ...sumDef, expression: 'A + Empty' });
@@ -298,7 +282,7 @@ describe('derived channels (python mode)', () => {
       json: async () => ({ timestamps: [0, 1000], values: [2, 4] }),
     });
     const { result } = setup();
-    act(() => result.current.setSession(makeSession(), 'run.xrk'));
+    act(() => result.current.setSession(fourChannelSession(), 'run.xrk'));
 
     let out: unknown;
     await act(async () => { out = await result.current.previewDerivedChannel(pyDef); });
@@ -318,7 +302,7 @@ describe('derived channels (python mode)', () => {
       json: async () => ({ detail: 'Name not allowed: os' }),
     });
     const { result } = setup();
-    act(() => result.current.setSession(makeSession(), 'run.xrk'));
+    act(() => result.current.setSession(fourChannelSession(), 'run.xrk'));
 
     let out: unknown;
     await act(async () => { out = await result.current.addDerivedChannel(pyDef); });
@@ -329,7 +313,7 @@ describe('derived channels (python mode)', () => {
   it('surfaces network failures as an error message', async () => {
     fetchMock.mockRejectedValue(new Error('Failed to fetch'));
     const { result } = setup();
-    act(() => result.current.setSession(makeSession(), 'run.xrk'));
+    act(() => result.current.setSession(fourChannelSession(), 'run.xrk'));
 
     let out: unknown;
     await act(async () => { out = await result.current.previewDerivedChannel(pyDef); });
@@ -339,7 +323,7 @@ describe('derived channels (python mode)', () => {
 
   it('toggles lap selection in selection order and resets it on session switch', () => {
     const { result } = setup();
-    act(() => result.current.setSession(makeSession(), 'a.xrk'));
+    act(() => result.current.setSession(fourChannelSession(), 'a.xrk'));
     act(() => result.current.toggleLapSelected(1));
     act(() => result.current.toggleLapSelected(0));
     expect(result.current.state.selectedLaps).toEqual([1, 0]);
@@ -347,13 +331,13 @@ describe('derived channels (python mode)', () => {
     expect(result.current.state.selectedLaps).toEqual([0]);
     act(() => result.current.setSelectedLaps([2, 3]));
     expect(result.current.state.selectedLaps).toEqual([2, 3]);
-    act(() => result.current.setSession(makeSession(), 'b.xrk'));
+    act(() => result.current.setSession(fourChannelSession(), 'b.xrk'));
     expect(result.current.state.selectedLaps).toEqual([]);
   });
 
   it('clears the cursor when lap compare mode starts or ends', () => {
     const { result } = setup();
-    act(() => result.current.setSession(makeSession(), 'a.xrk'));
+    act(() => result.current.setSession(fourChannelSession(), 'a.xrk'));
     act(() => result.current.setCursorTime(600));
     act(() => result.current.toggleLapSelected(1));
     expect(result.current.cursorStore.get()).toBe(600); // one lap: still session time
@@ -369,7 +353,7 @@ describe('derived channels (python mode)', () => {
 
   it('applySessionView restores channels, modes, tab, zoom and laps in one step', () => {
     const { result } = setup();
-    act(() => result.current.setSession(makeSession(), 'a.xrk'));
+    act(() => result.current.setSession(fourChannelSession(), 'a.xrk'));
     act(() => result.current.applySessionView({
       activeChannels: [{ channelId: 2, color: '#0f0' }, { channelId: 1, color: '#f00' }],
       chartMode: 'overlay', viewMode: 'table', analysisTab: 'gps',
@@ -388,18 +372,18 @@ describe('derived channels (python mode)', () => {
 describe('session switch while work is in flight', () => {
   // Channel indices are reused between sessions, so a late result must not be
   // written into whichever session is on screen when it arrives.
-  const other = () => makeSession({
+  const other = () => fourChannelSession({
     metadata: { vehicle: 'CT17', driver: '', date: '', time: '', venue: '', championship: '', sessionType: '' },
   });
 
   it('drops channel samples fetched for the previous session', () => {
     const { result } = setup();
-    act(() => result.current.setSession(makeSession(), 'a.xrk'));
+    act(() => result.current.setSession(fourChannelSession(), 'a.xrk'));
     const generation = result.current.getSessionGeneration();
 
     act(() => result.current.setSession(other(), 'b.xrk'));
     let stored = true;
-    act(() => { stored = result.current.setChannelSamples(3, samples([7, 8, 9]), generation); });
+    act(() => { stored = result.current.setChannelSamples(3, makeSamples([7, 8, 9]), generation); });
 
     expect(stored).toBe(false);
     expect(result.current.state.session?.samples.get(3)).toBeUndefined();
@@ -408,7 +392,7 @@ describe('session switch while work is in flight', () => {
 
   it('keeps the generation when the same session is set again (rename)', () => {
     const { result } = setup();
-    const session = makeSession();
+    const session = fourChannelSession();
     act(() => result.current.setSession(session, 'a.xrk'));
     const generation = result.current.getSessionGeneration();
 
@@ -419,7 +403,7 @@ describe('session switch while work is in flight', () => {
 
   it('invalidates in-flight work when a load starts or the session is cleared', () => {
     const { result } = setup();
-    act(() => result.current.setSession(makeSession(), 'a.xrk'));
+    act(() => result.current.setSession(fourChannelSession(), 'a.xrk'));
     const first = result.current.getSessionGeneration();
     act(() => { result.current.beginSessionChange(); });
     expect(result.current.isCurrentSession(first)).toBe(false);
@@ -431,7 +415,7 @@ describe('session switch while work is in flight', () => {
 
   it('does not add a derived channel whose inputs arrive after a switch', async () => {
     const { result } = setup();
-    act(() => result.current.setSession(makeSession(), 'a.xrk'));
+    act(() => result.current.setSession(fourChannelSession(), 'a.xrk'));
     let release!: (r: unknown) => void;
     fetchMock.mockReturnValue(new Promise(resolve => { release = resolve; }));
 

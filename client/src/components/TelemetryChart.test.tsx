@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-import { fakeLayout, makeSession, ramp } from '../test/dom-setup';
+import { fakeLayout, sessionWithChannels, ramp } from '../test/fixtures';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { TelemetryChart } from './TelemetryChart';
 import { PreferencesProvider } from '../lib/usePreferences';
 
-const session = makeSession({
+const session = sessionWithChannels({
   1: { name: 'A', samples: ramp(1001) },
   2: { name: 'B', samples: ramp(1001) },
   3: { name: 'C', samples: ramp(1001) },
@@ -204,7 +204,7 @@ describe('TelemetryChart delta readout', () => {
 
 describe('TelemetryChart lap compare', () => {
   const lapSess = {
-    ...makeSession({ 1: { name: 'A', samples: ramp(1001) } }), // 10 s
+    ...sessionWithChannels({ 1: { name: 'A', samples: ramp(1001) } }), // 10 s
     lapMarkers: [
       { timestamp: 0, lapNumber: 1 },
       { timestamp: 4000, lapNumber: 2 },
@@ -256,7 +256,7 @@ describe('TelemetryChart lap compare', () => {
 
 describe('TelemetryChart unit menu', () => {
   function speedSession() {
-    const s = makeSession({ 1: { name: 'Speed', samples: ramp(1001) }, 2: { name: 'RPM', samples: ramp(1001) } });
+    const s = sessionWithChannels({ 1: { name: 'Speed', samples: ramp(1001) }, 2: { name: 'RPM', samples: ramp(1001) } });
     s.channels.set(1, { ...s.channels.get(1)!, units: 'km/h' });
     s.channels.set(2, { ...s.channels.get(2)!, units: 'rpm' });
     return s;

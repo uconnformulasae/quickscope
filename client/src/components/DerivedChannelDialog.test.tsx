@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DerivedChannelDialog } from './DerivedChannelDialog';
-import { makeChannel, makeSession } from '../test-fixtures';
+import { makeChannel, makeSession } from '../test/fixtures';
 import type { DerivedChannel } from '../lib/useXRKStore';
 
 beforeEach(() => {

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { makeSession } from '../test-fixtures';
+import { makeSession } from '../test/fixtures';
 import { createCursorStore } from '../lib/cursorStore';
 
 const api = vi.hoisted(() => ({ fetchGPS: vi.fn() }));
