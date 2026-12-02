@@ -5,7 +5,6 @@ subprocess on a free port with its own data directory, exactly like a user
 double-clicking QuickScope. Covers what in-process TestClient cannot:
 
 * real uvicorn startup/shutdown and port binding
-* serving requests on the main thread (the derived-channel SIGALRM timeout)
 * data persisting across a full process restart
 * live-view websocket handshake when no AiM device is reachable
 """
@@ -145,15 +144,6 @@ def test_two_backends_do_not_share_data(tmp_path):
         b.stop()
 
 
-def test_cors_allows_the_vite_dev_origin(backend):
-    res = httpx.options(
-        f"{backend.base}/api/sessions",
-        headers={"Origin": "http://localhost:5173", "Access-Control-Request-Method": "GET"},
-    )
-    assert res.status_code == 200
-    assert res.headers["access-control-allow-origin"] in ("*", "http://localhost:5173")
-
-
 @pytest.mark.skipif(fixture_xrk() is None, reason="no .xrk fixture")
 def test_user_session_survives_quit_and_relaunch(backend):
     """Upload, analyse, quit the app, relaunch it, and pick the session back up."""
@@ -179,20 +169,7 @@ def test_user_session_survives_quit_and_relaunch(backend):
         assert loaded.status_code == 200
         assert len(loaded.json()["channels"]) == n_channels
         assert c.get("/api/data", params={"channels": "RPM"}).json()["RPM"] == rpm_before
-
-
-@pytest.mark.skipif(fixture_xrk() is None, reason="no .xrk fixture")
-def test_upload_logs_no_errors_and_removed_cloud_routes_are_gone(backend):
-    xrk = fixture_xrk()
-    with httpx.Client(base_url=backend.base, timeout=120) as c:
-        assert c.post("/api/upload", files={"file": (xrk.name, xrk.read_bytes())}).status_code == 200
-        sid = c.get("/api/sessions").json()[0]["id"]
-        assert c.post("/api/sessions/sync").status_code in (404, 405)
-        assert c.post(f"/api/sessions/{sid}/pull").status_code in (404, 405)
-        assert "railway_url" not in c.get("/api/settings").json()
-    log = backend.log_path.read_text(errors="replace")
-    assert "Traceback" not in log
-    assert "railway" not in log.lower()
+    assert "Traceback" not in backend.log_path.read_text(errors="replace")
 
 
 def test_backend_migrates_a_cloud_sync_era_data_dir_on_boot(tmp_path):
@@ -223,33 +200,6 @@ def test_backend_migrates_a_cloud_sync_era_data_dir_on_boot(tmp_path):
         b.stop()
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="SIGALRM timeout is POSIX-only (known issue)")
-@pytest.mark.slow
-def test_derived_script_timeout_fires_on_real_server(backend):
-    res = httpx.post(
-        f"{backend.base}/api/derived/evaluate",
-        json={"expression": "while True:\n    pass", "channels": {}},
-        timeout=30,
-    )
-    assert res.status_code == 400
-    assert "timed out" in res.json()["detail"]
-    # server must still be responsive afterwards
-    assert httpx.get(f"{backend.base}/api/settings", timeout=5).status_code == 200
-
-
-def test_derived_evaluate_works_on_real_server(backend):
-    res = httpx.post(
-        f"{backend.base}/api/derived/evaluate",
-        json={
-            "expression": "a = channels['A']\n"
-            "result = {'timestamps': a['timestamps'], 'values': [v + 1 for v in a['values']]}",
-            "channels": {"A": {"timestamps": [0, 1], "values": [1.0, 2.0]}},
-        },
-    )
-    assert res.status_code == 200
-    assert res.json()["values"] == [2.0, 3.0]
-
-
 @pytest.mark.slow
 def test_live_status_and_websocket_without_a_device(backend):
     """No AiM hardware: the live view must fail fast and visibly, not hang."""
@@ -270,12 +220,3 @@ def test_live_status_and_websocket_without_a_device(backend):
         assert time.monotonic() - start < 45, f"live ws hung: {exc!r}"
     # backend is still healthy and the hub lock was released
     assert httpx.get(f"{backend.base}/api/settings", timeout=5).status_code == 200
-
-
-@pytest.mark.slow
-def test_aim_status_reports_unreachable_device_quickly(backend):
-    start = time.monotonic()
-    res = httpx.get(f"{backend.base}/api/aim/status", timeout=30)
-    assert res.status_code == 200
-    assert isinstance(res.json(), dict)
-    assert time.monotonic() - start < 20

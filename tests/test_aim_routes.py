@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from conftest import FakePullHub
 from main import app
-from services import aim_pull_log, session_store
+from services import aim_device_cache, aim_pull_log, session_store
 
 client = TestClient(app)
 
@@ -34,6 +34,17 @@ def _clear_aim_pull_log():
     aim_pull_log.clear()
     yield
     aim_pull_log.clear()
+
+
+def test_aim_status_reports_a_vanished_logger_as_disconnected(monkeypatch):
+    """Status re-probes instead of trusting the remembered logger."""
+    aim_device_cache.record_from_parsed({"ip": "10.0.0.5", "model": "EVO5"})
+    monkeypatch.setattr("routes.sessions.aim_connector.discover_device", lambda: None)
+
+    res = client.get("/api/aim/status")
+
+    assert res.status_code == 200
+    assert res.json() == {"connected": False, "device": None}
 
 
 def test_aim_sessions_succeeds_without_udp_probe(monkeypatch: pytest.MonkeyPatch):
