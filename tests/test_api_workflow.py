@@ -103,6 +103,39 @@ def test_reupload_same_filename_does_not_duplicate(client_with_synthetic_log):
     assert len(client_with_synthetic_log.get("/api/sessions").json()) == 1
 
 
+def test_reupload_of_a_different_log_refreshes_the_index_entry(monkeypatch, isolated_data_dir):
+    from main import app
+    from conftest import make_log
+
+    logs = iter([
+        make_log({"RPM": ([0, 10_000], [1.0, 2.0], "rpm")}),
+        make_log(
+            {"RPM": ([0, 90_000], [1.0, 2.0], "rpm")},
+            laps=[(0, 45_000), (45_000, 90_000)],
+            metadata={
+                "Vehicle": "CT18", "Driver": "Other Driver", "Venue": "Other Track",
+                "Log Date": "11/06/2026", "Log Time": "09:15:00",
+            },
+        ),
+    ])
+    monkeypatch.setattr("routes.analysis.parse_file", lambda *a, **k: next(logs))
+    with TestClient(app) as c:
+        upload(c)
+        upload(c)
+        [entry] = c.get("/api/sessions").json()
+
+    assert {k: entry[k] for k in (
+        "duration_s", "lap_count", "track_name", "driver_name", "vehicle_name", "recorded_at",
+    )} == {
+        "duration_s": 90.0,
+        "lap_count": 2,
+        "track_name": "Other Track",
+        "driver_name": "Other Driver",
+        "vehicle_name": "CT18",
+        "recorded_at": "2026-11-06T09:15:00",
+    }
+
+
 @pytest.mark.parametrize(
     "bad_parse",
     [

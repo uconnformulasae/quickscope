@@ -131,12 +131,7 @@ async def upload_file(
     info = await asyncio.to_thread(extract_session_info, log, filename)
     meta = info["metadata"]
 
-    # Looked up again and added under one lock: two uploads of the same new
-    # name finishing together must end up as one session, not two entries
-    # for one file.
-    entry, _created = session_store.get_or_add_session(
-        filename=filename,
-        source="manual_upload",
+    fields = dict(
         local_path=str(dest),
         track_name=meta.get("venue", ""),
         driver_name=meta.get("driver", ""),
@@ -145,6 +140,15 @@ async def upload_file(
         duration_s=info["durationMs"] / 1000,
         lap_count=info["lapCount"],
     )
+    # Looked up again and added under one lock: two uploads of the same new
+    # name finishing together must end up as one session, not two entries
+    # for one file.
+    entry, created = session_store.get_or_add_session(
+        filename=filename, source="manual_upload", **fields,
+    )
+    if not created:
+        # The file under this name was just replaced: describe the new log.
+        entry = session_store.update_session(entry["id"], **fields) or entry
     state.activate(entry["id"], log, filename, dest)
 
     try:
