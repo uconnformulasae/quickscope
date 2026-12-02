@@ -21,10 +21,14 @@ _FileFingerprint = tuple[str, int, int]
 _CacheEntry = tuple[object, str, _FileFingerprint]
 
 
-def _fingerprint(path: Path) -> _FileFingerprint:
+def file_fingerprint(path: Path) -> tuple[int, int]:
+    """``(mtime_ns, size)`` of a session file: changes when the file is replaced."""
     st = path.stat()
-    mtime_ns = getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9))
-    return (str(path.resolve()), mtime_ns, st.st_size)
+    return st.st_mtime_ns, st.st_size
+
+
+def _fingerprint(path: Path) -> _FileFingerprint:
+    return (str(path.resolve()), *file_fingerprint(path))
 
 
 class SessionCache:

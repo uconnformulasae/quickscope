@@ -24,7 +24,7 @@ import numpy as np
 
 from parsers.parse_gate import PRIORITY_PREVIEW
 from services import session_store
-from services.session_cache import session_cache
+from services.session_cache import file_fingerprint, session_cache
 from state import gps_channel_names, parse_file
 
 logger = logging.getLogger(__name__)
@@ -59,19 +59,13 @@ def _disk_cache_path(session_id: str) -> Path:
     return _disk_cache_dir() / f"{safe}.json"
 
 
-def _file_fingerprint(p: Path) -> tuple[int, int]:
-    st = p.stat()
-    mtime_ns = getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9))
-    return mtime_ns, st.st_size
-
-
 def _try_read_disk_cache(session_id: str, p: Path) -> tuple[bool, Optional[GPSPreview]]:
     path = _disk_cache_path(session_id)
     if not path.is_file():
         return False, None
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-        mtime_ns, size = _file_fingerprint(p)
+        mtime_ns, size = file_fingerprint(p)
         if raw.get("mtime_ns") != mtime_ns or raw.get("size") != size:
             return False, None
         return True, raw.get("preview")
@@ -81,7 +75,7 @@ def _try_read_disk_cache(session_id: str, p: Path) -> tuple[bool, Optional[GPSPr
 
 
 def _write_disk_cache(session_id: str, p: Path, preview: Optional[GPSPreview]) -> None:
-    mtime_ns, size = _file_fingerprint(p)
+    mtime_ns, size = file_fingerprint(p)
     payload: dict[str, Any] = {
         "mtime_ns": mtime_ns,
         "size": size,
