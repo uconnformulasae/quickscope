@@ -7,7 +7,7 @@ import {
   MONO_FONT, AXIS_WIDTH, scaledFont,
   BOTTOM_AXIS_HEIGHT,
   niceAxisTicks, formatValue, scanSeries, visibleSampleRange,
-  contrastText, layoutLegendRows, thinLabels, chooseLabelBox,
+  contrastText, layoutLegendRows, thinLabels, chooseLabelBox, stripValToY,
   type LabelRect, type TracePoints,
 } from './chart-utils';
 import { formatChartAxisTime } from './time-format';
@@ -136,9 +136,7 @@ export function drawStrips(dc: DrawContext): void {
 
     const [yMin, yMax] = computeStripYRange(dc, strip, allSamples, def.units);
     const ds = series.trace;
-    const ySpan = yMax - yMin || 1;
-    const valToY = (v: number) =>
-      strip.top + strip.height - 4 - ((v - yMin) / ySpan) * (strip.height - 8);
+    const valToY = stripValToY(strip, [yMin, yMax]);
 
     // Grid
     const yTicks = niceAxisTicks(yMin, yMax, Math.max(2, Math.floor(strip.height / 30)));

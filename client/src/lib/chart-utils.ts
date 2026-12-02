@@ -192,6 +192,12 @@ export function interpolateValue(samples: ChannelSample[], tMs: number): number 
   return a.value + frac * (b.value - a.value);
 }
 
+/** Canvas y of a value in a strip whose axis shows yRange, 4 px in from its edges. */
+export function stripValToY(strip: StripLayout, [yMin, yMax]: [number, number]): (v: number) => number {
+  const ySpan = yMax - yMin || 1;
+  return v => strip.top + strip.height - 4 - ((v - yMin) / ySpan) * (strip.height - 8);
+}
+
 /** Snap to nearest real sample and return its value + timestamp. */
 export function nearestSample(samples: ChannelSample[], tMs: number): ChannelSample | null {
   if (samples.length === 0) return null;
