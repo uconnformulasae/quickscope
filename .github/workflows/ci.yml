@@ -122,6 +122,55 @@ jobs:
       - name: Vite build
         run: npm run build
 
+  # The release ships this PyInstaller build, so prove it boots and parses on every desktop OS.
+  freeze:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+
+      - name: Install build deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt pyinstaller
+
+      - name: Freeze backend
+        working-directory: backend
+        run: pyinstaller quickscope-backend.spec --noconfirm
+
+      - name: Boot and upload the fixture
+        shell: bash
+        env:
+          QUICKSCOPE_PORT: '18765'
+          QUICKSCOPE_DATA_DIR: ${{ runner.temp }}/qs-data
+        run: |
+          backend/dist/quickscope-backend/quickscope-backend > backend.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:18765/api/health && break; sleep 1; done
+          code=$(curl -sS -o upload.json -w '%{http_code}' \
+            -F "file=@tests/fixtures/endurance_CT16-EV_Standardized_a_5816.xrk" \
+            http://127.0.0.1:18765/api/upload)
+          echo "upload: HTTP $code"
+          test "$code" = 200
+          curl -fsS -o /dev/null "http://127.0.0.1:18765/api/export?channels=RPM"
+
+      - name: Backend log
+        if: always()
+        shell: bash
+        run: cat backend.log || true
+
   # Separate job so an advisory in a dependency never hides tsc/vitest results.
   audit:
     runs-on: ubuntu-latest

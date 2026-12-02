@@ -16,6 +16,7 @@ QuickScope uses **GitHub-hosted runners** for all CI.
 | `backend` | `ubuntu-latest` | `pytest -m "not dll"` |
 | `windows` | `windows-latest` | MatLabXRK DLL regression, plus the Windows-only tests in `test_entry.py` and `test_parse_fallback.py` |
 | `frontend` | `ubuntu-latest` | TypeScript (`npm run check`), Vitest, Vite build |
+| `freeze` | Ubuntu, Windows, macOS | PyInstaller freeze of the backend, booted to `/api/health`, fixture upload and export |
 | `audit` | `ubuntu-latest` | `npm audit --audit-level=high` |
 | `docker` | `ubuntu-latest` | `docker compose build` + backend `/api/health` healthcheck |
 
