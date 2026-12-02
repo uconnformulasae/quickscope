@@ -1,17 +1,13 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import '../test/dom-setup';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionBrowser } from './SessionBrowser';
 import type { LocalSession } from '../lib/api';
-
-type Route = (init?: RequestInit) => unknown;
+import { json, routeFetch, type Route } from '../test/fetch';
 
 let routes: Record<string, Route>;
-let fetchMock: ReturnType<typeof vi.fn>;
-
-function ok(body: unknown) {
-  return { ok: true, status: 200, statusText: '', json: async () => body } as Response;
-}
+let fetchMock: ReturnType<typeof routeFetch>;
 
 function session(overrides: Partial<LocalSession>): LocalSession {
   return {
@@ -42,20 +38,7 @@ beforeEach(() => {
     '/api/sessions': () => sessions,
     '/api/aim/status': () => ({ connected: false, device: null }),
   };
-  fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-    const path = new URL(url).pathname;
-    const route = routes[path];
-    if (!route) throw new Error(`unexpected fetch ${init?.method ?? 'GET'} ${path}`);
-    const result = await route(init);
-    return typeof (result as Response)?.json === 'function' ? result : ok(result);
-  });
-  vi.stubGlobal('fetch', fetchMock);
-});
-
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
+  fetchMock = routeFetch(routes);
 });
 
 function renderBrowser() {
@@ -111,27 +94,27 @@ describe('SessionBrowser', () => {
     expect(screen.getByText('No sessions match your search')).toBeTruthy();
   });
 
-  it('loads a session on click', async () => {
+  it('loads a session on click, passing its source and display name through', async () => {
+    const info = { durationMs: 1 };
+    routes['/api/sessions/new/load'] = () => info;
+    const props = renderBrowser();
+
+    fireEvent.click(await screen.findByText('Endurance'));
+    await waitFor(() => expect(props.onSessionLoaded).toHaveBeenCalledWith(info, 'new', 'a_0042.xrk', 'aim_device', 'Endurance'));
+  });
+
+  it('loads a session with the keyboard', async () => {
     const info = { durationMs: 1 };
     routes['/api/sessions/old/load'] = () => info;
     const props = renderBrowser();
     await screen.findByText('old.xrk');
 
-    fireEvent.click(screen.getByText('old.xrk'));
+    fireEvent.keyDown(rows()[1], { key: 'Enter' });
     await waitFor(() => expect(props.onSessionLoaded).toHaveBeenCalledWith(info, 'old', 'old.xrk', 'manual_upload', 'old.xrk'));
   });
 
-  it('loads a session with the keyboard', async () => {
-    routes['/api/sessions/old/load'] = () => ({ durationMs: 1 });
-    const props = renderBrowser();
-    await screen.findByText('old.xrk');
-
-    fireEvent.keyDown(rows()[1], { key: 'Enter' });
-    await waitFor(() => expect(props.onSessionLoaded).toHaveBeenCalled());
-  });
-
   it('shows and dismisses load errors', async () => {
-    routes['/api/sessions/old/load'] = () => ({ ok: false, status: 500, statusText: '', json: async () => ({ detail: 'Failed to parse session file' }) });
+    routes['/api/sessions/old/load'] = () => json({ detail: 'Failed to parse session file' }, 500);
     renderBrowser();
     await screen.findByText('old.xrk');
 
@@ -195,6 +178,40 @@ describe('SessionBrowser', () => {
     fireEvent.blur(input);
 
     await waitFor(() => expect(bodies).toEqual([{ filename: 'Autocross 1' }]));
+  });
+
+  it('renames once when Enter is followed by the input blurring', async () => {
+    const bodies: unknown[] = [];
+    routes['/api/sessions/old/rename'] = (init) => { bodies.push(JSON.parse(String(init?.body))); return {}; };
+    renderBrowser();
+    await screen.findByText('old.xrk');
+
+    fireEvent.click(within(rows()[1]).getByTitle('Rename'));
+    const input = screen.getByDisplayValue('old');
+    fireEvent.change(input, { target: { value: 'Heat2' } });
+    // In Chrome, removing the focused input fires blur before React has
+    // re-rendered, so both handlers run against the same render's state.
+    act(() => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+      fireEvent.blur(input);
+    });
+    await waitFor(() => expect(bodies).toEqual([{ filename: 'Heat2' }]));
+  });
+
+  it('does not rename on Escape, even when the input then blurs', async () => {
+    routes['/api/sessions/old/rename'] = () => { throw new Error('should not rename'); };
+    renderBrowser();
+    await screen.findByText('old.xrk');
+
+    fireEvent.click(within(rows()[1]).getByTitle('Rename'));
+    const input = screen.getByDisplayValue('old');
+    fireEvent.change(input, { target: { value: 'Nope' } });
+    act(() => {
+      fireEvent.keyDown(input, { key: 'Escape' });
+      fireEvent.blur(input);
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith('/rename'))).toBe(false);
   });
 
   it('cancels a rename with Escape and skips unchanged names', async () => {

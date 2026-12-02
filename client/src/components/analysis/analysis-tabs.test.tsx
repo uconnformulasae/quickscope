@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import '../../test/dom-setup';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import { StatsTab } from './StatsTab';
 import { LapAnalysisTab } from './LapAnalysisTab';
-import { makeChannel, makeSamples, makeSession } from '../../test-fixtures';
-
-afterEach(cleanup);
+import { makeChannel, makeSamples, makeSession } from '../../test/fixtures';
 
 function session() {
   return makeSession({
@@ -174,14 +173,12 @@ describe('LapAnalysisTab', () => {
     expect(onSelect).toHaveBeenCalledWith([]);
   });
 
-  it('truncates long channel names with the full name on hover', () => {
+  it('shows the full name of a long channel on hover', () => {
     const long = 'LF_BRKTempCH1_VeryLongName';
     const sess = lapSession();
     sess.channels.set(1, { ...sess.channels.get(1)!, shortName: long });
     render(<LapAnalysisTab session={sess} activeChannels={[{ channelId: 1, color: '#f00' }]} />);
-    const names = screen.getAllByTitle(long);
-    expect(names.length).toBeGreaterThan(0);
-    expect(names[0].className).toContain('truncate');
+    expect(screen.getAllByTitle(long)[0].textContent).toBe(long);
   });
 
   it('shows each lap\'s gap to the best lap and flags much slower laps', () => {

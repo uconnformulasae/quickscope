@@ -2,48 +2,15 @@
 
 from __future__ import annotations
 
-from unittest.mock import patch
-
 import pytest
-from fastapi.testclient import TestClient
 
 from conftest import FakeKeepalive, FakePullHub
-from main import app
-from services import aim_pull_log, session_store
-from state import (
-    apply_stored_recorded_at,
-    resolve_aim_recorded_at,
-)
-
-client = TestClient(app)
-
-
-@pytest.fixture
-def isolated_session_data(tmp_path, monkeypatch):
-    data_dir = tmp_path / "data"
-    sessions_dir = data_dir / "sessions"
-    sessions_dir.mkdir(parents=True)
-    monkeypatch.setattr(session_store, "DATA_DIR", data_dir)
-    monkeypatch.setattr(session_store, "SESSIONS_FILE", data_dir / "sessions.json")
-    monkeypatch.setattr(session_store, "SESSIONS_DIR", sessions_dir)
-    monkeypatch.setattr(
-        session_store,
-        "session_file_path",
-        lambda filename: sessions_dir / filename,
-    )
-    return sessions_dir
-
-
-@pytest.fixture(autouse=True)
-def _clear_aim_pull_log():
-    aim_pull_log.clear()
-    yield
-    aim_pull_log.clear()
+from services import session_store
+from state import resolve_aim_recorded_at
 
 
 def _setup_pull_mocks(
     monkeypatch: pytest.MonkeyPatch,
-    isolated_session_data,
     *,
     device_sessions,
     list_error: Exception | None = None,
@@ -83,7 +50,7 @@ def _setup_pull_mocks(
     monkeypatch.setattr("services.aim_pull_indexer.parse_file", _fake_parse)
     monkeypatch.setattr(
         "services.aim_pull_indexer.extract_session_info",
-        lambda log, filename: {
+        lambda log: {
             "metadata": {
                 "vehicle": "V",
                 "driver": "D",
@@ -116,24 +83,11 @@ def test_resolve_aim_recorded_at_falls_back_to_xrk():
     assert result == "2026-08-26T20:53:39"
 
 
-def test_apply_stored_recorded_at_overrides_metadata():
-    info = {
-        "metadata": {"date": "08/26/2026", "time": "20:53:39"},
-        "recordedAt": "2026-08-26T20:53:39",
-    }
-    updated = apply_stored_recorded_at(info, "2026-09-01T14:30:00")
-    assert updated["recordedAt"] == "2026-09-01T14:30:00"
-    assert updated["metadata"]["date"] == "09/01/2026"
-    assert updated["metadata"]["time"] == "14:30:00"
-
-
 def test_aim_pull_uses_device_date_over_xrk(
-    monkeypatch: pytest.MonkeyPatch,
-    isolated_session_data,
+    api_client, monkeypatch: pytest.MonkeyPatch,
 ):
     _setup_pull_mocks(
         monkeypatch,
-        isolated_session_data,
         device_sessions=[
             {
                 "filename": "a_0116.xrz",
@@ -147,7 +101,7 @@ def test_aim_pull_uses_device_date_over_xrk(
         ],
     )
 
-    res = client.post("/api/aim/pull", json={"filenames": ["a_0116.xrz"]})
+    res = api_client.post("/api/aim/pull", json={"filenames": ["a_0116.xrz"]})
     assert res.status_code == 200
 
     sessions = session_store.list_sessions()
@@ -156,17 +110,15 @@ def test_aim_pull_uses_device_date_over_xrk(
 
 
 def test_aim_pull_falls_back_to_xrk_when_device_list_unavailable(
-    monkeypatch: pytest.MonkeyPatch,
-    isolated_session_data,
+    api_client, monkeypatch: pytest.MonkeyPatch,
 ):
     _setup_pull_mocks(
         monkeypatch,
-        isolated_session_data,
         device_sessions=[],
         list_error=ConnectionError("device offline"),
     )
 
-    res = client.post("/api/aim/pull", json={"filenames": ["a_0116.xrz"]})
+    res = api_client.post("/api/aim/pull", json={"filenames": ["a_0116.xrz"]})
     assert res.status_code == 200
 
     sessions = session_store.list_sessions()
@@ -175,10 +127,9 @@ def test_aim_pull_falls_back_to_xrk_when_device_list_unavailable(
 
 
 def test_load_session_uses_stored_recorded_at_for_aim_device(
-    monkeypatch: pytest.MonkeyPatch,
-    isolated_session_data,
+    api_client, monkeypatch: pytest.MonkeyPatch,
 ):
-    xrk_path = isolated_session_data / "a_0116.xrz"
+    xrk_path = session_store.session_file_path("a_0116.xrz")
     xrk_path.write_bytes(b"x" * 500)
 
     entry = session_store.add_session(
@@ -204,7 +155,7 @@ def test_load_session_uses_stored_recorded_at_for_aim_device(
 
     monkeypatch.setattr("routes.sessions.parse_file", _fake_parse)
 
-    res = client.post(f"/api/sessions/{entry['id']}/load")
+    res = api_client.post(f"/api/sessions/{entry['id']}/load")
     assert res.status_code == 200
     body = res.json()
     assert body["recordedAt"] == "2026-09-01T14:30:00"

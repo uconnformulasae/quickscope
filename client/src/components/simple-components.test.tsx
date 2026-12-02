@@ -1,18 +1,15 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import '../test/dom-setup';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThemeToggle } from './ThemeToggle';
-import { SettingsDialog } from './SettingsDialog';
 import { SessionInfoModal } from './SessionInfoModal';
 import { SessionHeader } from './SessionHeader';
 import { useTheme } from '../lib/useTheme';
-import { makeSession } from '../test-fixtures';
+import { makeSession } from '../test/fixtures';
+import { json } from '../test/fetch';
 
 let fetchMock: ReturnType<typeof vi.fn>;
-
-function jsonResponse(body: unknown, status = 200) {
-  return { ok: status < 400, status, statusText: '', json: async () => body } as Response;
-}
 
 beforeEach(() => {
   fetchMock = vi.fn();
@@ -20,8 +17,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
   vi.useRealTimers();
   localStorage.clear();
 });
@@ -63,65 +58,6 @@ describe('useTheme', () => {
   });
 });
 
-describe('SettingsDialog', () => {
-  const stored = { aim_wifi_ssid: 'AiM-EVO5', aim_device_ip: '10.0.0.5', aim_device_port: 2001 };
-
-  it('loads settings into the form', async () => {
-    fetchMock.mockResolvedValue(jsonResponse(stored));
-    render(<SettingsDialog onClose={() => {}} />);
-    expect(await screen.findByDisplayValue('10.0.0.5')).toBeTruthy();
-    expect(screen.getByDisplayValue('AiM-EVO5')).toBeTruthy();
-    expect(screen.getByDisplayValue('2001')).toBeTruthy();
-  });
-
-  it('shows a load error', async () => {
-    fetchMock.mockResolvedValue(jsonResponse({}, 500));
-    render(<SettingsDialog onClose={() => {}} />);
-    expect(await screen.findByText('Failed to get settings: 500')).toBeTruthy();
-  });
-
-  it('saves edits and defaults an empty port to 2000', async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse(stored));
-    render(<SettingsDialog onClose={() => {}} />);
-    const ip = await screen.findByDisplayValue('10.0.0.5');
-    fireEvent.change(ip, { target: { value: '192.168.4.1' } });
-    fireEvent.change(screen.getByDisplayValue('2001'), { target: { value: '' } });
-
-    fetchMock.mockResolvedValueOnce(jsonResponse({}));
-    fireEvent.click(screen.getByText('Save'));
-
-    expect(await screen.findByText('Settings saved.')).toBeTruthy();
-    const [url, init] = fetchMock.mock.calls[1];
-    expect(String(url)).toContain('/api/settings');
-    expect(init.method).toBe('PUT');
-    expect(JSON.parse(init.body)).toEqual({ aim_wifi_ssid: 'AiM-EVO5', aim_device_ip: '192.168.4.1', aim_device_port: 2000 });
-  });
-
-  it('shows a save error', async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse(stored));
-    render(<SettingsDialog onClose={() => {}} />);
-    await screen.findByDisplayValue('10.0.0.5');
-    fetchMock.mockResolvedValueOnce(jsonResponse({}, 500));
-    fireEvent.click(screen.getByText('Save'));
-    expect(await screen.findByText('Failed to update settings: 500')).toBeTruthy();
-  });
-
-  it('closes on Escape, Cancel and backdrop click but not on a click inside', async () => {
-    fetchMock.mockResolvedValue(jsonResponse(stored));
-    const onClose = vi.fn();
-    const { container } = render(<SettingsDialog onClose={onClose} />);
-    await screen.findByDisplayValue('10.0.0.5');
-
-    fireEvent.click(screen.getByText('Settings'));
-    expect(onClose).not.toHaveBeenCalled();
-
-    fireEvent.keyDown(window, { key: 'Escape' });
-    fireEvent.click(screen.getByText('Cancel'));
-    fireEvent.click(container.firstChild as Element);
-    expect(onClose).toHaveBeenCalledTimes(3);
-  });
-});
-
 describe('SessionInfoModal', () => {
   const props = {
     sessionId: 's1',
@@ -143,8 +79,13 @@ describe('SessionInfoModal', () => {
     expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(3);
   });
 
+  it('carries a duration that rounds up to a whole minute into the minutes', () => {
+    render(<SessionInfoModal {...props} durationMs={119_996} onClose={() => {}} />);
+    expect(screen.getByText('2:00.00')).toBeTruthy();
+  });
+
   it('renames the session file', async () => {
-    fetchMock.mockResolvedValue(jsonResponse({ id: 's1', filename: 'new.xrk' }));
+    fetchMock.mockResolvedValue(json({ id: 's1', filename: 'new.xrk' }));
     const onFileRenamed = vi.fn();
     render(<SessionInfoModal {...props} onClose={() => {}} onFileRenamed={onFileRenamed} />);
 
@@ -166,7 +107,7 @@ describe('SessionInfoModal', () => {
   });
 
   it('shows a rename error and keeps editing', async () => {
-    fetchMock.mockResolvedValue(jsonResponse({ detail: 'Invalid filename' }, 400));
+    fetchMock.mockResolvedValue(json({ detail: 'Invalid filename' }, 400));
     render(<SessionInfoModal {...props} onClose={() => {}} />);
     fireEvent.click(screen.getByText('Rename'));
     fireEvent.change(screen.getByDisplayValue('run.xrk'), { target: { value: '../x' } });
@@ -210,11 +151,11 @@ describe('SessionHeader', () => {
         session={makeSession({
           durationMs: 61_234,
           lapMarkers: [{ timestamp: 0, lapNumber: 0 }, { timestamp: 30_000, lapNumber: 1 }, { timestamp: 60_000, lapNumber: 2 }],
+          totalSamples: 12345,
         })}
         fileName="run.xrk"
         leftOpen
         rightOpen={false}
-        totalSamples={12345}
         theme="dark"
         viewMode="chart"
         {...handlers}

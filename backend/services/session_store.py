@@ -18,22 +18,15 @@ SESSIONS_FILE = DATA_DIR / "sessions.json"
 SESSIONS_DIR = DATA_DIR / "sessions"
 
 
-def _ensure_dirs():
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
-
-
 _lock = threading.Lock()
 
 
 def _load() -> list[dict]:
-    _ensure_dirs()
     # An unreadable index is kept for recovery; start with an empty one.
     return load_json(SESSIONS_FILE, lambda data: isinstance(data, list)) or []
 
 
 def _save(sessions: list[dict]):
-    _ensure_dirs()
     save_json(SESSIONS_FILE, sessions, default=str)
 
 
@@ -50,21 +43,22 @@ def get_session(session_id: str) -> Optional[dict]:
     return None
 
 
-def find_by_filename(filename: str) -> Optional[dict]:
+def _match(sessions: list[dict], filename: str) -> Optional[dict]:
     """The session stored under ``filename``.
 
     Falls back to a case-insensitive match: Windows and default macOS volumes
     treat ``A.xrk`` and ``a.xrk`` as one file, so they must be one session.
     """
     folded = filename.casefold()
-    fallback = None
+    return (
+        next((s for s in sessions if s["filename"] == filename), None)
+        or next((s for s in sessions if s["filename"].casefold() == folded), None)
+    )
+
+
+def find_by_filename(filename: str) -> Optional[dict]:
     with _lock:
-        for s in _load():
-            if s["filename"] == filename:
-                return s
-            if fallback is None and s["filename"].casefold() == folded:
-                fallback = s
-    return fallback
+        return _match(_load(), filename)
 
 
 def _new_entry(
@@ -115,21 +109,14 @@ def get_or_add_session(filename: str, source: str, **fields) -> tuple[dict, bool
     """The session stored under ``filename``, added (with ``fields``) if absent.
 
     Returns ``(entry, created)``. Lookup and insert happen under one lock; an
-    existing entry is returned as it is. Names match as in
-    :func:`find_by_filename`.
+    existing entry is returned as it is. Names match as in :func:`_match`.
     """
-    folded = filename.casefold()
     now = datetime.now(timezone.utc).isoformat()
     with _lock:
         sessions = _load()
-        fallback = None
-        for s in sessions:
-            if s["filename"] == filename:
-                return s, False
-            if fallback is None and s["filename"].casefold() == folded:
-                fallback = s
-        if fallback is not None:
-            return fallback, False
+        existing = _match(sessions, filename)
+        if existing is not None:
+            return existing, False
         entry = _new_entry(filename, source, now, **fields)
         sessions.append(entry)
         _save(sessions)
@@ -197,7 +184,7 @@ def delete_session(session_id: str) -> bool:
 
 
 def session_file_path(filename: str) -> Path:
-    _ensure_dirs()
+    SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
     safe_name = Path(filename).name
     if not safe_name:
         raise ValueError("Invalid filename")

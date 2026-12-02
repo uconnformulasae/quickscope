@@ -4,7 +4,8 @@ import { computeStats, formatLapTime } from '../../lib/xrk-parser';
 import type { ActiveChannel, DerivedChannel } from '../../lib/useXRKStore';
 import { Timer } from 'lucide-react';
 import { lapColor } from '../../lib/lap-compare';
-import { formatNum, resolveChannel, resolveSamples } from './analysis-helpers';
+import { formatNum } from './analysis-helpers';
+import { resolveChannel, resolveSamples } from '../../lib/resolve-channel';
 import { useDisplaySamples } from '../../lib/useDisplaySamples';
 import { samplesInRange } from '../../lib/binary-search';
 

@@ -27,7 +27,7 @@ from __future__ import annotations
 import asyncio
 import struct
 
-from services.aim_live import (
+from services.aim_protocol import (
     STNC_ENUM_AUX,
     STNC_GET_SESSIONS,
     STNC_LIVE_POLL_A,
@@ -105,7 +105,6 @@ class FakeAimDevice:
         self,
         *,
         answer_hello: bool = True,
-        send_layout: bool = True,
         send_enum_blob: bool = True,
         send_q_on_poll: bool = True,
         drop_after_snapshots: int | None = None,
@@ -115,7 +114,6 @@ class FakeAimDevice:
         sessions_csv: str = SESSIONS_CSV,
     ) -> None:
         self.answer_hello = answer_hello
-        self.send_layout = send_layout
         self.send_enum_blob = send_enum_blob
         self.send_q_on_poll = send_q_on_poll
         self.drop_after_snapshots = drop_after_snapshots
@@ -208,7 +206,7 @@ class FakeAimDevice:
                 out += encode_frame(b"STCP", HELLO_ACK)
             elif len(payload) == 68 and state["last_stnc"] == STNC_SYSTEM:
                 # Date follow-up to a system enumeration pass.
-                if self.send_layout and not state["layout_sent"]:
+                if not state["layout_sent"]:
                     out += encode_frame(b"STCP", layout_blob())
                     state["layout_sent"] = True
                 out += control_frame("Q", ENUM_BLOB_LEN - 4)

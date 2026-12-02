@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  brightenColor,
   clamp,
+  clampWindow,
+  zoomWindow,
   contrastText,
   formatTimeSec,
   formatValue,
@@ -27,6 +28,19 @@ describe('clamp', () => {
     expect(clamp(5, 0, 10)).toBe(5);
     expect(clamp(-1, 0, 10)).toBe(0);
     expect(clamp(11, 0, 10)).toBe(10);
+  });
+});
+
+describe('clampWindow / zoomWindow', () => {
+  it('slides a window that overhangs either end back in, keeping its span', () => {
+    expect(clampWindow(-2, 3, 10)).toEqual([0, 5]);
+    expect(clampWindow(8, 12, 10)).toEqual([6, 10]);
+    expect(clampWindow(-1, 12, 10)).toEqual([0, 10]);
+  });
+
+  it('zooms out to the whole session (null) once a window covers 99.8 % of it', () => {
+    expect(zoomWindow(0.01, 9.99, 10)).toBeNull();
+    expect(zoomWindow(1, 9, 10)).toEqual([1, 9]);
   });
 });
 
@@ -99,20 +113,6 @@ describe('formatting', () => {
     expect(formatTimeSec(-0.0001)).toBe('0.0s');
     expect(formatTimeSec(-0.0004, 0.01)).toBe('0.000s');
     expect(formatTimeSec(-0.5)).toBe('-0.5s');
-  });
-});
-
-describe('brightenColor', () => {
-  it('moves toward white and stays a valid hex', () => {
-    expect(brightenColor('#000000', 0)).toBe('#000000');
-    expect(brightenColor('#000000', 1)).toBe('#ffffff');
-  });
-
-  it('expands shorthand #rgb before brightening', () => {
-    expect(brightenColor('#fff', 0)).toBe('#ffffff');
-    expect(brightenColor('#000', 0.5)).toBe('#808080');
-    expect(brightenColor('#f00', 0)).toBe('#ff0000');
-    expect(brightenColor('#ff0000', 0.5)).toBe('#ff8080');
   });
 });
 

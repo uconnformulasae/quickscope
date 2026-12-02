@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
+import '../test/dom-setup';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { makeChannel, makeSession } from '../test-fixtures';
+import { makeChannel, makeSession } from '../test/fixtures';
 import {
   captureSessionView, loadSessionView, resolveSavedChannels, saveSessionView, MAX_SAVED_SESSIONS,
 } from './sessionViewState';

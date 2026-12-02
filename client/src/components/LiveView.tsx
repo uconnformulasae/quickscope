@@ -12,7 +12,7 @@ import { LiveDashboard } from './live/LiveDashboard';
 import { WidgetConfigDialog } from './live/WidgetConfigDialog';
 import { Presence } from '../lib/motion';
 import { type ChannelSources } from './live/ChannelPicker';
-import { BUILTIN_ID, GRID_COLS, cloneLayout, newId, type LiveLayout, type WidgetConfig } from './live/layout-schema';
+import { GRID_COLS, cloneLayout, layoutForCar, newId, type LiveLayout, type WidgetConfig } from './live/layout-schema';
 import { downloadBlob } from '../lib/saveBlob';
 import { formatAgo } from '../lib/time-format';
 
@@ -163,9 +163,7 @@ export function LiveView({ onBack, aimDevice = null }: Props) {
   };
 
   const carLayoutId = connectedKind
-    ? (layouts.selection.active[connectedKind] && layouts.layouts.some((l) => l.id === layouts.selection.active[connectedKind])
-        ? layouts.selection.active[connectedKind]!
-        : BUILTIN_ID[connectedKind])
+    ? layoutForCar(new Set(layouts.layouts.map((l) => l.id)), layouts.selection, connectedKind)
     : null;
 
   return (
@@ -184,7 +182,6 @@ export function LiveView({ onBack, aimDevice = null }: Props) {
 
         <div className="flex-1" />
 
-        {/* Device pill */}
         {device && (
           <div className="hidden sm:flex items-center gap-1.5 text-xs text-muted-foreground">
             <span className="font-mono">AiM {device.model}</span>

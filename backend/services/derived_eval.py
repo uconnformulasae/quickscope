@@ -14,10 +14,15 @@ then run with a minimal namespace:
 from __future__ import annotations
 
 import ast
+import math
 import re
 import sys
 import time
 import types
+
+import numpy as np
+
+from state import interpolate
 
 _BLOCKED_ATTR_RE = re.compile(r"^(_|(gi|ag|cr|f|tb|co|func)_)")
 _BLOCKED_ATTRS = frozenset({
@@ -39,7 +44,6 @@ _SAFE_BUILTINS = {
     "map": map, "filter": filter, "list": list, "dict": dict, "tuple": tuple,
     "float": float, "int": int, "bool": bool, "str": str, "sorted": sorted,
     "reversed": reversed, "isinstance": isinstance,
-    "True": True, "False": False, "None": None,
     "print": lambda *a, **kw: None,
 }
 
@@ -55,8 +59,11 @@ _SAFE_NUMPY_ALLOWLIST = frozenset({
     "interp", "convolve", "isnan", "isinf", "isfinite", "where", "select",
     "pi", "e", "nan", "inf", "float32", "float64", "int32", "int64", "bool_",
 })
-
-_safe_np_attrs: dict | None = None
+# numpy's public callables/constants, strictly limited to mathematical functions.
+_SAFE_NP_ATTRS = {
+    name: getattr(np, name) for name in _SAFE_NUMPY_ALLOWLIST
+    if hasattr(np, name) and not isinstance(getattr(np, name), types.ModuleType)
+}
 
 
 class ScriptRejected(ValueError):
@@ -80,44 +87,31 @@ def validate(expression: str) -> ast.AST:
     return tree
 
 
-def _safe_numpy(np) -> types.SimpleNamespace:
-    """numpy's public callables/constants, strictly limited to mathematical functions.
-
-    A fresh namespace per run, so a script that rebinds ``np.sin`` only
-    affects itself, never later scripts.
-    """
-    global _safe_np_attrs
-    if _safe_np_attrs is None:
-        attrs = {}
-        for name in _SAFE_NUMPY_ALLOWLIST:
-            if hasattr(np, name):
-                val = getattr(np, name)
-                if not isinstance(val, types.ModuleType):
-                    attrs[name] = val
-        _safe_np_attrs = attrs
-    return types.SimpleNamespace(**_safe_np_attrs)
-
-
-def _safe_math(math_module) -> types.SimpleNamespace:
+def _safe_math() -> types.SimpleNamespace:
     """Per-run copy of ``math``'s public names.
 
     Handing scripts the real module would let ``math.sin = ...`` corrupt
     every other user of ``math`` in the server (lap detection, GPS preview).
     """
-    return types.SimpleNamespace(**{
-        k: getattr(math_module, k) for k in dir(math_module) if not k.startswith("_")
-    })
+    return types.SimpleNamespace(**{k: getattr(math, k) for k in dir(math) if not k.startswith("_")})
 
 
-def run(expression: str, channels: dict, *, np, math_module, interpolate, timeout: float) -> dict:
+def _interpolate(ch_data: dict, t: float) -> float:
+    """A channel's value at time ``t``, 0.0 when it has none."""
+    return interpolate(ch_data["timestamps"], ch_data["values"], t) or 0.0
+
+
+def run(expression: str, channels: dict, *, timeout: float) -> dict:
     """Run a validated script and return the local variables it produced."""
     code = compile(validate(expression), "<derived>", "exec")
     g = {
         "__builtins__": dict(_SAFE_BUILTINS),
         "channels": channels,
-        "np": _safe_numpy(np),
-        "interpolate": interpolate,
-        "math": _safe_math(math_module),
+        # Fresh namespaces per run: a script that rebinds ``np.sin`` affects
+        # only itself, never later scripts.
+        "np": types.SimpleNamespace(**_SAFE_NP_ATTRS),
+        "interpolate": _interpolate,
+        "math": _safe_math(),
     }
     injected = set(g)
 

@@ -72,8 +72,6 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 
 Docker always uses the **libxrk** parser (`QUICKSCOPE_PARSER=libxrk`). The AiM DLL cannot run inside Linux containers. For DLL testing on Windows, use the native start scripts below.
 
-CI uses the same backend image for libxrk regression. Parser fixture downloads require a one-time `fixtures-v1` release — see [docs/CI.md](docs/CI.md).
-
 **Parser flags** (native start scripts, optional):
 
 ```bash
@@ -154,7 +152,7 @@ The connection uses the AiM binary TCP protocol (port 2000) with UDP discovery (
 **macOS: UDP discovery times out with zero replies from every candidate IP** — you'll see `aim_discovery` log lines like `no reply from ['10.0.0.1', ...]` repeating forever with no other errors. Two independent causes produce this identical symptom, so check both:
 
 1. **macOS Local Network privacy permission** — macOS silently drops local-subnet traffic from apps that haven't been granted access (no exception is raised; it just looks like a timeout). Fix: **System Settings → Privacy & Security → Local Network**, and enable the toggle for whichever process opens the sockets — typically **Terminal**/**iTerm** (dev mode, parent of the Python backend), **Python**, and **Google Chrome** (the frontend tab); for the packaged Electron build, look for **QuickScope** instead. Toggles may only appear after a connection attempt has been made once while on the AiM WiFi. If the toggle already shows enabled but still doesn't work, the TCC grant may be stale (e.g. after a venv/interpreter path change) — run `tccutil reset LocalNetwork` and re-grant from scratch.
-2. **Wrong device IP guess** — discovery unicasts a probe to a short hardcoded list of common AiM hotspot IPs (`10.0.0.1`, `192.168.137.1`, `192.168.1.1`, `192.168.4.1`) before falling back to a real LAN broadcast. If your Mac's DHCP-assigned address/gateway on the AiM WiFi doesn't match one of the guesses, the unicast attempts always time out and only the broadcast fallback finds the device. Confirm with `ipconfig getifaddr en0` and `netstat -rn | grep default` while connected to the AiM hotspot — if the gateway isn't in the candidate list above, permission fixes alone won't help; the broadcast fallback (`services/aim_discovery.broadcast_probe`) is what saves you.
+2. **Wrong device IP guess** — discovery unicasts a probe to a short hardcoded list of common AiM hotspot IPs (`10.0.0.1`, `192.168.137.1`, `192.168.1.1`, `192.168.4.1`) and sends a real LAN broadcast alongside them. If your Mac's DHCP-assigned address/gateway on the AiM WiFi doesn't match one of the guesses, the unicast attempts always time out and only the broadcast fallback finds the device. Confirm with `ipconfig getifaddr en0` and `netstat -rn | grep default` while connected to the AiM hotspot — if the gateway isn't in the candidate list above, permission fixes alone won't help; the broadcast (`services/aim_discovery.probe_device_ips`) is what saves you.
 
 **Download troubleshooting**
 
@@ -168,33 +166,4 @@ The connection uses the AiM binary TCP protocol (port 2000) with UDP discovery (
 
 ## Project Structure
 
-```
-backend/
-  main.py                  # FastAPI app -- session management + analysis endpoints
-  services/
-    session_store.py       # JSON-backed local session index
-    settings_store.py      # Persistent settings
-    aim_connector.py       # AiM device protocol (UDP discovery + TCP session list/download)
-    aim_download_trace.py  # JSONL download traces for debugging truncated pulls
-
-docs/protocol/             # Reverse-engineered AiM WiFi protocol notes + Wireshark analysis
-
-client/src/
-  App.tsx                  # Root -- view routing (session browser vs analysis)
-  lib/
-    api.ts                 # Backend API client
-    useXRKStore.ts         # React state management
-    xrk-parser.ts          # Types, downsampling, formatting helpers
-    formula-engine.ts      # Derived channel expression evaluator
-  components/
-    SessionBrowser.tsx     # Session list, sync, upload, AiM pull
-    TelemetryChart.tsx     # Canvas chart engine
-    ChannelSidebar.tsx     # Channel picker
-    AnalysisPanel.tsx      # Stats, laps, histogram, XY plot, GPS tabs
-    AimSessionPicker.tsx   # AiM device session browser/downloader
-    SettingsDialog.tsx     # AiM device configuration
-    SessionHeader.tsx      # Top bar with metadata and controls
-    DerivedChannelDialog.tsx  # Formula/JS expression editor
-    ExportDialog.tsx       # CSV export channel selector
-    GPSMapView.tsx         # Leaflet map with speed-colored track
-```
+See the folder map in [AGENT.md](AGENT.md#folder-map).

@@ -12,11 +12,9 @@ import io
 import statistics
 
 import pytest
-from fastapi.testclient import TestClient
 
 from conftest import fixture_xrk
-from services.session_cache import session_cache
-from state import interpolate, state
+from state import interpolate
 
 XRK = fixture_xrk()
 pytestmark = pytest.mark.skipif(XRK is None, reason="no .xrk in tests/fixtures")
@@ -29,20 +27,12 @@ RS_COLUMNS = {"RPM": "RPM", "Throttle_Pos": "Throttle Pos", "BSE_Voltage": "BSE 
 
 
 @pytest.fixture
-def app_client():
-    from main import app
-
-    with TestClient(app) as c:
-        yield c
-
-
-@pytest.fixture
-def loaded(app_client):
-    res = app_client.post(
+def loaded(api_client):
+    res = api_client.post(
         "/api/upload", files={"file": (XRK.name, XRK.read_bytes(), "application/octet-stream")}
     )
     assert res.status_code == 200, res.text
-    return app_client, res.json()
+    return api_client, res.json()
 
 
 def _reference_rows():
@@ -150,19 +140,6 @@ def test_derived_channel_over_real_data_end_to_end(loaded):
     out = res.json()
     assert len(out["values"]) == len(data["RPM"]["values"])
     assert out["values"][1000] == pytest.approx(data["RPM"]["values"][1000] / 2)
-
-
-def test_relaunch_and_reload_gives_identical_data(loaded):
-    c, info = loaded
-    before = c.get("/api/data", params={"channels": "RPM"}).json()["RPM"]
-    sid = c.get("/api/sessions").json()[0]["id"]
-
-    session_cache.clear()  # backend process restarted
-    state.clear()
-    assert c.get("/api/channels").status_code == 400
-    reloaded = c.post(f"/api/sessions/{sid}/load").json()
-    assert reloaded["totalSamples"] == info["totalSamples"]
-    assert c.get("/api/data", params={"channels": "RPM"}).json()["RPM"] == before
 
 
 def test_gps_preview_for_real_track(loaded):

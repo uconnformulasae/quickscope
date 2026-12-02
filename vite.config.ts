@@ -37,6 +37,8 @@ export default defineConfig({
   test: {
     root: path.resolve(import.meta.dirname, "client"),
     environment: "node",
-    setupFiles: [path.resolve(import.meta.dirname, "client", "src", "test", "dom-setup.ts")],
+    restoreMocks: true,
+    unstubGlobals: true,
+    unstubEnvs: true,
   },
 });

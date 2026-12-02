@@ -19,7 +19,7 @@ from services.aim_connector import (
     _receive_file_data,
 )
 from services.aim_download_trace import AimDownloadTrace
-from services.aim_live import decode_frame, encode_frame
+from services.aim_protocol import decode_frame, encode_frame
 
 
 def _file_block(file_offset: int, data: bytes) -> bytes:
@@ -55,6 +55,8 @@ class _RecordingSocket:
             return header + payload + trailer
         self.timeouts_before_data += 1
         raise TimeoutError("timed out")
+
+
 def test_replayed_blocks_after_resume_do_not_shift_or_corrupt_the_file():
     """QS_Pull_242.pcapng: a mid-batch ACK made the device replay from an
     earlier offset. Replays must overwrite the same bytes, not append."""
@@ -81,6 +83,18 @@ def test_reassembler_tracks_gaps_and_contiguous_prefix():
     r.feed(100, b"b" * 100)
     assert len(r) == 300
     assert r.is_complete(300)
+
+
+def test_reassembler_ignores_a_block_far_beyond_the_file():
+    """One corrupt offset near 4 GB must not allocate ~4 GB of padding."""
+
+    r = _IncrementalReassembler(total_size=1000)
+    r.feed(0, b"a" * 500)
+    r.feed(0xFFFF_0000, b"b" * 500)
+    r.feed(500, b"c" * 500)
+
+    assert r.rejected == 1
+    assert len(r.file_data) == 1000 and r.is_complete(1000)
 
 
 def test_make_download_progress_ack_encodes_byte_count():
@@ -124,16 +138,14 @@ def test_prompt_next_batch_sends_progress_ack_at_exact_batch_boundary():
 
 
 def test_prompt_next_batch_acks_boundary_not_overshoot():
-    # Arrange: one large recv() carried the contiguous prefix past the boundary.
+    # One large recv() carried the contiguous prefix past the boundary.
     sock = _RecordingSocket()
     overshoot = _BATCH_PAYLOAD_BYTES + 32_744
 
-    # Act
     acked, sent = _prompt_next_batch(
         sock, extracted_size=overshoot, acked_through=0, trace=None
     )
 
-    # Assert
     assert (acked, sent) == (_BATCH_PAYLOAD_BYTES, 1)
     assert [_ack_payload_bytes(item) for item in sock.sent] == [_BATCH_PAYLOAD_BYTES]
 
@@ -177,6 +189,8 @@ def test_prompt_next_batch_skips_ack_once_file_complete():
 
     assert (acked, sent) == (_BATCH_PAYLOAD_BYTES, 0)
     assert sock.sent == []
+
+
 def test_receive_file_data_short_pause_sends_no_mid_batch_ack(tmp_path, monkeypatch):
     """A pause shorter than _STALL_RESUME_S (normal after WiFi loss) must not
     ACK -- that is what corrupted QS_Pull_242."""
@@ -227,6 +241,29 @@ def test_receive_file_data_multi_batch_with_replay_yields_exact_file():
     assert result == file
     acks = [_ack_payload_bytes(item) for item in sock.sent]
     assert acks and acks[0] == 600
+
+
+def test_failed_download_trace_still_describes_the_stream_without_keeping_it(tmp_path):
+    """The trace summarises the stream (size, frame mix, last bytes) from
+    running counters rather than a copy of it."""
+    import json
+
+    from services.aim_connector import AimFileReceiver, BufferedSink
+
+    block = encode_frame(b"STCP", (0).to_bytes(4, "little") + b"d" * 300)
+    trace = AimDownloadTrace("a_0001.xrz", 1000)
+    receiver = AimFileReceiver(1000, BufferedSink(), trace)
+    receiver.feed(block[:100])
+    receiver.feed(block[100:])
+
+    with pytest.raises(RuntimeError, match="Incomplete download"):
+        receiver.result()
+    trace.close(status="error")
+    events = [json.loads(line) for line in trace.path.read_text().splitlines()]
+    summary = next(e for e in events if e["event"] == "stream_analysis")
+    assert summary["raw_bytes"] == len(block)
+    assert summary["frame_counts"] == {"STCP:304": 1}
+    assert summary["tail_hex"] == block[-256:].hex()
 
 
 def _stcp_4byte_values(stream: bytes) -> list[int]:
@@ -293,8 +330,7 @@ class _FixedChunkReplaySocket:
 
 @pytest.mark.parametrize("chunk_size", [536, 1072])
 def test_receive_file_data_incremental_matches_legacy_reassembly(chunk_size):
-    """Regression test for the incremental reassembler (perf fix): feed a
-    synthetic multi-batch STCP file stream through `_receive_file_data()` in
+    """Feed a synthetic multi-batch STCP file stream through `_receive_file_data()` in
     small chunks whose boundaries don't line up with frame boundaries, and
     check the result is byte-identical to the file the blocks encode.
     """
@@ -347,16 +383,14 @@ def test_receive_file_data_replays_wireshark_a0116_server_stream():
 
 
 def test_receive_file_data_ignores_blocks_after_file_complete():
-    # Arrange: one read carries the whole file *and* a following offset-0 block
+    # One read carries the whole file *and* a following offset-0 block
     # (RS3 asks for the session list on the same TCP right after the download).
     file = b"F" * 1000
     trailing_session_list = _file_block(0, b"name,size,date,hour," + b"L" * 200)
     sock = _FixedChunkReplaySocket(_file_block(0, file) + trailing_session_list, 65_536)
 
-    # Act
     result = _receive_file_data(sock, len(file), trace=None)
 
-    # Assert
     assert result == file
 
 
@@ -422,16 +456,14 @@ _COMPLETE_PULLS = [
 @pytest.mark.parametrize("chunk_size", [1072, 262_144])
 @pytest.mark.parametrize("capture,expected_size,sha1_prefix", _COMPLETE_PULLS)
 def test_receive_file_data_replays_rs3_pull_captures(capture, expected_size, sha1_prefix, chunk_size):
-    # Arrange
     stream, device_size = _download_phase(_load_pcap_server_stream(capture))
     sock = _OffsetReplaySocket(stream, chunk_size)
     boundaries = list(range(_BATCH_PAYLOAD_BYTES, expected_size, _BATCH_PAYLOAD_BYTES))
     next_batch_at = _block_stream_offsets(stream)
 
-    # Act
     file_data = _receive_file_data(sock, device_size, trace=None)
 
-    # Assert: same bytes RS3 saved, and ACKs exactly where RS3 sent them.
+    # Same bytes RS3 saved, and ACKs exactly where RS3 sent them.
     assert device_size == expected_size
     assert len(file_data) == expected_size
     assert hashlib.sha1(file_data).hexdigest().startswith(sha1_prefix)

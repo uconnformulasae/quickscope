@@ -6,6 +6,7 @@ import threading
 
 import pytest
 
+from conftest import make_log
 from services import aim_pull_indexer, aim_pull_log, aim_pull_progress, session_store
 from services.session_cache import session_cache
 
@@ -43,19 +44,16 @@ def fake_parser(monkeypatch):
         return object()
 
     monkeypatch.setattr(aim_pull_indexer, "parse_file", _parse)
-    monkeypatch.setattr(aim_pull_indexer, "extract_session_info", lambda log, filename: _INFO)
+    monkeypatch.setattr(aim_pull_indexer, "extract_session_info", lambda log: _INFO)
     monkeypatch.setattr(aim_pull_indexer.gps_preview, "warm_from_log", lambda *a, **k: None)
     return calls
 
 
 def test_index_one_fills_metadata_and_prefers_device_date(tmp_path, fake_parser):
-    # Arrange
     job = _job(tmp_path, device_date="01/09/2026", device_hour="14:30:00")
 
-    # Act
     ok = aim_pull_indexer.index_one(job)
 
-    # Assert
     assert ok is True
     stored = session_store.get_session(job.session_id)
     assert stored["index_status"] == "ok"
@@ -93,17 +91,27 @@ def test_index_one_marks_failed_on_parse_error(tmp_path, monkeypatch):
     assert "corrupt xrk" in entry["error"]
 
 
+def test_indexing_a_session_deleted_meanwhile_caches_nothing(tmp_path, monkeypatch):
+    path = tmp_path / "a_0001.xrz"
+    path.write_bytes(b"x" * 500)
+    monkeypatch.setattr(aim_pull_indexer, "parse_file", lambda *_a, **_k: make_log({"RPM": ([0], [1.0], "rpm")}))
+    job = aim_pull_indexer.IndexJob(
+        session_id="gone", filename="a_0001.xrz", path=path, device_ip="10.0.0.1", size=500, download_s=0.1,
+    )
+
+    assert aim_pull_indexer.index_one(job) is False
+
+    assert session_cache.get("gone") is None
+
+
 @pytest.mark.real_aim_indexer
 def test_enqueue_parses_on_the_background_worker(tmp_path, fake_parser):
-    # Arrange
     jobs = [_job(tmp_path, "a_0241.xrz"), _job(tmp_path, "a_0242.xrz")]
 
-    # Act
     for job in jobs:
         aim_pull_indexer.enqueue(job)
     finished = aim_pull_indexer.wait_idle(timeout=5)
 
-    # Assert
     assert finished
     assert [c[2] for c in fake_parser] == ["aim-pull-indexer", "aim-pull-indexer"]
     assert aim_pull_progress.snapshot()["indexing"] == {"a_0241.xrz": "ok", "a_0242.xrz": "ok"}
@@ -114,7 +122,7 @@ def test_new_pull_prunes_finished_but_keeps_in_flight_indexing():
     aim_pull_progress.set_index_status("bad.xrz", "failed")
     aim_pull_progress.set_index_status("busy.xrz", "running")
 
-    aim_pull_progress.begin_pull(["next.xrz"])
+    aim_pull_progress.begin_pull()
 
     assert aim_pull_progress.snapshot()["indexing"] == {"busy.xrz": "running"}
     aim_pull_progress.end_pull()

@@ -14,22 +14,17 @@ from services import aim_connector, aim_device_cache, settings_store
 from services.aim_connector import (
     _ACK,
     _HANDSHAKE,
-    _build_download_request,
     _extract_session_csv,
     _is_stcp_file_payload,
     _open_device_socket,
-    _parse_discovery_reply,
     _send_and_await_frame,
+    build_download_request,
     discover_device,
     download_aim_session,
     parse_aim_session_csv_rows,
+    pull_target_path,
 )
-from services.aim_live import decode_frame, encode_frame
-
-
-@pytest.fixture(autouse=True)
-def _no_cached_device(monkeypatch):
-    monkeypatch.setattr(aim_device_cache, "_cached", None)
+from services.aim_protocol import decode_frame, encode_frame
 
 
 class ScriptedSocket:
@@ -67,22 +62,9 @@ class ScriptedSocket:
 
 
 def test_data_port_comes_from_settings():
-    assert aim_connector._get_data_port() == 2000
+    assert aim_connector.configured_device_port() == 2000
     settings_store.update({"aim_device_port": 2001})
-    assert aim_connector._get_data_port() == 2001
-
-
-def test_parse_discovery_reply_keeps_known_fields():
-    info = _parse_discovery_reply("10.0.0.1", b"AiM-EVO5-00740-CT16\x00")
-
-    assert info == {
-        "ip": "10.0.0.1",
-        "ssid": "AiM-EVO5-00740-CT16",
-        "device_name": "",
-        "model": "EVO5",
-        "serial": "00740",
-        "vehicle": "CT16",
-    }
+    assert aim_connector.configured_device_port() == 2001
 
 
 def test_discover_device_returns_info_and_records_cache(monkeypatch):
@@ -251,11 +233,21 @@ def test_parse_session_csv_rows_maps_fields_and_skips_bad_rows():
     ]
 
 
+def test_session_names_with_two_dots_survive():
+    csv_text = aim_connector._extract_session_csv(
+        b"name,size,date,hour,nlap,veicolo,device\r\nrun..final.xrk,10,01/09/2026,10:00:00,1,CT,EVO5\r\n"
+    )
+
+    rows = aim_connector.parse_aim_session_csv_rows(csv_text)
+
+    assert [r["filename"] for r in rows] == ["run..final.xrk"]
+
+
 # ── download framing ───────────────────────────────────────────────────────
 
 
 def test_build_download_request_is_valid_stnc_frame_with_path():
-    request = _build_download_request("1:/mem/a_0242.xrz")
+    request = build_download_request("a_0242.xrz")
 
     frame, consumed = decode_frame(request)
     assert consumed == len(request)
@@ -268,7 +260,7 @@ def test_build_download_request_is_valid_stnc_frame_with_path():
 
 
 def test_build_download_request_truncates_long_paths_to_32_bytes():
-    frame, _ = decode_frame(_build_download_request("1:/mem/" + "x" * 64))
+    frame, _ = decode_frame(build_download_request("x" * 64))
 
     assert frame.payload[0x20:0x40] == (b"1:/mem/" + b"x" * 64)[:32]
 
@@ -384,3 +376,50 @@ def test_download_error_closes_socket_and_leaves_no_file(tmp_path, monkeypatch):
 
     assert sock.closed
     assert not (tmp_path / "a.xrz").exists()
+
+
+def test_pull_target_is_the_plain_name_when_nothing_is_there(tmp_path):
+    assert pull_target_path(tmp_path, "a_0001.xrz", 10) == tmp_path / "a_0001.xrz"
+
+
+def test_pull_target_reuses_a_local_file_of_the_same_size(tmp_path):
+    (tmp_path / "a_0001.xrz").write_bytes(b"x" * 10)
+
+    assert pull_target_path(tmp_path, "a_0001.xrz", 10) == tmp_path / "a_0001.xrz"
+
+
+@pytest.mark.parametrize("local_size", [3, 25])
+def test_pull_target_keeps_a_different_local_session(tmp_path, local_size):
+    """The logger reuses names after a memory clear: a size mismatch means a
+    different session, whether the local one is smaller or larger."""
+    (tmp_path / "a_0001.xrz").write_bytes(b"x" * local_size)
+
+    assert pull_target_path(tmp_path, "a_0001.xrz", 10) == tmp_path / "a_0001_2.xrz"
+
+
+def test_pull_target_finds_its_own_earlier_copy(tmp_path):
+    (tmp_path / "a_0001.xrz").write_bytes(b"x" * 3)
+    (tmp_path / "a_0001_2.xrz").write_bytes(b"y" * 10)
+
+    assert pull_target_path(tmp_path, "a_0001.xrz", 10) == tmp_path / "a_0001_2.xrz"
+
+
+def test_pull_target_trusts_the_local_file_when_the_size_is_unknown(tmp_path):
+    (tmp_path / "a_0001.xrz").write_bytes(b"x" * 3)
+
+    assert pull_target_path(tmp_path, "a_0001.xrz", 0) == tmp_path / "a_0001.xrz"
+
+
+def test_failed_download_leaves_the_clashing_local_file_alone(tmp_path, monkeypatch):
+    """A failed download must not delete a local file that shares its name."""
+    (tmp_path / "a.xrz").write_bytes(b"old")
+
+    def refuse(**_kwargs):
+        raise OSError("logger unreachable")
+
+    monkeypatch.setattr(aim_connector, "_open_device_socket", refuse)
+
+    with pytest.raises(OSError):
+        download_aim_session("a.xrz", tmp_path, 10)
+
+    assert (tmp_path / "a.xrz").read_bytes() == b"old"

@@ -23,32 +23,26 @@ from pathlib import Path
 from typing import Protocol
 
 from services.aim_discovery import (
-    DATA_PORT,
     candidate_device_ips,
     configured_device_port,
-    parse_discovery_text,
     probe_device_ips,
     remember_device,
 )
 from services.aim_device_cache import record_tcp_device
 from services.aim_download_trace import STREAM_TAIL_BYTES, AimDownloadTrace
-from services.aim_live import (
+from services.aim_protocol import (
     STCP_4BYTE_ACK,
     STCP_CONTROL_OPS,
     STCP_HELLO,
     STCP_OPCODE_OFFSET,
+    STNC_FILE_REQUEST,
     decode_frame,
     encode_frame,
     resync_offset,
+    stnc_payload,
 )
-from services.settings_store import load as load_settings
 
 logger = logging.getLogger(__name__)
-
-# ── Hardcoded protocol messages (from Wireshark captures of RaceStudio3) ────
-# CRITICAL: these must be exact byte-for-byte copies — the device firmware
-# silently drops messages with wrong framing or size.
-# Each STNC message is exactly 84 bytes: header(12) + payload(64) + trailer(8)
 
 # Built from the same payload constants the live client sends, so the two
 # can't drift: 3c68535443 5008...3e (hello) and 3c68535443 5004...3e (4-byte ack).
@@ -75,29 +69,13 @@ _PROGRESS_IDLE_S = 30.0
 _MAX_FILE_BYTES = 1 << 30
 
 
-def _get_data_port() -> int:
-    return configured_device_port()
-
-
-def _parse_discovery_reply(ip: str, data: bytes) -> dict:
-    parsed = parse_discovery_text(ip, data)
-    return {
-        "ip": parsed["ip"],
-        "ssid": parsed["ssid"],
-        "device_name": parsed["device_name"],
-        "model": parsed.get("model", ""),
-        "serial": parsed.get("serial", ""),
-        "vehicle": parsed.get("vehicle", ""),
-    }
-
-
 def _open_device_socket(timeout: float = 10) -> tuple[socket.socket, str]:
     """Open TCP to the first reachable AiM device IP.
 
     Windows cannot reuse a socket after a failed connect() — each candidate
     gets a fresh socket (WinError 10022 otherwise).
     """
-    port = _get_data_port()
+    port = configured_device_port()
     last_exc: OSError | None = None
     for ip in candidate_device_ips():
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -126,25 +104,19 @@ def _open_device_socket(timeout: float = 10) -> tuple[socket.socket, str]:
     raise OSError("Could not connect to AiM device")
 
 
-# ── Discovery ───────────────────────────────────────────────────────────────
-
 def discover_device() -> dict | None:
-    """Discover AiM device info via UDP broadcast.
+    """Find the logger over UDP (``probe_device_ips``) and record it as reachable.
 
-    Returns dict with ip, ssid, device_name or None if not found.
+    Returns the parsed reply (ip, ssid, device_name, model, serial, vehicle),
+    or None if nothing answered.
     """
     probed = probe_device_ips()
     if not probed:
         return None
-
-    ip, data = probed
-    info = _parse_discovery_reply(ip, data)
-    remember_device(ip, data)
-    logger.info("Discovered AiM device at %s: %s", ip, info)
+    info = remember_device(*probed)
+    logger.info("Discovered AiM device at %s: %s", info["ip"], info)
     return info
 
-
-# ── TCP helpers ──────────────────────────────────────────────────────────────
 
 def _send_and_await_frame(
     sock: socket.socket, msg: bytes, label: str, timeout: float = 5.0
@@ -215,30 +187,6 @@ def parse_aim_session_csv_rows(csv_text: str) -> list[dict]:
         except (ValueError, KeyError):
             continue
     return sessions
-
-
-# ── File download ────────────────────────────────────────────────────────────
-
-def _build_download_request(filepath: str) -> bytes:
-    """Build a STNC file request for the given device path."""
-    path_bytes = filepath.encode("ascii")[:32].ljust(32, b"\x00")
-
-    payload = bytearray(64)
-    payload[8] = 0x02
-    payload[10] = 0x04
-    payload[0x18] = 0x41  # 'A' marker
-    payload[0x20:0x20 + 32] = path_bytes
-
-    header = b"<hSTNC" + struct.pack("<I", 0x40) + b"\x00>"
-    checksum = sum(payload) & 0xFFFF
-    trailer = b"<STNC" + struct.pack("<H", checksum) + b">"
-
-    return header + bytes(payload) + trailer
-
-
-# 64-byte STCP control frames carry an opcode byte at payload[24]:
-# 'A'/'I'/'E'/'H' handshake+ack frames and 'Q' size/ack frames
-# (STCP_CONTROL_OPS in aim_live).
 
 
 def _is_stcp_file_payload(payload: bytes) -> bool:
@@ -340,7 +288,7 @@ def _drain_download_frames_incremental(
     (RS3 lists sessions next, RS3_PULL_241/242) also uses offset-0 STCP blocks
     and would overwrite the file.
     """
-    # Walk the buffer by offset: slicing it after every frame copied the whole
+    # Walk the buffer by offset; slicing after every frame would copy the
     # remainder once per frame.
     pos = 0
     while not reassembler.is_complete(total_file_size):
@@ -368,17 +316,13 @@ def _drain_download_frames_incremental(
                 if trace is not None and reassembler.rejected != rejected:
                     trace.log("block_out_of_range", file_offset=file_offset, block_bytes=len(data))
         elif trace is not None and len(frame.payload) <= 64:
-            trace.log_frame(frame, ack_sent=False)
+            trace.log_frame(frame)
     return frame_buffer[pos:] if pos else frame_buffer
 
 
 def _make_download_progress_ack(byte_count: int) -> bytes:
     """Build an STCP micro-ACK carrying cumulative reassembled byte count."""
     return encode_frame(b"STCP", struct.pack("<I", byte_count))
-
-
-def _send_download_progress_ack(sock: socket.socket, byte_count: int) -> None:
-    sock.sendall(_make_download_progress_ack(byte_count))
 
 
 def _prompt_next_batch(
@@ -404,7 +348,7 @@ def _prompt_next_batch(
     if total_file_size > 0 and extracted_size >= total_file_size:
         return acked_through, 0
     boundary = acked_through + batches * _BATCH_PAYLOAD_BYTES
-    _send_download_progress_ack(sock, boundary)
+    sock.sendall(_make_download_progress_ack(boundary))
     if trace is not None:
         trace.log(
             "batch_complete_ack",
@@ -458,9 +402,9 @@ class AimFileReceiver:
         self._sink = sink
         self._trace = trace
         self._on_progress = on_progress
-        # The raw stream itself is not kept (that held the file in memory a
-        # second time). A failed download's trace needs only its size, its mix
-        # of frames and its last bytes, so those are tracked as it arrives.
+        # The raw stream is not kept, since that would hold the file in memory
+        # twice. A failed download's trace needs only its size, its mix of
+        # frames and its last bytes, so those are tracked as it arrives.
         self._raw_len = 0
         self._raw_tail = bytearray()
         self._frame_counts: dict[str, int] = {}
@@ -521,7 +465,7 @@ class AimFileReceiver:
         # Dead silence well past any TCP retransmit: ask the device to resume
         # from the contiguous prefix. Safe because replayed blocks are written
         # at their absolute offsets.
-        _send_download_progress_ack(self._sink, self._extracted_size)
+        self._sink.sendall(_make_download_progress_ack(self._extracted_size))
         self._acked_through = self._extracted_size
         self._resume_acks += 1
         self._micro_acks_sent += 1
@@ -675,7 +619,9 @@ def device_file_path(filename: str) -> str:
 
 def build_download_request(filename: str) -> bytes:
     """STNC ``0x00040002`` file request (RS3_PULL_241/242: sent as-is on the list TCP)."""
-    return _build_download_request(device_file_path(filename))
+    payload = bytearray(stnc_payload(STNC_FILE_REQUEST))
+    payload[0x20:0x40] = device_file_path(filename).encode("ascii")[:32].ljust(32, b"\x00")
+    return encode_frame(b"STNC", bytes(payload))
 
 
 def file_size_from_info_payload(payload: bytes) -> int:
@@ -745,11 +691,11 @@ def download_aim_session(
         return out_path
 
     filepath = device_file_path(filename)
-    port = _get_data_port()
+    port = configured_device_port()
     logger.info("Downloading %s via AiM device port %d ...", filepath, port)
 
     s, device_ip = _open_device_socket(timeout=30)
-    trace = AimDownloadTrace(filename, expected_size or 0)
+    trace = AimDownloadTrace(filename, expected_size)
     try:
         logger.info("Downloading %s from %s:%d (trace: %s)", filepath, device_ip, port, trace.path)
         trace.log("connect", device_ip=device_ip, port=port, filepath=filepath)
@@ -759,7 +705,7 @@ def download_aim_session(
         trace.log("handshake_ok")
 
         # Step 2: File request
-        request = _build_download_request(filepath)
+        request = build_download_request(filename)
         s.sendall(request)
         trace.log("file_request_sent", request_bytes=len(request))
 

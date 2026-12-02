@@ -9,17 +9,17 @@ import pytest
 
 from parsers.parse_gate import PARSE_GATE, PRIORITY_INTERACTIVE, PRIORITY_PREVIEW
 from services import gps_preview, session_store
+from services.session_cache import file_fingerprint
 
 
 @pytest.fixture
 def isolated_gps_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(session_store, "DATA_DIR", tmp_path)
-    gps_preview._cache.clear()
     return tmp_path
 
 
 def _seed_disk_cache(session_id: str, xrk: Path, preview: dict | None) -> None:
-    mtime_ns, size = gps_preview._file_fingerprint(xrk)
+    mtime_ns, size = file_fingerprint(xrk)
     path = gps_preview._disk_cache_path(session_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
@@ -84,7 +84,6 @@ def test_warm_from_log_writes_disk(isolated_gps_cache):
     class _FakeLog:
         pass
 
-    gps_preview._cache.clear()
     original = gps_preview._preview_from_log
     gps_preview._preview_from_log = lambda _log: preview
     try:

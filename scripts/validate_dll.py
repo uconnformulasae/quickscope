@@ -453,7 +453,7 @@ def validate_file(
         return 1
 
     log = aim_dll.parse(path)
-    info = extract_session_info(log, path.name)
+    info = extract_session_info(log)
     print(f"  channels: {len(log.channels)}, laps: {info['lapCount']}, duration: {info['durationMs']/1000:.1f}s")
     if info.get("recordedAt"):
         print(f"  recordedAt: {info['recordedAt']}")

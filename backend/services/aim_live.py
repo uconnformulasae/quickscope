@@ -1,12 +1,10 @@
 """
 Live-data client for AiM EVO5 (and likely other AiM Race Studio devices).
 
-**Ground truth:** Race Studio 3 Wireshark captures (verify every handshake change):
-
-- ``c:\\Users\\jesse\\Downloads\\Live.pcapng`` (tcp.stream 1 — connect + live)
-- ``c:\\Users\\jesse\\Downloads\\live_pedal.pcapng`` (tcp.stream 45 — live + TPS)
-
-Repo fixtures: ``docs/protocol/captures/fixtures/`` · spec notes: ``docs/protocol/captures/SOURCE_CAPTURES.md``
+**Ground truth:** the Race Studio 3 Wireshark captures listed in
+``docs/protocol/captures/SOURCE_CAPTURES.md``, chiefly ``Live.pcapng`` (tcp.stream
+1, connect + live) and ``live_pedal.pcapng`` (tcp.stream 45, live + TPS). Verify
+every handshake change against them. Repo fixtures: ``docs/protocol/captures/fixtures/``.
 
 QuickScope JSONL under ``<data dir>/logs/aim_live/`` is for debugging our client, not the protocol spec.
 
@@ -45,26 +43,51 @@ from typing import TYPE_CHECKING, AsyncIterator, Callable, Optional
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from services.aim_download_trace import AimDownloadTrace
     from services.aim_live_trace import AimLiveTrace
 
+from services import aim_connector
 from services.aim_discovery import (
     DATA_PORT,
     DEFAULT_DEVICE_IP,
     DISCOVERY_PORT,
     candidate_device_ips,
-    parse_discovery_text,
     probe_device_ips,
     remember_device,
     resolve_device_host,
 )
 from services.aim_device_cache import get_cached
+from services.aim_download_trace import AimDownloadTrace
 from services.aim_keepalive import AimKeepalive
 from services.aim_live_layout import (
     ChannelField,
     decode_live_channels,
     is_layout_blob,
     parse_channel_layout,
+)
+from services.aim_protocol import (
+    STCP_4BYTE_ACK,
+    STCP_CONTROL_OPS,
+    STCP_HELLO,
+    STCP_OP_A,
+    STCP_OP_E,
+    STCP_OP_H,
+    STCP_OP_I,
+    STCP_OP_Q,
+    STNC_ENUM_AUX,
+    STNC_FILE_REQUEST,
+    STNC_GET_SESSIONS,
+    STNC_LIVE_POLL_A,
+    STNC_LIVE_POLL_B,
+    STNC_PREP_SESSIONS,
+    STNC_SETUP_FINAL,
+    STNC_SETUP_SELECTORS,
+    STNC_SYSTEM,
+    Frame,
+    decode_frame,
+    encode_frame,
+    resync_offset,
+    stnc_payload,
+    stnc_sub_cmd,
 )
 
 logger = logging.getLogger(__name__)
@@ -74,29 +97,24 @@ LIVE_FRAME_SIZE_113CH = 707
 # Layout-parse bound only (a field wider/further than this is corrupt); effectively unlimited.
 LIVE_FRAME_LAYOUT_CAP = 1 << 16
 # RS3 sends its next steady-poll STNC every 150-190 ms without waiting for a
-# snapshot (RS3-5-47.pcapng). The pump task below reproduces that instead of
-# the old fixed lockstep "send, sleep, send, sleep, block for snapshot" loop.
+# snapshot (RS3-5-47.pcapng); the pump task below keeps that cadence.
 PUMP_PERIOD_S = 0.16
 # RS3 acks the device's Q frame ~0.4 ms after it arrives (410.3ms Q -> 410.7ms
 # micro in the capture) rather than blindly right after sending the poll STNC.
 # The reader task pays the ack immediately when Q/I/E is seen; this fallback
 # only fires if, for some reason, none of them showed up after a poll STNC.
 PUMP_FALLBACK_MICRO_DELAY_S = 0.07
-# Setup STNCs are 100-160 ms apart in Race Studio's own capture; the previous
-# 0.35s / 0.5s fixed idle drains were a large multiple of that, on every one
-# of the 6 setup commands plus the post-setup wait -- most of the ~10s
-# reconnect-to-first-snapshot gap.
+# Setup STNCs are 100-160 ms apart in Race Studio's own capture, so an idle a
+# little longer than that means the device is done. Each of the 6 setup
+# commands and the post-setup wait pays this idle once, so it adds directly to
+# the reconnect-to-first-snapshot gap.
 SETUP_DRAIN_IDLE_S = 0.16
 POST_SETUP_DRAIN_IDLE_S = 0.2
 
-# The EVO5 closes port 2000 ~30 s after the last UDP aim-ka keep-alive. Race
-# Studio sends aim-ka every ~1.1 s and keeps one live TCP for minutes
-# (RS3_long_live.pcapng: 149 s, client FIN); without it QuickScope was dropped
-# every 30.8 s with a ~2 s data gap (QS_Live_long_reconnect.pcapng). See
-# `aim_keepalive`. Reconnect stays as a safety net for real WiFi/device loss.
-# Fast-recovery tuning. A drop is routine, so a dead attempt must be cheap:
-# the trace logs show good reconnects finish in ~3s, while a hello the device
-# never answers used to burn the full 15s. Kill that socket after
+# See aim_keepalive for the device's 30 s watchdog; reconnect is the safety
+# net for real WiFi/device loss. A drop is routine, so a dead attempt must be
+# cheap: the trace logs show good reconnects finish in ~3s, while a hello the
+# device never answers would burn the full 15s. Kill that socket after
 # RECONNECT_HELLO_TIMEOUT_S and dial a fresh one, on a short capped backoff,
 # inside an overall time budget rather than an attempt count.
 RECONNECT_TCP_TIMEOUT_S = 3.0
@@ -107,6 +125,9 @@ RECONNECT_BUDGET_S = 60.0
 # No frame of any kind from the device for this long == the link is dead even
 # if the FIN never arrives; redial instead of waiting.
 STALL_RECONNECT_S = 3.0
+# stream() waits this long for a snapshot before counting a poll timeout and
+# checking for a stall.
+SNAPSHOT_WAIT_S = 2.0
 
 _ENUM_BLOB_MIN_LEN = 3400
 
@@ -123,140 +144,6 @@ def user_visible_error(exc: BaseException) -> str:
             "live view, confirm you are on the logger WiFi, and retry."
         )
     return f"{type(exc).__name__} (no detail — see logs/aim_live/ in the QuickScope data folder)"
-
-
-# ── Outer envelope helpers (see docs/protocol/aim-live-protocol.md §3) ──
-
-
-def _checksum(payload: bytes) -> int:
-    """Trailer u16 = sum of payload bytes mod 0x10000."""
-    return sum(payload) & 0xFFFF
-
-
-def encode_frame(cmd: bytes, payload: bytes, flag: int = 0) -> bytes:
-    """Encode an outer envelope. `cmd` must be 4 ASCII bytes."""
-    if len(cmd) != 4:
-        raise ValueError("cmd must be exactly 4 bytes")
-    header = b"<h" + cmd + struct.pack("<I", len(payload)) + bytes([flag]) + b">"
-    trailer = b"<" + cmd + struct.pack("<H", _checksum(payload)) + b">"
-    return header + payload + trailer
-
-
-@dataclass
-class Frame:
-    cmd: bytes
-    flag: int
-    payload: bytes
-    trailer: int
-
-
-def resync_offset(buf: bytes | bytearray, offset: int = 0) -> int:
-    """Where to resume after ``decode_frame`` rejected the bytes at ``offset``.
-
-    The next ``<h`` is the next place a frame can start. With none in the
-    buffer everything is noise, except a final ``<`` that may be the first
-    half of a header split across two reads.
-    """
-    nxt = buf.find(b"<h", offset + 1)
-    if nxt != -1:
-        return nxt
-    return len(buf) - 1 if buf[-1:] == b"<" and len(buf) - 1 > offset else len(buf)
-
-
-def decode_frame(buf: bytes, offset: int = 0) -> tuple[Optional[Frame], int]:
-    """Try to decode one frame starting at buf[offset].
-
-    Returns (frame_or_none, bytes_consumed). If there is not enough data
-    yet, returns (None, 0). Raises ValueError on truly invalid bytes.
-    """
-    if len(buf) - offset < 12:
-        return None, 0
-    if buf[offset : offset + 2] != b"<h":
-        raise ValueError(f"bad header magic at offset {offset}")
-    cmd = buf[offset + 2 : offset + 6]
-    if not all(0x20 <= b < 0x7F for b in cmd):
-        raise ValueError(f"non-ASCII cmd code at offset {offset}: {cmd!r}")
-    length = int.from_bytes(buf[offset + 6 : offset + 10], "little")
-    if length > 65536:
-        raise ValueError(f"frame length {length} exceeds maximum allowed size (65536)")
-    flag = buf[offset + 10]
-    if buf[offset + 11 : offset + 12] != b">":
-        raise ValueError(f"bad header end at offset {offset}")
-    total = 12 + length + 8
-    if len(buf) - offset < total:
-        return None, 0
-    ps = offset + 12
-    pe = ps + length
-    if buf[pe : pe + 1] != b"<":
-        raise ValueError(f"bad trailer start at offset {pe}")
-    cmd2 = buf[pe + 1 : pe + 5]
-    if cmd2 != cmd:
-        raise ValueError(f"cmd mismatch: {cmd!r} != {cmd2!r}")
-    trailer = int.from_bytes(buf[pe + 5 : pe + 7], "little")
-    expected_csum = _checksum(buf[ps:pe])
-    if trailer != expected_csum:
-        raise ValueError(
-            f"trailer checksum mismatch: got {trailer:#06x}, expected {expected_csum:#06x}"
-        )
-    if buf[pe + 7 : pe + 8] != b">":
-        raise ValueError(f"bad trailer end at offset {pe + 7}")
-    return Frame(cmd=cmd, flag=flag, payload=buf[ps:pe], trailer=trailer), total
-
-
-# ── Protocol payload constants captured from Race Studio ────────────────────
-
-
-STCP_HELLO = b"\x00\x00\x00\x00\x06\x08\x00\x00"
-STCP_4BYTE_ACK = b"\x00\x00\x00\x00"
-_STCP_OP_A = ord("A")
-_STCP_OP_H = ord("H")  # device asks for enum date follow-up (same response as 'A')
-_STCP_OP_I = ord("I")
-_STCP_OP_Q = ord("Q")
-_STCP_OP_E = ord("E")
-
-
-# 64-byte STCP control frames carry their opcode at this payload offset.
-STCP_OPCODE_OFFSET = 24
-STCP_CONTROL_OPS = frozenset((_STCP_OP_A, _STCP_OP_H, _STCP_OP_I, _STCP_OP_Q, _STCP_OP_E))
-
-
-def _stnc_sub_cmd(stcp64_payload: bytes) -> int:
-    """The STNC sub-cmd a 64 B STCP control reply echoes at payload[8:12]."""
-    return struct.unpack_from("<I", stcp64_payload, 8)[0]
-
-
-def _stnc_payload(sub_cmd: int) -> bytes:
-    """Build a 64-byte STNC payload with the given sub-cmd at offset 8."""
-    p = bytearray(64)
-    p[8:12] = struct.pack("<I", sub_cmd)
-    # Race Studio layout (Live.pcapng / QuickScope_live.pcapng): enum STNCs also
-    # set payload[16]=0x40 ('@'); every STNC uses payload[24]=0x41 ('A').
-    if sub_cmd in (STNC_SYSTEM, STNC_ENUM_AUX):
-        p[16] = 0x40
-    p[24] = 0x41
-    return bytes(p)
-
-
-STNC_SYSTEM = 0x00010010
-STNC_ENUM_AUX = 0x00010006
-STNC_LIVE_POLL_A = 0x00020003
-STNC_LIVE_POLL_B = 0x00020053
-# Session list on primary TCP (connect.pcapng / 116 stream 37 after live handshake)
-STNC_PREP_SESSIONS = 0x00020051
-STNC_GET_SESSIONS = 0x00020024
-_STNC_FILE_REQUEST = 0x00040002  # RS3_PULL_241/242: path at payload[0x20:0x40]
-STNC_SETUP_FINAL = 0x00020008  # Live.pcapng: no driver micro after this STNC before steady poll
-STNC_SETUP_SELECTORS = (
-    0x00060024,
-    STNC_LIVE_POLL_A,
-    STNC_LIVE_POLL_B,
-    0x00060028,
-    0x00020002,
-    STNC_SETUP_FINAL,
-)
-
-
-# 68-byte STCP date follow-up: two identical 34-byte blocks (see Live.pcapng stream 1).
 
 
 def _stcp_date_followup(now: datetime | None = None) -> bytes:
@@ -285,9 +172,6 @@ LIVE_FRAME_MIN_DECOY_CEIL = 324
 # Floor used before the channel layout has been parsed. Smallest known live
 # frame is the 494 B UConn-IC frame; stay above the 324 B decoy.
 LIVE_FRAME_MIN_NO_LAYOUT = 400
-# Hint predictor only: blobs announced via Q-ack at or above this size are the
-# 3462 B enum / 15 KB layout frames, never live telemetry.
-_Q_HINT_BLOB_MIN = _ENUM_BLOB_MIN_LEN
 
 
 def _live_min_len(fields: list[ChannelField] | None = None) -> int:
@@ -310,14 +194,6 @@ def _is_live_snapshot_payload(payload: bytes, fields: list[ChannelField] | None 
     return True
 
 
-def _q_hint_live_payload_size(hint: int, fields: list[ChannelField] | None = None) -> int | None:
-    """Next STCP payload length after Q-ack when the device will send a live snapshot."""
-    next_len = hint + 4
-    if _live_min_len(fields) <= next_len < _Q_HINT_BLOB_MIN:
-        return next_len
-    return None
-
-
 def _describe_frame(frame: Frame) -> str:
     """One-line summary for debug logs (no payload dump)."""
     cmd = frame.cmd.decode("ascii", errors="replace")
@@ -328,7 +204,7 @@ def _describe_frame(frame: Frame) -> str:
     if frame.cmd != b"STCP":
         return f"{cmd} len={len(pl)}"
     n = len(pl)
-    if n == 64 and n > 24:
+    if n == 64:
         op = chr(pl[24]) if 32 <= pl[24] < 127 else f"0x{pl[24]:02x}"
         hint = struct.unpack("<I", pl[16:20])[0]
         return f"STCP len=64 op={op} next_len_hint={hint} (->{hint + 4}B payload)"
@@ -341,56 +217,30 @@ def _describe_frame(frame: Frame) -> str:
     return f"STCP len={n}"
 
 
-# ── Identity (UDP discovery reply parsing) ──────────────────────────────────
-
-
 @dataclass
 class Identity:
     ip: str
     model: str = ""
     serial: str = ""
     vehicle: str = ""
-    raw: bytes = field(default_factory=bytes, repr=False)
 
 
-def parse_identity(addr_ip: str, data: bytes) -> Identity:
-    """Parse a 244-byte UDP discovery reply into an Identity."""
-    info = parse_discovery_text(addr_ip, data)
-    return Identity(
-        ip=addr_ip, model=info["model"], serial=info["serial"], vehicle=info["vehicle"], raw=data,
+async def discover(timeout: float = 2.0) -> Optional[Identity]:
+    """UDP probe across candidate IPs."""
+    logger.info(
+        "AiM live discovery: probing candidates %s (timeout=%.1fs)",
+        candidate_device_ips(),
+        timeout,
     )
-
-
-async def discover(timeout: float = 2.0, ip: str | None = None) -> Optional[Identity]:
-    """UDP probe across candidate IPs (or a single IP if `ip` is set)."""
-    if ip is not None:
-        logger.info("AiM live discovery: probing single IP %s (timeout=%.1fs)", ip, timeout)
-    else:
-        candidates = candidate_device_ips()
-        logger.info(
-            "AiM live discovery: probing candidates %s (timeout=%.1fs)",
-            candidates,
-            timeout,
-        )
-    loop = asyncio.get_running_loop()
-
-    def _probe() -> Optional[tuple[str, bytes]]:
-        if ip is not None:
-            from services.aim_discovery import udp_probe
-
-            data = udp_probe(ip, timeout=timeout)
-            return (ip, data) if data else None
-        return probe_device_ips(timeout=timeout)
-
-    result = await loop.run_in_executor(None, _probe)
+    result = await asyncio.get_running_loop().run_in_executor(None, probe_device_ips, timeout)
     if not result:
         logger.warning(
             "AiM live discovery: no UDP reply on port %d (check WiFi / hotspot / Settings IP)",
             DISCOVERY_PORT,
         )
         return None
-    remember_device(*result)
-    ident = parse_identity(*result)
+    info = remember_device(*result)
+    ident = Identity(ip=info["ip"], model=info["model"], serial=info["serial"], vehicle=info["vehicle"])
     logger.info(
         "AiM live discovery: device at %s model=%s serial=%s vehicle=%s",
         ident.ip,
@@ -399,9 +249,6 @@ async def discover(timeout: float = 2.0, ip: str | None = None) -> Optional[Iden
         ident.vehicle or "?",
     )
     return ident
-
-
-# ── Live snapshot ───────────────────────────────────────────────────────────
 
 
 @dataclass
@@ -443,9 +290,6 @@ def parse_live_snapshot(
     )
 
 
-# ── Client ──────────────────────────────────────────────────────────────────
-
-
 class AimLiveClient:
     """Async client for the AiM Live-data wire protocol."""
 
@@ -459,13 +303,12 @@ class AimLiveClient:
         self.host = host
         self.port = port
         self.identity: Optional[Identity] = None
-        self._session_trace = trace
+        self.trace = trace
         self._reader: Optional[asyncio.StreamReader] = None
         self._writer: Optional[asyncio.StreamWriter] = None
         self._buf = bytearray()
         self._closed = False
         self._stop_requested = False  # set by stop_streaming(); socket stays open
-        self._pending_live_size: Optional[int] = None
         self._handshake_done = False
         self._poll_a_timeouts = 0
         self._snapshots_yielded = 0
@@ -498,8 +341,13 @@ class AimLiveClient:
 
     @property
     def poll_timeouts(self) -> int:
-        """Consecutive 2 s waits that ended without a live snapshot."""
+        """Consecutive SNAPSHOT_WAIT_S waits that ended without a live snapshot."""
         return self._poll_a_timeouts
+
+    @property
+    def handshake_done(self) -> bool:
+        """True once the live handshake finished on the current TCP."""
+        return self._handshake_done
 
     def _emit_status(self, state: str, **fields: object) -> None:
         if self.on_status is not None:
@@ -509,16 +357,16 @@ class AimLiveClient:
                 logger.debug("AiM live: on_status callback failed", exc_info=True)
 
     def _emit_trace(self, event: str, **fields: object) -> None:
-        if self._session_trace is not None:
-            self._session_trace.log(event, **fields)
+        if self.trace is not None:
+            self.trace.log(event, **fields)
 
     @property
     def connected(self) -> bool:
         """True while the TCP is usable in both directions.
 
         ``writer.is_closing()`` alone stays False after the *device* closes its
-        end, so a dead link looked healthy and was reused for every later list
-        or live attempt. The reader sees the FIN/reset, so ask it too.
+        end, so a dead link would look healthy and be reused for every later
+        list or live attempt. The reader sees the FIN/reset, so ask it too.
         """
         if self._writer is None or self._writer.is_closing():
             return False
@@ -560,20 +408,22 @@ class AimLiveClient:
         tcp_timeout = timeout if tcp_timeout is None else tcp_timeout
         configured = self.host
         self._emit_trace("connect_begin", configured_host=configured, timeout_s=timeout)
-        cached = None
         # When the session browser already found the logger, skip redundant UDP.
-        if discover_first:
-            cached_fresh = get_cached()
-            if cached_fresh is not None:
-                discover_first = False
-                cached = cached_fresh
-                self._emit_trace(
-                    "discover_skipped",
-                    reason="recent_cache",
-                    ip=cached_fresh.ip,
-                    cache_age_s=round(cached_fresh.age_s(), 2),
-                )
-        if discover_first:
+        cached = get_cached() if discover_first else None
+        if cached is not None:
+            self.host = cached.ip
+            self.identity = Identity(
+                ip=cached.ip,
+                model=cached.model,
+                serial=cached.serial,
+                vehicle=cached.vehicle,
+            )
+            self._emit_trace(
+                "using_cached_device",
+                ip=cached.ip,
+                cache_age_s=round(cached.age_s(), 2),
+            )
+        elif discover_first:
             self.identity = await discover()
             if self.identity is None:
                 self._emit_trace("discover_failed")
@@ -590,29 +440,15 @@ class AimLiveClient:
                 vehicle=self.identity.vehicle,
             )
         else:
-            if cached is not None:
-                self.host = cached.ip
-                self.identity = Identity(
-                    ip=cached.ip,
-                    model=cached.model,
-                    serial=cached.serial,
-                    vehicle=cached.vehicle,
-                )
-                self._emit_trace(
-                    "using_cached_device",
-                    ip=cached.ip,
-                    cache_age_s=round(cached.age_s(), 2),
-                )
-            else:
-                self.host = resolve_device_host(configured)
-                self.identity = Identity(ip=self.host)
-                self._emit_trace("using_configured_host", ip=self.host)
+            self.host = resolve_device_host(configured)
+            self.identity = Identity(ip=self.host)
+            self._emit_trace("using_configured_host", ip=self.host)
         logger.info(
             "AiM live connect: TCP %s:%d (configured=%s discover_first=%s timeout=%.1fs)",
             self.host,
             self.port,
             configured,
-            discover_first,
+            discover_first and cached is None,
             timeout,
         )
         await self._ensure_keepalive()
@@ -663,9 +499,7 @@ class AimLiveClient:
         )
         await self._run_live_handshake(timeout=timeout)
         self._handshake_done = True
-        # Layout / enum Q-hints (e.g. 15584→15588) must not carry into the poll loop.
-        self._pending_live_size = None
-        self._emit_trace("handshake_complete", pending_live_size=None)
+        self._emit_trace("handshake_complete")
         logger.info(
             "AiM live connect: handshake complete on %s:%d",
             self.host,
@@ -676,7 +510,7 @@ class AimLiveClient:
         assert self._writer is not None
         logger.debug("AiM live TX: STNC sub=0x%08x", sub_cmd)
         async with self._write_lock:
-            self._writer.write(encode_frame(b"STNC", _stnc_payload(sub_cmd)))
+            self._writer.write(encode_frame(b"STNC", stnc_payload(sub_cmd)))
             await self._writer.drain()
 
     async def _respond_stcp64(
@@ -688,7 +522,7 @@ class AimLiveClient:
     ) -> None:
         """Handle 64-byte server STCP ack/control payloads during handshake/stream."""
         op = payload[24]
-        if op in (_STCP_OP_A, _STCP_OP_H):
+        if op in (STCP_OP_A, STCP_OP_H):
             follow = _stcp_date_followup()
             await self._send_stcp(follow)
             self._emit_trace(
@@ -703,12 +537,7 @@ class AimLiveClient:
                 await self._send_stcp(STCP_4BYTE_ACK)
                 self._emit_trace("tx_micro_ack", phase=phase, after="date_followup")
             return
-        if op in (_STCP_OP_Q, _STCP_OP_E, _STCP_OP_I):
-            if op == _STCP_OP_Q:
-                hint = struct.unpack("<I", payload[16:20])[0]
-                live_len = _q_hint_live_payload_size(hint, self._channel_fields or None)
-                if live_len is not None:
-                    self._pending_live_size = live_len
+        if op in (STCP_OP_Q, STCP_OP_E, STCP_OP_I):
             await self._send_stcp(STCP_4BYTE_ACK)
             return
         logger.warning(
@@ -814,9 +643,9 @@ class AimLiveClient:
             # Live.pcapng enum: date (+ micro on system passes) only; no micro on 4 B / Q before blob.
             if len(pl) == 4:
                 continue
-            if len(pl) == 64 and len(pl) > 24:
+            if len(pl) == 64:
                 op = pl[24]
-                if op in (_STCP_OP_A, _STCP_OP_H):
+                if op in (STCP_OP_A, STCP_OP_H):
                     await self._respond_stcp64(
                         pl,
                         phase=f"enum-0x{sub_cmd:08x}",
@@ -843,10 +672,10 @@ class AimLiveClient:
             )
             raise TimeoutError(f"enumeration pass 0x{sub_cmd:08x} did not receive device blob")
 
-    async def _ingest_stcp_control_frame(self, frame: Frame) -> bool:
+    def _ingest_stcp_control_frame(self, frame: Frame) -> bool:
         """Consume a Q/I/E/4B control frame during handshake drains without
-        acking it (`_autorespond_drain(respond_stcp_control=False)` -- setup
-        STNCs, aux enum pass, pre/post-poll sync). Steady-state polling uses
+        acking it (`_autorespond_drain(respond_stcp_control=False)`: the setup
+        STNCs and the aux enum pass). Steady-state polling uses
         `_reader_loop`/`_pay_micro_if_owed` instead; this is handshake-only.
         """
         if frame.cmd != b"STCP":
@@ -854,24 +683,16 @@ class AimLiveClient:
         pl = frame.payload
         if len(pl) == 4:
             return True
-        if len(pl) == 64 and len(pl) > 24:
-            op = pl[24]
-            if op == _STCP_OP_Q:
-                hint = struct.unpack("<I", pl[16:20])[0]
-                live_len = _q_hint_live_payload_size(hint, self._channel_fields or None)
-                if live_len is not None:
-                    self._pending_live_size = live_len
-                return True
-            if op in (_STCP_OP_I, _STCP_OP_E):
-                return True
+        if len(pl) == 64:
+            return pl[24] in (STCP_OP_Q, STCP_OP_I, STCP_OP_E)
         return False
 
     async def _autorespond_drain(
         self,
         *,
-        idle_s: float = 0.4,
-        overall_timeout: float = 5.0,
-        label: str = "drain",
+        idle_s: float,
+        overall_timeout: float,
+        label: str,
         respond_stcp_control: bool = True,
     ) -> None:
         """Read and auto-ack server frames until the stream goes idle."""
@@ -902,7 +723,7 @@ class AimLiveClient:
                 continue
             pl = frame.payload
             if not respond_stcp_control:
-                if await self._ingest_stcp_control_frame(frame):
+                if self._ingest_stcp_control_frame(frame):
                     continue
                 if is_layout_blob(pl):
                     self._ingest_channel_layout(pl, phase=label)
@@ -915,7 +736,7 @@ class AimLiveClient:
                 continue
             if len(pl) == 4:
                 await self._send_stcp(STCP_4BYTE_ACK)
-            elif len(pl) == 64 and len(pl) > 24:
+            elif len(pl) == 64:
                 await self._respond_stcp64(pl, phase=label)
             elif is_layout_blob(pl):
                 self._ingest_channel_layout(pl, phase=label)
@@ -940,10 +761,11 @@ class AimLiveClient:
                 return frame
 
     def _log_rx_frame(self, frame: Frame, *, phase: str) -> None:
+        if self._handshake_done:
+            return
         summary = _describe_frame(frame)
-        if not self._handshake_done:
-            logger.debug("AiM live RX [%s]: %s", phase, summary)
-            self._emit_trace("rx", phase=phase, summary=summary)
+        logger.debug("AiM live RX [%s]: %s", phase, summary)
+        self._emit_trace("rx", phase=phase, summary=summary)
 
     async def _read_one_frame(self) -> Frame:
         assert self._reader is not None
@@ -984,8 +806,8 @@ class AimLiveClient:
         """Alternate STNC A/B on a fixed period. Never waits for a snapshot.
 
         RS3 does not wait for the previous LIVE frame before sending the next
-        poll command (RS3-5-47.pcapng), which is what makes its rate 2.5-3x
-        ours. This task's only job is to keep that cadence; the reader task
+        poll command (RS3-5-47.pcapng); that is how it reaches 2.5-3 Hz. This
+        task's only job is to keep that cadence; the reader task
         (below) is what actually acks the device and produces snapshots.
         """
         toggle = STNC_LIVE_POLL_A
@@ -1006,8 +828,9 @@ class AimLiveClient:
     async def _reader_loop(self, queue: "asyncio.Queue[LiveSnapshot]") -> None:
         """Continuously read frames; ack Q/I/E the instant they arrive, and
         push each decoded snapshot onto `queue`. Never sends anything after a
-        snapshot -- the (1, 2) micro-ack drop pattern this module used to hit
-        came from exactly that (see `test_stream_impl_no_post_snapshot_micro_ack`).
+        snapshot: an ack there makes the (1, 2) micro-ack cycles that get the
+        client dropped (working-dropped-5-55.pcapng,
+        `test_stream_impl_no_post_snapshot_micro_ack`).
         """
         while True:
             frame = await self._read_one_frame()
@@ -1018,19 +841,12 @@ class AimLiveClient:
             if len(pl) == 4:
                 # Server 4B STCP during live poll is not echoed by RS3.
                 continue
-            if len(pl) == 64 and len(pl) > 24:
+            if len(pl) == 64:
                 op = pl[24]
-                if op == _STCP_OP_Q:
-                    hint = struct.unpack("<I", pl[16:20])[0]
-                    live_len = _q_hint_live_payload_size(hint, self._channel_fields or None)
-                    if live_len is not None:
-                        self._pending_live_size = live_len
+                if op in (STCP_OP_Q, STCP_OP_I, STCP_OP_E):
                     await self._pay_micro_if_owed()
                     continue
-                if op in (_STCP_OP_I, _STCP_OP_E):
-                    await self._pay_micro_if_owed()
-                    continue
-                if op in (_STCP_OP_A, _STCP_OP_H):
+                if op in (STCP_OP_A, STCP_OP_H):
                     # Rare mid-stream; same date-followup handling as setup.
                     await self._respond_stcp64(pl, phase="stream", post_date_ack=False)
                     continue
@@ -1079,9 +895,8 @@ class AimLiveClient:
         Runs two background tasks sharing the one socket: a reader that acks
         the device immediately and decodes snapshots, and a pump that keeps
         sending poll STNCs on a fixed period regardless of whether a snapshot
-        has arrived yet. This replaces the old fixed lockstep loop (send,
-        sleep 125ms, send, sleep 125ms, block for snapshot), which capped the
-        rate at under 1 Hz even though the device can sustain 2.5-3 Hz.
+        has arrived yet. Blocking on each snapshot before the next poll caps
+        the rate under 1 Hz; the device sustains 2.5-3 Hz.
         """
         if not self.connected:
             raise RuntimeError("call connect() first")
@@ -1106,35 +921,37 @@ class AimLiveClient:
                     get_task = asyncio.ensure_future(queue.get())
                     done, _pending = await asyncio.wait(
                         {get_task, reader_task, pump_task},
-                        timeout=2.0,
+                        timeout=SNAPSHOT_WAIT_S,
                         return_when=asyncio.FIRST_COMPLETED,
                     )
-                    if reader_task in done or pump_task in done:
+                    # Snapshots decoded before a drop are delivered before the
+                    # drop is handled.
+                    if get_task in done:
+                        snap = get_task.result()
+                    elif not queue.empty():
+                        get_task.cancel()
+                        snap = queue.get_nowait()
+                    elif reader_task in done or pump_task in done:
                         get_task.cancel()
                         failed = reader_task if reader_task in done else pump_task
                         device_error = failed.exception()
                         break
-                    if get_task not in done:
+                    else:
                         get_task.cancel()
                         self._poll_a_timeouts += 1
-                        self._pending_live_size = None
                         idle = asyncio.get_running_loop().time() - (self._last_rx_at or 0.0)
                         if self._last_rx_at is not None and idle >= STALL_RECONNECT_S:
                             device_error = ConnectionError(
                                 f"no data from AiM device for {idle:.1f}s"
                             )
                             break
-                        msg = (
-                            "AiM live stream: no live snapshot within 2s "
-                            "(pending_live_size=%s, poll_pair_timeouts=%d)."
-                        )
+                        msg = "AiM live stream: no live snapshot within %gs (poll_pair_timeouts=%d)."
                         if self._poll_a_timeouts == 1 or self._poll_a_timeouts % 10 == 0:
-                            logger.warning(msg, self._pending_live_size, self._poll_a_timeouts)
+                            logger.warning(msg, SNAPSHOT_WAIT_S, self._poll_a_timeouts)
                         else:
-                            logger.debug(msg, self._pending_live_size, self._poll_a_timeouts)
+                            logger.debug(msg, SNAPSHOT_WAIT_S, self._poll_a_timeouts)
                         continue
 
-                    snap = get_task.result()
                     self._poll_a_timeouts = 0
                     self._snapshots_yielded += 1
                     self._record_snapshot_gap()
@@ -1202,11 +1019,10 @@ class AimLiveClient:
                 raise device_error
 
     def _ingest_channel_layout(self, blob: bytes, *, phase: str) -> None:
-        # Cap at the largest known live-frame size (113ch EVO5 uses 707 B `Syst`
-        # frames, not just 691 B). decode_live_channels() bounds-checks each
-        # field against the actual payload length per frame, so using the widest
-        # cap here is a safe superset: fields beyond a shorter frame just decode
-        # to None instead of being silently dropped at layout-parse time.
+        # decode_live_channels() bounds-checks each field against each frame's
+        # length, so the layout is parsed with an effectively unlimited cap:
+        # fields beyond a shorter frame decode to None instead of being
+        # dropped here.
         fields = parse_channel_layout(blob, live_frame_len=LIVE_FRAME_LAYOUT_CAP)
         if not fields:
             logger.warning("AiM live: channel layout parse returned 0 fields (%s)", phase)
@@ -1230,7 +1046,6 @@ class AimLiveClient:
         showing zero channels until the new layout blob arrives.
         """
         self._buf.clear()
-        self._pending_live_size = None
         self._handshake_done = False
         self._micro_owed = False
 
@@ -1322,8 +1137,6 @@ class AimLiveClient:
 
     async def fetch_session_list(self, *, timeout: float = 15.0) -> list[dict]:
         """Session CSV over the primary TCP after live handshake (connect.pcapng)."""
-        from services.aim_connector import _extract_session_csv, parse_aim_session_csv_rows
-
         if not self._handshake_done:
             raise RuntimeError("live handshake must complete before session list")
         logger.info("AiM primary: session list STNCs on existing TCP to %s", self.host)
@@ -1362,9 +1175,9 @@ class AimLiveClient:
             if len(pl) == 4:
                 collected.extend(pl)
                 await self._send_stcp(STCP_4BYTE_ACK)
-            elif len(pl) == 64 and len(pl) > 24 and pl[24] in STCP_CONTROL_OPS:
+            elif len(pl) == 64 and pl[24] in STCP_CONTROL_OPS:
                 collected.extend(pl)
-                if pl[24] == _STCP_OP_Q and _stnc_sub_cmd(pl) == STNC_GET_SESSIONS:
+                if pl[24] == STCP_OP_Q and stnc_sub_cmd(pl) == STNC_GET_SESSIONS:
                     csv_len = struct.unpack_from("<I", pl, 16)[0]
                 await self._respond_stcp64(
                     pl,
@@ -1379,7 +1192,7 @@ class AimLiveClient:
                 if csv_len:
                     csv_received += len(pl) - 4
 
-        csv_text = _extract_session_csv(bytes(collected))
+        csv_text = aim_connector._extract_session_csv(bytes(collected))
         if csv_text is None:
             self._emit_trace("session_list_failed", reason="no_csv")
             logger.error("AiM primary: no session CSV in response (%d bytes collected)", len(collected))
@@ -1387,7 +1200,7 @@ class AimLiveClient:
             raise ConnectionError(
                 "The AiM device did not send its session list. Check the WiFi link and retry."
             )
-        rows = parse_aim_session_csv_rows(csv_text)
+        rows = aim_connector.parse_aim_session_csv_rows(csv_text)
         self._emit_trace("session_list_ok", session_count=len(rows))
         logger.info("AiM primary: session list ok (%d sessions)", len(rows))
         return rows
@@ -1408,9 +1221,6 @@ class AimLiveClient:
         device answers ``I`` then ``Q`` (size at payload[16:20]), RS3 sends one
         4 B ack and the device streams batches acked at 982,320 B boundaries.
         """
-        from services import aim_connector
-        from services.aim_download_trace import AimDownloadTrace
-
         if not self._handshake_done or not self.connected:
             raise RuntimeError("primary handshake must complete before a file download")
         dest_dir.mkdir(parents=True, exist_ok=True)
@@ -1418,7 +1228,7 @@ class AimLiveClient:
         if aim_connector.reuse_local_file(out_path, expected_size, on_progress):
             return out_path
 
-        trace = AimDownloadTrace(filename, expected_size or 0)
+        trace = AimDownloadTrace(filename, expected_size)
         trace.log("connect", device_ip=self.host, port=self.port, transport="primary")
         try:
             file_data = await self._receive_file(
@@ -1436,13 +1246,11 @@ class AimLiveClient:
         self,
         filename: str,
         expected_size: int,
-        trace: "AimDownloadTrace",
+        trace: AimDownloadTrace,
         on_progress: Callable[[int, int], None] | None,
         *,
         info_timeout: float,
     ) -> bytearray:
-        from services import aim_connector
-
         assert self._reader is not None and self._writer is not None
         request = aim_connector.build_download_request(filename)
         async with self._write_lock:
@@ -1501,14 +1309,14 @@ class AimLiveClient:
             pl = frame.payload
             if frame.cmd != b"STCP" or len(pl) != 64:
                 continue
-            if _stnc_sub_cmd(pl) != _STNC_FILE_REQUEST:
+            if stnc_sub_cmd(pl) != STNC_FILE_REQUEST:
                 continue
-            if pl[24] == _STCP_OP_E:
+            if pl[24] == STCP_OP_E:
                 raise RuntimeError(f"AiM device rejected file request for {filename}")
-            if pl[24] == _STCP_OP_Q:
+            if pl[24] == STCP_OP_Q:
                 return struct.unpack_from("<I", pl, 16)[0]
 
-    async def _flush_sink(self, sink) -> None:  # noqa: ANN001
+    async def _flush_sink(self, sink: aim_connector.BufferedSink) -> None:
         data = sink.take()
         if not data:
             return

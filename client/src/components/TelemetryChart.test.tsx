@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-import { fakeLayout, makeSession, ramp } from '../test/dom-setup';
+import '../test/dom-setup';
+import { fakeLayout, sessionWithChannels, ramp } from '../test/fixtures';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { TelemetryChart } from './TelemetryChart';
 import { PreferencesProvider } from '../lib/usePreferences';
 
-const session = makeSession({
+const session = sessionWithChannels({
   1: { name: 'A', samples: ramp(1001) },
   2: { name: 'B', samples: ramp(1001) },
   3: { name: 'C', samples: ramp(1001) },
@@ -66,6 +67,22 @@ describe('TelemetryChart cursor', () => {
     fireEvent.mouseLeave(canvas);
     expect(onCursorTimeChange).toHaveBeenLastCalledWith(null);
   });
+
+  it('clears a click-placed cursor on Reset zoom, and it stays gone after the mouse leaves', () => {
+    fakeLayout({ width: 1000, height: 900 });
+    const onCursorTimeChange = vi.fn();
+    renderChart({ onCursorTimeChange, viewRange: { startMs: 1000, endMs: 5000 } });
+    const canvas = screen.getByTestId('telemetry-canvas');
+    fireEvent.mouseDown(canvas, { button: 0, clientX: 500 });
+    fireEvent.mouseUp(canvas, { button: 0, clientX: 500 });
+    expect(canvas.dataset.cursorA).toBeDefined();
+
+    fireEvent.click(screen.getByTestId('reset-zoom'));
+    expect(canvas.dataset.cursorA).toBeUndefined();
+    expect(onCursorTimeChange).toHaveBeenLastCalledWith(null);
+    fireEvent.mouseLeave(canvas);
+    expect(onCursorTimeChange).toHaveBeenLastCalledWith(null);
+  });
 });
 
 describe('TelemetryChart drawing', () => {
@@ -120,6 +137,27 @@ describe('TelemetryChart delta cursor drag', () => {
   });
 });
 
+describe('TelemetryChart touch', () => {
+  const touches = (x: number) => [{ clientX: x, clientY: 50 }];
+  function timeAt(x: number) { return ((x - 60) / (1000 - 60 - 12)) * 10; }
+  const tap = (canvas: HTMLElement, x: number) => {
+    fireEvent.touchStart(canvas, { touches: touches(x) });
+    fireEvent.touchEnd(canvas, { touches: [], changedTouches: touches(x) });
+  };
+
+  it('places cursor B with a tap in delta mode, as a click does', () => {
+    fakeLayout({ width: 1000, height: 300 });
+    renderChart();
+    fireEvent.click(screen.getByTestId('delta-toggle'));
+    const canvas = screen.getByTestId('telemetry-canvas');
+
+    tap(canvas, 300);
+    tap(canvas, 600);
+    expect(Number(canvas.dataset.cursorA)).toBeCloseTo(timeAt(300), 2);
+    expect(Number(canvas.dataset.cursorB)).toBeCloseTo(timeAt(600), 2);
+  });
+});
+
 describe('TelemetryChart delta readout', () => {
   const at = (x: number) => ({ clientX: x, clientY: 50, button: 0 });
   const place = (canvas: HTMLElement, x: number) => {
@@ -167,7 +205,7 @@ describe('TelemetryChart delta readout', () => {
 
 describe('TelemetryChart lap compare', () => {
   const lapSess = {
-    ...makeSession({ 1: { name: 'A', samples: ramp(1001) } }), // 10 s
+    ...sessionWithChannels({ 1: { name: 'A', samples: ramp(1001) } }), // 10 s
     lapMarkers: [
       { timestamp: 0, lapNumber: 1 },
       { timestamp: 4000, lapNumber: 2 },
@@ -219,7 +257,7 @@ describe('TelemetryChart lap compare', () => {
 
 describe('TelemetryChart unit menu', () => {
   function speedSession() {
-    const s = makeSession({ 1: { name: 'Speed', samples: ramp(1001) }, 2: { name: 'RPM', samples: ramp(1001) } });
+    const s = sessionWithChannels({ 1: { name: 'Speed', samples: ramp(1001) }, 2: { name: 'RPM', samples: ramp(1001) } });
     s.channels.set(1, { ...s.channels.get(1)!, units: 'km/h' });
     s.channels.set(2, { ...s.channels.get(2)!, units: 'rpm' });
     return s;

@@ -1,7 +1,7 @@
 """Live-data WebSocket endpoint.
 
-Wraps the shared primary ``AimLiveClient`` (same TCP as session list). One WebSocket
-client at a time; log download uses a separate TCP via ``aim_connector``.
+Wraps the shared primary ``AimLiveClient``, the same TCP that lists and downloads
+sessions (``aim_primary_hub``). One WebSocket client at a time.
 """
 
 from __future__ import annotations
@@ -14,12 +14,11 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from origins import is_allowed_request_origin
 
 from services.aim_primary_hub import get_aim_primary_hub
-from services.aim_discovery import DEFAULT_DEVICE_IP, resolve_device_host
-from services.aim_device_cache import get_cached
+from services.aim_discovery import resolve_device_host
+from services.aim_device_cache import CachedDevice, get_cached
 from services import aim_live, live_channel_cache
 from services.aim_live import user_visible_error
 from services.aim_live_trace import AimLiveTrace
-from services.settings_store import load as load_settings
 
 logger = logging.getLogger(__name__)
 
@@ -45,14 +44,8 @@ async def live_ws(websocket: WebSocket) -> None:
         await websocket.close(code=1008)
         return
     await websocket.accept()
-    settings = load_settings()
-    cached = get_cached()
     host = resolve_device_host()
-    logger.info(
-        "Live WS: client connected (configured_host=%s cached=%s)",
-        settings.get("aim_device_ip", DEFAULT_DEVICE_IP),
-        cached.ip if cached else None,
-    )
+    logger.info("Live WS: client connected (host=%s)", host)
     trace = AimLiveTrace(configured_host=host)
     hub = get_aim_primary_hub()
     try:
@@ -75,7 +68,7 @@ async def live_ws(websocket: WebSocket) -> None:
     device_dropped = False
     tasks: list[asyncio.Task] = []
     try:
-        await _stream_session(websocket, client, host, tasks)
+        await _stream_session(websocket, client, tasks)
     except _DeviceDropped:
         device_dropped = True
     except Exception:
@@ -110,6 +103,10 @@ class _DeviceDropped(Exception):
     """The AiM device closed the live TCP mid-stream."""
 
 
+def _device_json(device: aim_live.Identity | CachedDevice) -> dict:
+    return {"ip": device.ip, "model": device.model, "serial": device.serial, "vehicle": device.vehicle}
+
+
 class _LiveQueue(asyncio.Queue):
     """Outbound message queue that sheds old snapshots first when it is full.
 
@@ -131,7 +128,6 @@ class _LiveQueue(asyncio.Queue):
 async def _stream_session(
     websocket: WebSocket,
     client,
-    host: str,
     tasks: list[asyncio.Task],
 ) -> None:
     """Pump device snapshots to the browser until either side ends.
@@ -139,23 +135,15 @@ async def _stream_session(
     Created tasks are appended to ``tasks`` so the caller can cancel them.
     Raises ``_DeviceDropped`` when the device closed the TCP.
     """
-    device_ip = client.identity.ip if client.identity else host
+    identity = client.identity
     logger.info(
         "Live WS: streaming to client (device_ip=%s model=%s serial=%s)",
-        device_ip,
-        client.identity.model if client.identity else "",
-        client.identity.serial if client.identity else "",
+        identity.ip,
+        identity.model,
+        identity.serial,
     )
 
-    await websocket.send_json({
-        "type": "connected",
-        "device": {
-            "ip": client.identity.ip if client.identity else host,
-            "model": client.identity.model if client.identity else "",
-            "serial": client.identity.serial if client.identity else "",
-            "vehicle": client.identity.vehicle if client.identity else "",
-        },
-    })
+    await websocket.send_json({"type": "connected", "device": _device_json(identity)})
 
     # `raw_b64` is ~1 KB/snapshot and the UI only reads `channels` -- only
     # pay for it when a client explicitly asks (e.g. for offline debugging).
@@ -163,11 +151,9 @@ async def _stream_session(
 
     # The device-facing pump and the WebSocket sender run as separate tasks
     # joined by a bounded queue, so a slow browser (a busy tab, backpressure
-    # on the socket) can never hold up the loop that acks the AiM device --
-    # `await websocket.send_json(...)` used to run inline in the same loop
-    # that read `client.stream()`, which meant a slow client directly slowed
-    # down the live poll. New snapshots crowd out old ones once the queue
-    # fills, since only the latest data is useful to a live view.
+    # on the socket) can never hold up the loop that acks the AiM device.
+    # New snapshots crowd out old ones once the queue fills, since only the
+    # latest data is useful to a live view.
     stop = asyncio.Event()
     device_dropped = False
     queue = _LiveQueue(maxsize=_QUEUE_MAX)
@@ -219,16 +205,10 @@ async def _stream_session(
     # Only a snapshot carrying a never-before-seen name triggers a write, and
     # the write runs in a worker thread so the device pump never waits on disk.
     seen_channels: set[str] = set()
-    identity = client.identity
 
     def _record_channels(names: set[str], units: dict[str, str]) -> None:
         try:
-            live_channel_cache.record(
-                identity.vehicle if identity else None,
-                identity.serial if identity else None,
-                names,
-                units,
-            )
+            live_channel_cache.record(identity.vehicle, identity.serial, names, units)
         except Exception:
             logger.warning("Live WS: failed to cache channel list", exc_info=True)
 
@@ -327,17 +307,7 @@ async def live_status() -> dict:
             cached.ip,
             cached.age_s(),
         )
-        return {
-            "reachable": True,
-            "host": cached.ip,
-            "source": "cache",
-            "device": {
-                "ip": cached.ip,
-                "model": cached.model,
-                "serial": cached.serial,
-                "vehicle": cached.vehicle,
-            },
-        }
+        return {"reachable": True, "host": cached.ip, "source": "cache", "device": _device_json(cached)}
     ident = await aim_live.discover()
     if ident is None:
         logger.info("Live status: unreachable (configured_host=%s)", host)
@@ -348,13 +318,4 @@ async def live_status() -> dict:
         ident.model,
         ident.serial,
     )
-    return {
-        "reachable": True,
-        "host": ident.ip,
-        "device": {
-            "ip": ident.ip,
-            "model": ident.model,
-            "serial": ident.serial,
-            "vehicle": ident.vehicle,
-        },
-    }
+    return {"reachable": True, "host": ident.ip, "device": _device_json(ident)}

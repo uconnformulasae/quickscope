@@ -25,7 +25,7 @@ function recordingContext() {
 
 const colors: ChartColors = {
   grid: 'grid', text: 'text', cursor: 'cursor', cursorPill: 'pill', cursorPillText: 'pillText',
-  deltaFill: 'deltaFill', deltaLine: 'deltaLine', deltaPanel: 'deltaPanel', deltaAccent: 'deltaAccent',
+  deltaFill: 'deltaFill', deltaLine: 'deltaLine',
   separator: 'sep', hoverLine: 'hover', lapMarker: 'lap', lapText: 'lapText',
 };
 
@@ -57,7 +57,7 @@ function makeDc(overrides: Partial<DrawContext> = {}) {
     }]]),
     chartMode: 'separate',
     sharedYRanges: new Map(),
-    timeToX: (t: number, xr: [number, number], plotW: number) => lm + ((t - xr[0]) / (xr[1] - xr[0])) * plotW,
+    timeToX: (t: number) => dc.lm + ((t - dc.xRange[0]) / (dc.xRange[1] - dc.xRange[0])) * dc.plotW,
     overlayAxisLayout: { unitAxes: new Map(), axisCount: 0 },
     session,
     smoothedYRanges: new Map([['ch:1', [0, 4000] as [number, number]]]),

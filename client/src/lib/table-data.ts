@@ -1,5 +1,4 @@
 import type { ChannelSample } from './xrk-parser';
-import { nearestIndex } from './binary-search';
 
 export interface TableRow {
   timestamp: number; // milliseconds
@@ -72,11 +71,4 @@ export function buildTableData(
   };
 
   return { timestamps, rowCount: n, rowAt };
-}
-
-/**
- * Binary search for the row index closest to the given timestamp (ms).
- */
-export function findRowByTimestamp(timestamps: number[], targetMs: number): number {
-  return nearestIndex(timestamps, targetMs);
 }

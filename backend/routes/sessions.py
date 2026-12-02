@@ -20,14 +20,16 @@ from services import (
     aim_download_trace,
     aim_device_cache,
 )
+from services.aim_discovery import resolve_device_host
 from services.aim_keepalive import AimKeepalive
 from services import aim_pull_indexer, aim_pull_progress
-from services.aim_primary_hub import AimLiveActiveError, get_aim_primary_hub
+from services.aim_primary_hub import AimLiveActiveError, AimPrimaryHub, get_aim_primary_hub
 from parsers.parse_gate import PRIORITY_INTERACTIVE
+from sanitize import sanitize_filename
 from services.session_cache import session_cache
 from state import (
     state, logger,
-    parse_file, extract_session_info, sanitize_filename,
+    parse_file, extract_session_info,
     resolve_aim_recorded_at, apply_stored_recorded_at,
 )
 
@@ -45,74 +47,53 @@ def list_sessions():
     return session_store.list_sessions()
 
 
-@router.post("/sessions/{session_id}/load")
-async def load_session(session_id: str):
+def _session_file(session_id: str) -> tuple[dict, Path]:
+    """A stored session's index entry and its file on disk."""
     entry = session_store.get_session(session_id)
     if not entry:
         raise HTTPException(404, "Session not found")
-
     local_path = session_store.repair_session_path(session_id, entry)
     if local_path is None:
         raise HTTPException(400, "Session file not available locally. Pull it first.")
+    return entry, local_path
 
-    cached = session_cache.get_valid(session_id, local_path)
-    if cached is not None:
-        log, _ = cached
-        session_cache.set_active(session_id)
-        state.filename = entry["filename"]
-    else:
-        try:
-            log = await asyncio.to_thread(
-                parse_file, local_path, PRIORITY_INTERACTIVE,
-            )
-        except Exception:
-            logger.exception("Failed to parse session file")
-            raise HTTPException(500, "Failed to parse session file")
-        session_cache.put(session_id, log, entry["filename"], local_path)
-        session_cache.set_active(session_id)
-        state.filename = entry["filename"]
 
-    info = await asyncio.to_thread(extract_session_info, log, entry["filename"])
+def parsed_session(session_id: str, parse_file) -> tuple[dict, object]:
+    """A stored session's index entry and parsed log, from the cache or ``parse_file``.
+
+    Blocking, and leaves the active session alone. Each route module passes
+    its own ``parse_file``.
+    """
+    entry, local_path = _session_file(session_id)
+    try:
+        log = session_cache.get_or_load(
+            session_id, local_path, lambda: parse_file(local_path, PRIORITY_INTERACTIVE),
+            filename=entry["filename"],
+        )
+    except Exception:
+        logger.exception("Failed to parse session file")
+        raise HTTPException(500, "Failed to parse session file")
+    return entry, log
+
+
+@router.post("/sessions/{session_id}/load")
+async def load_session(session_id: str):
+    entry, log = await asyncio.to_thread(parsed_session, session_id, parse_file)
+    # Both on the event loop with no await between: two loads at once must
+    # not leave one session active under the other's filename.
+    session_cache.set_active(session_id)
+    state.filename = entry["filename"]
+
+    info = await asyncio.to_thread(extract_session_info, log)
     if entry.get("source") == "aim_device" and entry.get("recorded_at"):
         info = apply_stored_recorded_at(info, entry["recorded_at"])
     return info
 
 
-async def _parsed_log_for_session(session_id: str):
-    """Load a session's parsed log from cache or disk without changing analysis UI state."""
-    entry = session_store.get_session(session_id)
-    if not entry:
-        raise HTTPException(404, "Session not found")
-
-    local_path = session_store.repair_session_path(session_id, entry)
-    if local_path is None:
-        raise HTTPException(400, "Session file not available locally. Pull it first.")
-
-    try:
-        log = await asyncio.to_thread(
-            session_cache.get_or_load,
-            session_id,
-            local_path,
-            lambda: parse_file(local_path, PRIORITY_INTERACTIVE),
-        )
-    except Exception:
-        logger.exception("Failed to parse session file")
-        raise HTTPException(500, "Failed to parse session file")
-
-    return entry, log, local_path
-
-
 @router.get("/sessions/{session_id}/file")
 async def download_session_file(session_id: str):
     """Export session data as an uncompressed ``.xrk`` (decompresses ``.xrz`` on disk)."""
-    entry = session_store.get_session(session_id)
-    if not entry:
-        raise HTTPException(404, "Session not found")
-
-    local_path = session_store.repair_session_path(session_id, entry)
-    if local_path is None:
-        raise HTTPException(400, "Session file not available locally. Pull it first.")
-
+    entry, local_path = _session_file(session_id)
     try:
         payload, download_name = await asyncio.to_thread(
             read_xrk_export_bytes,
@@ -144,7 +125,7 @@ async def export_session_csv(
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
-    entry, log, _local_path = await _parsed_log_for_session(session_id)
+    entry, log = await asyncio.to_thread(parsed_session, session_id, parse_file)
 
     try:
         return await asyncio.to_thread(
@@ -176,17 +157,14 @@ def rename_session(session_id: str, body: RenameRequest):
     except ValueError:
         raise HTTPException(400, "Invalid filename")
 
-    # Preserve original extension if the user omitted it
     old_ext = Path(entry["filename"]).suffix
     if old_ext and not Path(new_filename).suffix:
         new_filename += old_ext
 
-    # Check for conflicts
     existing = session_store.find_by_filename(new_filename)
     if existing and existing["id"] != session_id:
         raise HTTPException(409, "A session with that filename already exists")
 
-    # Rename physical file on disk
     old_path = session_store.resolve_session_path(entry)
     new_path = None
     if old_path and old_path.exists():
@@ -203,12 +181,11 @@ def rename_session(session_id: str, body: RenameRequest):
             raise HTTPException(500, "Could not rename the session file")
         new_path = str(target)
 
-    # Keep the in-memory caches pointing at the renamed file. rebind_file
+    # Keep the parsed-log cache pointing at the renamed file. rebind_file
     # re-fingerprints the new path so the next load is still a cache hit; the
     # active session's filename is read back from this entry.
     if new_path:
         session_cache.rebind_file(session_id, Path(new_path), new_filename)
-        gps_preview.evict(path=old_path)
     else:
         session_cache.rename(session_id, new_filename)
 
@@ -267,15 +244,13 @@ def delete_session(session_id: str):
     if state.session_id == session_id:
         state.clear()
     session_cache.evict(session_id)
-    gps_preview.evict(session_id, local_path)
+    gps_preview.evict(session_id)
 
     session_store.delete_session(session_id)
     return {"ok": True}
 
 
-# ─── AiM Device ──────────────────────────────────────────────────────────────
-
-def _cached_device_info(cached) -> dict:  # noqa: ANN001
+def _cached_device_info(cached: aim_device_cache.CachedDevice) -> dict:
     return {
         "ip": cached.ip,
         "ssid": cached.ssid,
@@ -289,14 +264,14 @@ def _cached_device_info(cached) -> dict:  # noqa: ANN001
 async def _find_device(*, trust_cache: bool) -> dict | None:
     """The logger's identity, without a UDP sweep when we already know it.
 
-    Discovery probes each candidate IP in turn (up to ~10 s when nothing
-    answers). While the primary TCP is open the device is plainly there, and a
+    Discovery waits ~2 s for a UDP reply when nothing answers. While the
+    primary TCP is open the device is plainly there, and a
     list or pull is about to dial it anyway, so both reuse the cached identity.
     ``/aim/status`` passes ``trust_cache=False`` so a logger that went away is
     still reported as gone.
     """
     hub = get_aim_primary_hub()
-    if trust_cache or getattr(hub, "primary_connected", False):
+    if trust_cache or hub.primary_connected:
         cached = aim_device_cache.get_cached()
         if cached is not None:
             return _cached_device_info(cached)
@@ -321,7 +296,6 @@ async def list_aim_sessions():
     device = await _find_device(trust_cache=True)
     device_ip = device["ip"] if device else ""
 
-    sessions = []
     try:
         hub = get_aim_primary_hub()
         sessions = await hub.list_sessions(device_ip or None)
@@ -334,7 +308,7 @@ async def list_aim_sessions():
             device_ip=device_ip,
             duration_s=time.monotonic() - started,
             session_count=0,
-            error=(str(exc) or type(exc).__name__)[:200],
+            error=str(exc) or type(exc).__name__,
         )
         if isinstance(exc, AimLiveActiveError):
             error = str(exc)  # the device is fine; live view just owns the link
@@ -441,8 +415,8 @@ def _pull_lock() -> asyncio.Lock:
     return lock
 
 
-async def _run_pull(hub, filenames: list[str], batch: "_PullBatch", device_ip: str) -> dict:  # noqa: ANN001
-    aim_pull_progress.begin_pull(filenames)
+async def _run_pull(hub: AimPrimaryHub, filenames: list[str], batch: "_PullBatch", device_ip: str) -> dict:
+    aim_pull_progress.begin_pull()
     try:
         try:
             primary = await hub.download_sessions(
@@ -493,7 +467,7 @@ async def _start_download_keepalive(host: str) -> AimKeepalive | None:
 
 
 async def _download_legacy(
-    hub,  # noqa: ANN001
+    hub: AimPrimaryHub,
     filenames: list[str],
     device_meta_by_file: dict[str, dict],
     batch: "_PullBatch",
@@ -508,11 +482,11 @@ async def _download_legacy(
             batch.fail(filename, exc, 0.0)
         return
 
-    keepalive = await _start_download_keepalive(hub.resolve_host(batch.device_ip or None))
+    keepalive = await _start_download_keepalive(resolve_device_host(batch.device_ip or None))
     try:
         for file_index, filename in enumerate(filenames, start=first_index):
             device_meta = device_meta_by_file.get(filename, {})
-            expected_size = int(device_meta.get("size", 0) or 0)
+            expected_size = device_meta.get("size", 0)
             aim_pull_progress.start_file(file_index, filename, expected_size)
             dest_dir = session_store.session_file_path(filename).parent
             started = time.monotonic()
@@ -567,7 +541,7 @@ class _PullBatch:
             device_ip=self.device_ip,
             filename=filename,
             duration_s=duration_s,
-            error=str(exc)[:200],
+            error=str(exc),
         )
 
     def complete(self, filename: str, path: Path, duration_s: float, device_meta: dict) -> None:
@@ -579,7 +553,7 @@ class _PullBatch:
 
     def _register(self, filename: str, path: Path, duration_s: float, device_meta: dict) -> None:
         file_bytes = path.stat().st_size
-        expected_size = int(device_meta.get("size", 0) or 0)
+        expected_size = device_meta.get("size", 0)
         if expected_size > 0 and file_bytes < expected_size:
             raise RuntimeError(
                 f"Incomplete download: got {file_bytes} bytes, expected {expected_size} bytes"

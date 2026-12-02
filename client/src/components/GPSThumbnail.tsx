@@ -2,9 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { fetchGPSPreview, type GPSPreview } from '../lib/api';
 import { MapPin } from 'lucide-react';
 
-// Module-level cache so re-rendering the SessionBrowser (which happens on
-// every status update from sync) doesn't re-fetch every thumbnail. Also
-// shares state across multiple browser instances.
+// Module-level cache so the session list re-rendering (the AiM status poll,
+// the indexing refresh) or remounting doesn't re-fetch every thumbnail.
 const cache = new Map<string, GPSPreview | null>();
 const inflight = new Map<string, Promise<GPSPreview | null>>();
 
@@ -61,20 +60,7 @@ async function getPreview(sessionId: string): Promise<GPSPreview | null> {
   return p;
 }
 
-interface Props {
-  sessionId: string;
-  size?: number;
-  className?: string;
-  /** id of the scroll container used as IntersectionObserver root */
-  scrollRootId?: string;
-}
-
-export function GPSThumbnail({
-  sessionId,
-  size = 32,
-  className = '',
-  scrollRootId = 'session-list-scroll',
-}: Props) {
+export function GPSThumbnail({ sessionId, size }: { sessionId: string; size: number }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
   const [preview, setPreview] = useState<GPSPreview | null | undefined>(
@@ -88,7 +74,7 @@ export function GPSThumbnail({
     }
     const el = rootRef.current;
     if (!el) return;
-    const root = scrollRootId ? document.getElementById(scrollRootId) : null;
+    const root = document.getElementById('session-list-scroll');
     const observer = new IntersectionObserver(
       entries => {
         if (entries.some(e => e.isIntersecting)) {
@@ -100,7 +86,7 @@ export function GPSThumbnail({
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [sessionId, scrollRootId]);
+  }, [sessionId]);
 
   useEffect(() => {
     if (!visible) return;
@@ -125,7 +111,7 @@ export function GPSThumbnail({
     return (
       <div
         ref={rootRef}
-        className={`flex-shrink-0 rounded bg-muted/30 ${className}`}
+        className="flex-shrink-0 rounded bg-muted/30"
         style={{ width: size, height: size }}
       />
     );
@@ -135,7 +121,7 @@ export function GPSThumbnail({
     return (
       <div
         ref={rootRef}
-        className={`flex-shrink-0 rounded bg-muted/30 flex items-center justify-center ${className}`}
+        className="flex-shrink-0 rounded bg-muted/30 flex items-center justify-center"
         style={{ width: size, height: size }}
         title="No GPS data"
       >
@@ -153,7 +139,7 @@ export function GPSThumbnail({
   return (
     <div
       ref={rootRef}
-      className={`flex-shrink-0 rounded bg-muted/30 overflow-hidden ${className}`}
+      className="flex-shrink-0 rounded bg-muted/30 overflow-hidden"
       style={{ width: size, height: size }}
       title={`GPS track (${preview.pointCount} points)`}
     >

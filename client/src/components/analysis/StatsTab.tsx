@@ -3,7 +3,8 @@ import type { XRKSession, ChannelSample } from '../../lib/xrk-parser';
 import { computeStats, formatTime } from '../../lib/xrk-parser';
 import type { ActiveChannel, TimeRange, DerivedChannel } from '../../lib/useXRKStore';
 import { TrendingUp, Crosshair } from 'lucide-react';
-import { resolveChannel, resolveSamples, formatNum } from './analysis-helpers';
+import { formatNum } from './analysis-helpers';
+import { resolveChannel, resolveSamples } from '../../lib/resolve-channel';
 import { useDisplaySamples } from '../../lib/useDisplaySamples';
 import { samplesInRange } from '../../lib/binary-search';
 
@@ -16,21 +17,13 @@ export function StatsTab({ session, activeChannels, viewRange, derivedChannels, 
   onNavigateToTime?: (timestampMs: number) => void;
 }) {
   const display = useDisplaySamples();
-  const stats = useMemo(() => {
-    return activeChannels.map(ac => {
-      const chan = resolveChannel(ac.channelId, session, derivedChannels, display);
-      if (!chan) return null;
-      const allSamps = resolveSamples(ac.channelId, session, derivedSamplesMap, display, derivedChannels);
-      const globalStats = computeStats(allSamps);
-      let viewSamps = allSamps;
-      if (viewRange) {
-        viewSamps = samplesInRange(allSamps, viewRange.startMs, viewRange.endMs);
-      }
-      const viewStats = computeStats(viewSamps);
-      const totalSamples = allSamps.length;
-      return { chan, color: ac.color, globalStats, viewStats, totalSamples };
-    }).filter(Boolean) as { chan: any; color: string; globalStats: any; viewStats: any; totalSamples: number }[];
-  }, [session, activeChannels, viewRange, derivedChannels, derivedSamplesMap, display]);
+  const stats = useMemo(() => activeChannels.flatMap(ac => {
+    const chan = resolveChannel(ac.channelId, session, derivedChannels, display);
+    if (!chan) return [];
+    const allSamps = resolveSamples(ac.channelId, session, derivedSamplesMap, display, derivedChannels);
+    const viewSamps = viewRange ? samplesInRange(allSamps, viewRange.startMs, viewRange.endMs) : allSamps;
+    return [{ chan, color: ac.color, globalStats: computeStats(allSamps), viewStats: computeStats(viewSamps), totalSamples: allSamps.length }];
+  }), [session, activeChannels, viewRange, derivedChannels, derivedSamplesMap, display]);
 
   if (stats.length === 0) {
     return (

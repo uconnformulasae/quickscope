@@ -4,18 +4,13 @@
  *
  * Supports:
  *   - Standard operators: +, -, *, /, ^, ()
- *   - Math functions: abs, sqrt, min, max, sin, cos, log, exp, pow
- *   - Signal functions: diff(ch), smooth(ch, window), mavg(ch, window_ms), delay(ch, samples)
+ *   - The functions in FUNCTIONS: math (abs, sqrt, pow, min, max, ...) and
+ *     signal (diff, smooth, mavg, delay)
  *   - Channel names (resolved to sample arrays)
  *   - Scalar constants (pi, e)
  */
 import { upperBound } from './binary-search';
-
-
-export interface ChannelData {
-  timestamps: number[];
-  values: number[];
-}
+import type { ChannelData } from './xrk-parser';
 
 export type ChannelMap = Record<string, ChannelData>;
 
@@ -373,39 +368,12 @@ class Parser {
 
 // ─── Evaluator ────────────────────────────────────────────────────────────────
 
-/**
- * Evaluate an AST node. Returns either:
- * - a scalar number (for constant subtrees)
- * - a ChannelData (timestamps + values array)
- */
+/** What evaluating a node yields: a number for a constant subtree, else a channel. */
 type EvalResult = number | ChannelData;
 
-const MATH_FUNCS: Record<string, (x: number) => number> = {
-  abs: Math.abs,
-  sqrt: Math.sqrt,
-  sin: Math.sin,
-  cos: Math.cos,
-  tan: Math.tan,
-  log: Math.log,
-  log2: Math.log2,
-  log10: Math.log10,
-  exp: Math.exp,
-  floor: Math.floor,
-  ceil: Math.ceil,
-  round: Math.round,
-  sign: Math.sign,
-};
-
-function scalarToChannel(value: number, ts: number[]): ChannelData {
-  return { timestamps: ts, values: ts.map(() => value) };
-}
-
-function ensureChannel(v: EvalResult, referenceTs?: number[]): ChannelData {
-  if (typeof v === 'number') {
-    const ts = referenceTs || [0];
-    return scalarToChannel(v, ts);
-  }
-  return v;
+/** A number passed where a channel is expected becomes one sample at t=0. */
+function ensureChannel(v: EvalResult): ChannelData {
+  return typeof v === 'number' ? { timestamps: [0], values: [v] } : v;
 }
 
 /** Timestamps for combining two operands, at least one of them a channel.
@@ -453,6 +421,73 @@ function applyBinop(op: string, a: EvalResult, b: EvalResult): EvalResult {
   });
 }
 
+/** A one-number function, applied to each sample of a channel. */
+function pointwise(f: (x: number) => number) {
+  return ([x]: EvalResult[]): EvalResult =>
+    typeof x === 'number' ? f(x) : { timestamps: x.timestamps, values: x.values.map(f) };
+}
+
+function pairwise(f: (a: number, b: number) => number) {
+  return ([a, b]: EvalResult[]): EvalResult =>
+    typeof a === 'number' && typeof b === 'number' ? f(a, b) : combine(a, b, f);
+}
+
+interface FormulaFunction {
+  arity: number;
+  /** Added to the wrong-argument-count error. */
+  arityHint?: string;
+  /** Plain-language help shown in the editor. */
+  signature: string;
+  description: string;
+  apply: (args: EvalResult[]) => EvalResult;
+}
+
+/** Every function a formula can call, by lowercase name, in help order. */
+const FUNCTIONS = new Map<string, FormulaFunction>(Object.entries({
+  abs: { arity: 1, signature: 'abs(x)', description: 'Absolute value (drops the minus sign)', apply: pointwise(Math.abs) },
+  sqrt: { arity: 1, signature: 'sqrt(x)', description: 'Square root', apply: pointwise(Math.sqrt) },
+  pow: { arity: 2, signature: 'pow(x, power)', description: 'x raised to a power (same as x ^ power)', apply: ([a, b]) => applyBinop('^', a, b) },
+  min: { arity: 2, signature: 'min(a, b)', description: 'The smaller of two values at each moment', apply: pairwise(Math.min) },
+  max: { arity: 2, signature: 'max(a, b)', description: 'The larger of two values at each moment', apply: pairwise(Math.max) },
+  round: { arity: 1, signature: 'round(x)', description: 'Round to the nearest whole number', apply: pointwise(Math.round) },
+  floor: { arity: 1, signature: 'floor(x)', description: 'Round down', apply: pointwise(Math.floor) },
+  ceil: { arity: 1, signature: 'ceil(x)', description: 'Round up', apply: pointwise(Math.ceil) },
+  sign: { arity: 1, signature: 'sign(x)', description: '−1, 0 or 1 depending on the sign', apply: pointwise(Math.sign) },
+  sin: { arity: 1, signature: 'sin(radians)', description: 'Sine (input in radians)', apply: pointwise(Math.sin) },
+  cos: { arity: 1, signature: 'cos(radians)', description: 'Cosine (input in radians)', apply: pointwise(Math.cos) },
+  tan: { arity: 1, signature: 'tan(radians)', description: 'Tangent (input in radians)', apply: pointwise(Math.tan) },
+  log: { arity: 1, signature: 'log(x)', description: 'Natural logarithm', apply: pointwise(Math.log) },
+  log10: { arity: 1, signature: 'log10(x)', description: 'Base-10 logarithm', apply: pointwise(Math.log10) },
+  log2: { arity: 1, signature: 'log2(x)', description: 'Base-2 logarithm', apply: pointwise(Math.log2) },
+  exp: { arity: 1, signature: 'exp(x)', description: 'e raised to x', apply: pointwise(Math.exp) },
+  diff: { arity: 1, signature: 'diff(channel)', description: 'Rate of change per second', apply: ([x]) => applyDiff(ensureChannel(x)) },
+  mavg: {
+    arity: 2, arityHint: ': expression, window_ms',
+    signature: 'mavg(channel, milliseconds)', description: 'Moving average over a time window',
+    apply: ([x, win]) => {
+      if (typeof win !== 'number') throw new Error('mavg() window must be a number (milliseconds)');
+      return applyMavg(ensureChannel(x), win);
+    },
+  },
+  smooth: {
+    arity: 2, signature: 'smooth(channel, samples)', description: 'Moving average over a number of samples',
+    apply: ([x, win]) => {
+      if (typeof win !== 'number') throw new Error('smooth() window must be a number');
+      return applySmooth(ensureChannel(x), Math.round(win));
+    },
+  },
+  delay: {
+    arity: 2, signature: 'delay(channel, samples)', description: 'Shift later in time by a number of samples (negative = earlier)',
+    apply: ([x, n]) => {
+      if (typeof n !== 'number') throw new Error('delay() samples must be a number');
+      return applyDelay(ensureChannel(x), n);
+    },
+  },
+} satisfies Record<string, FormulaFunction>));
+
+/** Names that stand for a number when no channel has them (and aren't [quoted]). */
+const CONSTANTS = new Map([['e', Math.E], ['pi', Math.PI], ['PI', Math.PI]]);
+
 function evalNode(node: ASTNode, channels: ChannelMap): EvalResult {
   switch (node.kind) {
     case 'number':
@@ -460,12 +495,10 @@ function evalNode(node: ASTNode, channels: ChannelMap): EvalResult {
 
     case 'channel': {
       const ch = channels[node.name];
-      if (!ch) {
-        if (!node.quoted && node.name === 'e') return Math.E;
-        if (!node.quoted && (node.name === 'pi' || node.name === 'PI')) return Math.PI;
-        throw new Error(`Unknown channel: '${node.name}'`);
-      }
-      return ch;
+      if (ch) return ch;
+      const constant = node.quoted ? undefined : CONSTANTS.get(node.name);
+      if (constant === undefined) throw new Error(`Unknown channel: '${node.name}'`);
+      return constant;
     }
 
     case 'unary': {
@@ -482,75 +515,13 @@ function evalNode(node: ASTNode, channels: ChannelMap): EvalResult {
 
     case 'call': {
       const name = node.name.toLowerCase();
-
-      // Signal functions with ChannelData arguments
-      if (name === 'diff') {
-        if (node.args.length !== 1) throw new Error('diff() takes 1 argument');
-        const arg = evalNode(node.args[0], channels);
-        const ch = ensureChannel(arg);
-        return applyDiff(ch);
+      const fn = FUNCTIONS.get(name);
+      if (!fn) throw new Error(`Unknown function: '${node.name}'`);
+      // Checked before the arguments, so a wrong count is reported first.
+      if (node.args.length !== fn.arity) {
+        throw new Error(`${name}() takes ${fn.arity} argument${fn.arity === 1 ? '' : 's'}${fn.arityHint ?? ''}`);
       }
-
-      if (name === 'smooth') {
-        if (node.args.length !== 2) throw new Error('smooth() takes 2 arguments');
-        const arg = evalNode(node.args[0], channels);
-        const win = evalNode(node.args[1], channels);
-        if (typeof win !== 'number') throw new Error('smooth() window must be a number');
-        const ch = ensureChannel(arg);
-        return applySmooth(ch, Math.round(win));
-      }
-
-      if (name === 'mavg') {
-        if (node.args.length !== 2) throw new Error('mavg() takes 2 arguments: expression, window_ms');
-        const arg = evalNode(node.args[0], channels);
-        const win = evalNode(node.args[1], channels);
-        if (typeof win !== 'number') throw new Error('mavg() window must be a number (milliseconds)');
-        const ch = ensureChannel(arg);
-        return applyMavg(ch, win);
-      }
-
-      if (name === 'delay') {
-        if (node.args.length !== 2) throw new Error('delay() takes 2 arguments');
-        const arg = evalNode(node.args[0], channels);
-        const samples = evalNode(node.args[1], channels);
-        if (typeof samples !== 'number') throw new Error('delay() samples must be a number');
-        const ch = ensureChannel(arg);
-        return applyDelay(ch, samples);
-      }
-
-      // min/max with 2 args (scalar or channel)
-      if (name === 'min' && node.args.length === 2) {
-        const a = evalNode(node.args[0], channels);
-        const b = evalNode(node.args[1], channels);
-        if (typeof a === 'number' && typeof b === 'number') return Math.min(a, b);
-        return combine(a, b, Math.min);
-      }
-
-      if (name === 'max' && node.args.length === 2) {
-        const a = evalNode(node.args[0], channels);
-        const b = evalNode(node.args[1], channels);
-        if (typeof a === 'number' && typeof b === 'number') return Math.max(a, b);
-        return combine(a, b, Math.max);
-      }
-
-      // pow(a, b) - 2 args
-      if (name === 'pow') {
-        if (node.args.length !== 2) throw new Error('pow() takes 2 arguments');
-        const a = evalNode(node.args[0], channels);
-        const b = evalNode(node.args[1], channels);
-        return applyBinop('^', a, b);
-      }
-
-      // Single-arg math functions
-      const mathFn = MATH_FUNCS[name];
-      if (mathFn) {
-        if (node.args.length !== 1) throw new Error(`${name}() takes 1 argument`);
-        const arg = evalNode(node.args[0], channels);
-        if (typeof arg === 'number') return mathFn(arg);
-        return { timestamps: arg.timestamps, values: arg.values.map(mathFn) };
-      }
-
-      throw new Error(`Unknown function: '${node.name}'`);
+      return fn.apply(node.args.map(a => evalNode(a, channels)));
     }
   }
 }
@@ -589,40 +560,15 @@ export function extractChannelNames(expression: string): string[] {
 // ─── Editor helpers ───────────────────────────────────────────────────────────
 
 /** Plain-language reference for every function the engine supports. */
-export const FUNCTION_HELP: { name: string; signature: string; description: string }[] = [
-  { name: 'abs', signature: 'abs(x)', description: 'Absolute value (drops the minus sign)' },
-  { name: 'sqrt', signature: 'sqrt(x)', description: 'Square root' },
-  { name: 'pow', signature: 'pow(x, power)', description: 'x raised to a power (same as x ^ power)' },
-  { name: 'min', signature: 'min(a, b)', description: 'The smaller of two values at each moment' },
-  { name: 'max', signature: 'max(a, b)', description: 'The larger of two values at each moment' },
-  { name: 'round', signature: 'round(x)', description: 'Round to the nearest whole number' },
-  { name: 'floor', signature: 'floor(x)', description: 'Round down' },
-  { name: 'ceil', signature: 'ceil(x)', description: 'Round up' },
-  { name: 'sign', signature: 'sign(x)', description: '−1, 0 or 1 depending on the sign' },
-  { name: 'sin', signature: 'sin(radians)', description: 'Sine (input in radians)' },
-  { name: 'cos', signature: 'cos(radians)', description: 'Cosine (input in radians)' },
-  { name: 'tan', signature: 'tan(radians)', description: 'Tangent (input in radians)' },
-  { name: 'log', signature: 'log(x)', description: 'Natural logarithm' },
-  { name: 'log10', signature: 'log10(x)', description: 'Base-10 logarithm' },
-  { name: 'log2', signature: 'log2(x)', description: 'Base-2 logarithm' },
-  { name: 'exp', signature: 'exp(x)', description: 'e raised to x' },
-  { name: 'diff', signature: 'diff(channel)', description: 'Rate of change per second' },
-  { name: 'mavg', signature: 'mavg(channel, milliseconds)', description: 'Moving average over a time window' },
-  { name: 'smooth', signature: 'smooth(channel, samples)', description: 'Moving average over a number of samples' },
-  { name: 'delay', signature: 'delay(channel, samples)', description: 'Shift later in time by a number of samples (negative = earlier)' },
-];
-
-const FUNCTION_ARITY: Record<string, number> = {
-  ...Object.fromEntries(Object.keys(MATH_FUNCS).map(n => [n, 1])),
-  diff: 1, smooth: 2, mavg: 2, delay: 2, pow: 2, min: 2, max: 2,
-};
+export const FUNCTION_HELP: { name: string; signature: string; description: string }[] =
+  Array.from(FUNCTIONS, ([name, { signature, description }]) => ({ name, signature, description }));
 
 const PLAIN_IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /** How to write a channel code inside a formula: bare when it's a plain
  *  identifier that isn't also a function name, otherwise `[quoted]`. */
 export function formatChannelRef(code: string): string {
-  return PLAIN_IDENT.test(code) && !(code.toLowerCase() in FUNCTION_ARITY) ? code : `[${code}]`;
+  return PLAIN_IDENT.test(code) && !FUNCTIONS.has(code.toLowerCase()) ? code : `[${code}]`;
 }
 
 export interface FormulaProblem {
@@ -636,20 +582,18 @@ function checkNode(node: ASTNode, isKnown: (name: string) => boolean): FormulaPr
     case 'number': return null;
     case 'channel':
       if (isKnown(node.name)) return null;
-      if (!node.quoted && (node.name === 'e' || node.name === 'pi' || node.name === 'PI')) return null;
+      if (!node.quoted && CONSTANTS.has(node.name)) return null;
       return { message: `There's no channel called '${node.name}' in this session`, start: node.start, end: node.end };
     case 'unary': return checkNode(node.arg, isKnown);
     case 'binop': return checkNode(node.left, isKnown) ?? checkNode(node.right, isKnown);
     case 'call': {
-      const name = node.name.toLowerCase();
-      const arity = FUNCTION_ARITY[name];
-      if (arity === undefined) {
+      const fn = FUNCTIONS.get(node.name.toLowerCase());
+      if (!fn) {
         return { message: `Unknown function '${node.name}'`, start: node.start, end: node.start + node.name.length };
       }
-      if (node.args.length !== arity) {
-        const help = FUNCTION_HELP.find(f => f.name === name);
-        const inputs = arity === 1 ? '1 input' : `${arity} inputs`;
-        return { message: `${node.name}() needs ${inputs}: ${help?.signature ?? name}`, start: node.start, end: node.end };
+      if (node.args.length !== fn.arity) {
+        const inputs = fn.arity === 1 ? '1 input' : `${fn.arity} inputs`;
+        return { message: `${node.name}() needs ${inputs}: ${fn.signature}`, start: node.start, end: node.end };
       }
       for (const a of node.args) {
         const p = checkNode(a, isKnown);
@@ -704,7 +648,7 @@ function parseCached(expression: string): ASTNode {
 export function evaluateFormula(
   expression: string,
   channels: ChannelMap,
-): { timestamps: number[]; values: number[] } | string {
+): ChannelData | string {
   try {
     const result = evalNode(parseCached(expression), channels);
     if (typeof result === 'number') {
@@ -714,7 +658,7 @@ export function evaluateFormula(
       return { timestamps: [0], values: [result] };
     }
     // Filter NaN values
-    const clean: { timestamps: number[]; values: number[] } = { timestamps: [], values: [] };
+    const clean: ChannelData = { timestamps: [], values: [] };
     for (let i = 0; i < result.timestamps.length; i++) {
       if (isFinite(result.values[i])) {
         clean.timestamps.push(result.timestamps[i]);

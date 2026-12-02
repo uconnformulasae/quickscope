@@ -7,8 +7,8 @@ import { useCallback, useState } from 'react';
 
 const STORAGE_KEY = 'quickscope-sidebar-widths';
 
-export const LEFT_SIDEBAR = { default: 192, min: 140, max: 480 } as const;  // 192 = the old w-48
-export const RIGHT_SIDEBAR = { default: 288, min: 220, max: 640 } as const; // 288 = the old w-72
+export const LEFT_SIDEBAR = { default: 192, min: 140, max: 480 } as const;
+export const RIGHT_SIDEBAR = { default: 288, min: 220, max: 640 } as const;
 
 /** Chart area never shrinks below this, however small the window gets. */
 export const MIN_CHART_WIDTH = 320;

@@ -5,16 +5,13 @@ from __future__ import annotations
 
 import math
 
-import numpy as np
 import pytest
 
 from services import derived_eval
 
 
 def _run(expression: str) -> dict:
-    return derived_eval.run(
-        expression, {}, np=np, math_module=math, interpolate=lambda *_: 0.0, timeout=5,
-    )
+    return derived_eval.run(expression, {}, timeout=5)
 
 
 def test_rebinding_math_functions_does_not_touch_the_real_math_module():
