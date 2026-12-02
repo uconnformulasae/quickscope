@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import atexit
 import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -15,8 +18,33 @@ FIXTURES_DIR = REPO_ROOT / "tests" / "fixtures"
 # only answers requests sent to this machine (see backend/origins.py).
 os.environ.setdefault("QUICKSCOPE_ALLOWED_HOSTS", "testserver")
 
+# Modules read DATA_DIR at import, before any fixture can patch it: the AiM
+# live log in particular would land in the developer's real backend/data.
+if "QUICKSCOPE_DATA_DIR" not in os.environ:
+    _scratch_data_dir = tempfile.mkdtemp(prefix="qs-tests-")
+    os.environ["QUICKSCOPE_DATA_DIR"] = _scratch_data_dir
+    atexit.register(shutil.rmtree, _scratch_data_dir, ignore_errors=True)
+
 sys.path.insert(0, str(REPO_ROOT / "backend"))
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
+
+
+def _tree_state(root: Path) -> dict[Path, tuple[int, int] | None]:
+    return {
+        p: (p.stat().st_mtime_ns, p.stat().st_size) if p.is_file() else None
+        for p in root.rglob("*")
+    }
+
+
+@pytest.fixture(scope="session", autouse=True)
+def leaves_default_data_dir_untouched():
+    """The suite must never touch the developer's real ``backend/data``."""
+    default_data_dir = REPO_ROOT / "backend" / "data"
+    before = _tree_state(default_data_dir)
+    yield
+    after = _tree_state(default_data_dir)
+    changed = sorted(str(p) for p in before.keys() | after.keys() if before.get(p) != after.get(p))
+    assert not changed, f"tests changed {default_data_dir}: {changed}"
 
 
 @pytest.fixture(autouse=True)
