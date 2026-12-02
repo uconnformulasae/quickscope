@@ -15,6 +15,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
+from conftest import make_log
 from services import session_store
 from services.session_cache import session_cache
 from state import state
@@ -95,6 +96,22 @@ def test_upload_makes_session_active(client_with_synthetic_log):
     assert state.loaded
     assert state.filename == "run1.xrk"
     assert state.session_id == client_with_synthetic_log.get("/api/sessions").json()[0]["id"]
+
+
+def test_second_upload_becomes_the_active_session(api_client, monkeypatch):
+    """Uploading file B after file A (same run) must leave B loaded."""
+    logs = {
+        "a.xrk": make_log({"RPM": ([0, 10], [1.0, 2.0], "rpm")}),
+        "b.xrk": make_log({"Speed": ([0, 10], [5.0, 6.0], "km/h")}),
+    }
+    current = {"n": "a.xrk"}
+    monkeypatch.setattr("routes.analysis.parse_file", lambda *a, **k: logs[current["n"]])
+    upload(api_client, "a.xrk")
+    current["n"] = "b.xrk"
+    upload(api_client, "b.xrk")
+    res = api_client.get("/api/channels")
+    assert res.status_code == 200
+    assert [ch["name"] for ch in res.json()["channels"]] == ["Speed"]
 
 
 def test_reupload_same_filename_does_not_duplicate(client_with_synthetic_log):
@@ -212,6 +229,18 @@ def test_upload_parse_failure_cleans_up(api_client, monkeypatch, isolated_data_d
     log = api_client.get("/api/uploads/log").json()["entries"]
     assert log[0]["status"] == "parse_failed"
     assert log[0]["filename"] == "bad.xrk"
+
+
+def test_garbage_upload_is_rejected_not_stored_as_an_empty_session(api_client):
+    """libxrk returns an empty LogFile for non-XRK bytes instead of raising, so
+    a corrupt/mislabelled file becomes a blank 0-channel session in the browser."""
+    res = api_client.post(
+        "/api/upload",
+        files={"file": ("broken.xrk", b"\x00not an xrk" * 100, "application/octet-stream")},
+    )
+    assert res.status_code == 400  # rejected as bad input, not a 500 crash
+    assert res.json()["detail"] == "Not a valid XRK/XRZ file"
+    assert api_client.get("/api/sessions").json() == []
 
 
 def test_upload_log_records_success_newest_first(client_with_synthetic_log):
@@ -333,6 +362,25 @@ def test_gps_drops_zero_fixes(api_client, monkeypatch, isolated_data_dir):
     assert gps["timestamps"] == [100 - 0, 200 - 0]
 
 
+def test_gps_speed_is_matched_by_time_not_array_index(api_client, parser_returns):
+    ts_pos = list(range(0, 1_001, 100))  # 10 Hz, 11 fixes
+    ts_spd = list(range(0, 1_001, 200))  # 5 Hz, 6 samples; value == t / 100
+    lat = [41.8 + i * 1e-5 for i in range(len(ts_pos))]
+    lon = [-72.2 - i * 1e-5 for i in range(len(ts_pos))]
+    log = make_log(
+        {
+            "GPS Latitude": (ts_pos, lat, "deg"),
+            "GPS Longitude": (ts_pos, lon, "deg"),
+            "GPS Speed": (ts_spd, [t / 100 for t in ts_spd], "m/s"),
+        }
+    )
+    parser_returns(log)
+    upload(api_client)
+    gps = api_client.get("/api/gps").json()["gps"]
+    for t, speed in zip(gps["timestamps"], gps["speed"]):
+        assert speed == pytest.approx(t / 100, abs=0.51), f"t={t} speed={speed}"
+
+
 # ─── Export ──────────────────────────────────────────────────────────────────
 
 
@@ -378,6 +426,24 @@ def test_export_interpolates_slower_channel_onto_timebase(client_with_synthetic_
     # between throttle[0]=0 and throttle[1]=1.
     assert rows[2][0] == "0.010000"
     assert float(rows[2][2]) == pytest.approx(0.5, abs=1e-4)
+
+
+def test_export_covers_the_full_session_not_just_densest_channel(api_client, parser_returns):
+    """Timebase is picked by sample *count*, so a short high-rate channel
+    truncates the export of a longer low-rate one."""
+    fast = list(range(0, 5_001, 10))  # 100 Hz for 5 s  -> 501 samples
+    slow = list(range(0, 20_001, 100))  # 10 Hz for 20 s -> 201 samples
+    log = make_log(
+        {
+            "Fast": (fast, [1.0] * len(fast), "u"),
+            "Slow": (slow, [2.0] * len(slow), "u"),
+        }
+    )
+    parser_returns(log)
+    upload(api_client)
+    rows = api_client.get("/api/export", params={"channels": "Fast,Slow"}).text.strip().splitlines()
+    last_time_s = float(rows[-1].split(",")[0])
+    assert last_time_s == pytest.approx(20.0), f"export stops at {last_time_s}s of a 20s session"
 
 
 def test_export_matches_point_interpolation_and_blanks_outside_each_span(api_client, monkeypatch):
@@ -672,7 +738,6 @@ def test_delete_inactive_session_keeps_active_one(client_with_synthetic_log):
     upload(client_with_synthetic_log, "a.xrk")
     upload(client_with_synthetic_log, "b.xrk")
     sessions = {s["filename"]: s["id"] for s in client_with_synthetic_log.get("/api/sessions").json()}
-    # Load explicitly: see test_known_issues.py for why a 2nd upload isn't enough.
     client_with_synthetic_log.post(f"/api/sessions/{sessions['b.xrk']}/load")
     client_with_synthetic_log.delete(f"/api/sessions/{sessions['a.xrk']}")
     assert state.filename == "b.xrk"

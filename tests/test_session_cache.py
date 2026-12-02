@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from conftest import make_log
 from services.session_cache import SessionCache
+from state import state
 
 
 def test_lru_evicts_oldest(tmp_path):
@@ -107,3 +109,17 @@ def test_clear_and_evict():
     assert cache.keys() == ["b"] and cache.active_id is None
     cache.clear()
     assert cache.keys() == []
+
+
+def test_renaming_active_session_keeps_cache_valid(tmp_path):
+    """``state.filename = ...`` re-puts the entry with an empty fingerprint,
+    so the next ``get_valid`` evicts a perfectly good in-memory log."""
+    from services.session_cache import session_cache
+
+    f = tmp_path / "a.xrk"
+    f.write_bytes(b"x")
+    log = make_log({"RPM": ([0, 10], [1.0, 2.0], "rpm")})
+    session_cache.put("A", log, "a.xrk", f)
+    session_cache.set_active("A")
+    state.filename = "renamed.xrk"
+    assert session_cache.get_valid("A", f) is not None

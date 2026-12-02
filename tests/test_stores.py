@@ -68,6 +68,11 @@ def test_failed_write_keeps_previous_index_intact(monkeypatch):
     assert [s["filename"] for s in session_store.list_sessions()] == ["keep.xrk"]
 
 
+def test_corrupt_sessions_index_does_not_crash_startup():
+    session_store.SESSIONS_FILE.write_text("{ truncated")
+    assert session_store.list_sessions() == []
+
+
 @pytest.mark.parametrize("name", ["../escape.xrk", "a/../../escape.xrk", "/abs/escape.xrk"])
 def test_session_file_path_never_escapes_sessions_dir(name):
     path = session_store.session_file_path(name)
