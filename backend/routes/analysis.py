@@ -9,6 +9,7 @@ import uuid
 import numpy as np
 
 from fastapi import APIRouter, UploadFile, File, Query, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from sanitize import (
@@ -230,13 +231,13 @@ def get_channels(session_id: str | None = Query(None)):
 @router.get("/data")
 def get_channel_data(channels: str = Query(...), session_id: str | None = Query(None)):
     log = _log_for(session_id)
-
     names = [n.strip() for n in channels.split(",") if n.strip()]
-    result = {}
-    for name in names:
-        if name in log.channels:
-            result[name] = channel_data(name, log.channels[name], drop_gaps=True)
-    return result
+    # Already plain ints and finite floats (drop_gaps), so skip FastAPI's
+    # jsonable_encoder: it walks every sample and dominates a large request.
+    return JSONResponse({
+        name: channel_data(name, log.channels[name], drop_gaps=True)
+        for name in names if name in log.channels
+    })
 
 
 # ─── Laps & GPS ──────────────────────────────────────────────────────────────
