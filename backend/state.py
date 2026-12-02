@@ -32,8 +32,6 @@ CHART_COLORS = [
 
 from services.session_cache import session_cache
 
-_PENDING_ID = "__pending__"
-
 
 class SessionState:
     """Facade over session_cache for the active analysis session."""
@@ -48,16 +46,6 @@ class SessionState:
             return None
         entry = session_cache.get(sid)
         return entry[0] if entry else None
-
-    @log.setter
-    def log(self, value):
-        if value is None:
-            session_cache.clear_active()
-            return
-        # A freshly parsed log is unbound until session_id is assigned. Never write
-        # it under the previously active session's key: that overwrites its cache entry.
-        session_cache.put(_PENDING_ID, value, self._filename or "")
-        session_cache.set_active(_PENDING_ID)
 
     @property
     def filename(self):
@@ -81,18 +69,6 @@ class SessionState:
     def session_id(self):
         return session_cache.active_id
 
-    @session_id.setter
-    def session_id(self, value):
-        if value is None:
-            session_cache.clear_active()
-            return
-        pending = session_cache.get(_PENDING_ID)
-        if pending is not None and value != _PENDING_ID:
-            log, fn = pending
-            session_cache.evict(_PENDING_ID)
-            session_cache.put(value, log, fn)
-        session_cache.set_active(value)
-
     def activate(self, session_id: str, log, filename: str, local_path: Path | None = None):
         """Cache ``log`` under ``session_id`` and make it the active session.
 
@@ -102,16 +78,10 @@ class SessionState:
         session_cache.set_active(session_id)
         self._filename = filename
 
-    def discard_pending(self):
-        """Drop a log that was never bound to a session id (e.g. failed upload)."""
-        session_cache.evict(_PENDING_ID)
-        self._filename = None
-
     def clear(self):
         sid = session_cache.active_id
         if sid is not None:
             session_cache.evict(sid)
-        session_cache.evict(_PENDING_ID)
         self._filename = None
 
     @property
