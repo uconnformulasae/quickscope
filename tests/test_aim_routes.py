@@ -12,30 +12,6 @@ from services import aim_device_cache, aim_pull_log, session_store
 client = TestClient(app)
 
 
-@pytest.fixture
-def isolated_session_data(tmp_path, monkeypatch):
-    """Keep integration tests from writing fake sessions into backend/data."""
-    data_dir = tmp_path / "data"
-    sessions_dir = data_dir / "sessions"
-    sessions_dir.mkdir(parents=True)
-    monkeypatch.setattr(session_store, "DATA_DIR", data_dir)
-    monkeypatch.setattr(session_store, "SESSIONS_FILE", data_dir / "sessions.json")
-    monkeypatch.setattr(session_store, "SESSIONS_DIR", sessions_dir)
-    monkeypatch.setattr(
-        session_store,
-        "session_file_path",
-        lambda filename: sessions_dir / filename,
-    )
-    return data_dir
-
-
-@pytest.fixture(autouse=True)
-def _clear_aim_pull_log():
-    aim_pull_log.clear()
-    yield
-    aim_pull_log.clear()
-
-
 def test_aim_status_reports_a_vanished_logger_as_disconnected(monkeypatch):
     """Status re-probes instead of trusting the remembered logger."""
     aim_device_cache.record_from_parsed({"ip": "10.0.0.5", "model": "EVO5"})
@@ -115,7 +91,7 @@ def test_aim_sessions_returns_error_on_connection_failure(monkeypatch: pytest.Mo
 
 
 def test_aim_pull_downloads_indexes_and_logs(
-    monkeypatch: pytest.MonkeyPatch, isolated_session_data, fake_keepalive
+    monkeypatch: pytest.MonkeyPatch, fake_keepalive
 ):
     monkeypatch.setattr(
         "routes.sessions.aim_connector.discover_device",
@@ -174,7 +150,7 @@ def test_aim_pull_downloads_indexes_and_logs(
 
 
 def test_aim_pull_records_parse_failure_without_failing_the_download(
-    monkeypatch: pytest.MonkeyPatch, isolated_session_data
+    monkeypatch: pytest.MonkeyPatch
 ):
     monkeypatch.setattr(
         "routes.sessions.aim_connector.discover_device",

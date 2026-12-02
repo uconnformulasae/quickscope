@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from services import aim_device_cache, aim_primary_hub
+from services import aim_primary_hub
 from services.aim_primary_hub import AimPrimaryHub
 
 
@@ -46,7 +46,6 @@ def fake_client(monkeypatch):
     FakeClient.instances = []
     FakeClient.fail_connect = None
     monkeypatch.setattr(aim_primary_hub, "AimLiveClient", FakeClient)
-    monkeypatch.setattr(aim_device_cache, "_cached", None)
     return FakeClient
 
 
@@ -114,7 +113,7 @@ def test_ensure_primary_closes_client_when_connect_fails(fake_client):
     hub = asyncio.run(scenario())
 
     assert fake_client.instances[0].closed
-    assert hub._client is None
+    assert hub.primary_connected is False
 
 
 # ── list / live / download exclusion ───────────────────────────────────────
@@ -173,7 +172,7 @@ def test_release_live_stops_streaming_but_keeps_tcp_open(fake_client):
 
     assert client.stop_streaming_calls == 1
     assert not client.closed
-    assert hub._client is client
+    assert hub.primary_connected is True
     assert hub._live_active is False
     assert not hub._lock.locked()
 
@@ -199,5 +198,5 @@ def test_release_for_download_closes_primary_tcp(fake_client):
     hub = asyncio.run(scenario())
 
     assert fake_client.instances[0].closed
-    assert hub._client is None
+    assert hub.primary_connected is False
     assert not hub._lock.locked()

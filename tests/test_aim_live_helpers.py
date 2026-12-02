@@ -34,11 +34,6 @@ from services.aim_protocol import (
 )
 
 
-@pytest.fixture(autouse=True)
-def _no_cached_device(monkeypatch):
-    monkeypatch.setattr(aim_device_cache, "_cached", None)
-
-
 # ── user_visible_error ─────────────────────────────────────────────────────
 
 

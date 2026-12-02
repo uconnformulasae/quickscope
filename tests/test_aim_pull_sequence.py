@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from conftest import FakeKeepalive, FakePullHub
 from main import app
-from services import aim_pull_log, session_store
+from services import session_store
 
 client = TestClient(app)
 
@@ -35,9 +35,7 @@ def pull_env(tmp_path, monkeypatch, fake_keepalive):
 
     hub = FakePullHub([{"filename": "a_0242.xrz", "size": 500, "date": "", "hour": ""}])
     monkeypatch.setattr("routes.sessions.get_aim_primary_hub", lambda: hub)
-    aim_pull_log.clear()
-    yield hub
-    aim_pull_log.clear()
+    return hub
 
 
 def _record_legacy_downloads(monkeypatch, hub, *, fail: bool = False):

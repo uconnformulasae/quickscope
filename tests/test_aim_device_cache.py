@@ -1,15 +1,10 @@
 """Tests for shared AiM device cache (live + session pull)."""
 
 from services.aim_device_cache import (
-    clear_cache_for_tests,
     get_cached,
     record_from_parsed,
     record_tcp_device,
 )
-
-
-def setup_function() -> None:
-    clear_cache_for_tests()
 
 
 def test_fresh_cache_returned() -> None:

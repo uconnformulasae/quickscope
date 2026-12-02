@@ -26,11 +26,6 @@ from services.aim_connector import (
 from services.aim_protocol import decode_frame, encode_frame
 
 
-@pytest.fixture(autouse=True)
-def _no_cached_device(monkeypatch):
-    monkeypatch.setattr(aim_device_cache, "_cached", None)
-
-
 class ScriptedSocket:
     """recv() returns scripted chunks; an exception instance in the script is raised."""
 

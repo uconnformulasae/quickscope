@@ -29,7 +29,6 @@ from services.aim_protocol import (
 @pytest.fixture(autouse=True)
 def _fast_and_offline(monkeypatch, fake_keepalive):
     """No UDP, a cached device identity, and protocol timers shrunk for tests."""
-    monkeypatch.setattr(aim_device_cache, "_cached", None)
     monkeypatch.setattr(aim_live, "SETUP_DRAIN_IDLE_S", 0.03)
     monkeypatch.setattr(aim_live, "POST_SETUP_DRAIN_IDLE_S", 0.03)
     monkeypatch.setattr(aim_live, "PUMP_PERIOD_S", 0.03)
@@ -78,7 +77,7 @@ def test_connect_runs_race_studio_handshake_order():
 
     device, client = run(scenario())
 
-    assert client._handshake_done is True
+    assert client.handshake_done is True
     assert client.identity == Identity(ip="127.0.0.1")
     # hello first, then 3x system enum + aux enum, then the one-shot setup selectors
     assert device.received[0][1:] == (b"STCP", bytes.fromhex("0000000006080000"))
@@ -168,13 +167,14 @@ def test_connect_continues_without_keepalive_when_udp_unavailable():
     async def scenario():
         async with FakeAimDevice() as device:
             client = await connected_client(device)
+            snaps = await take(client, 1)
             await client.close()
-            return client
+            return client, snaps
 
-    client = run(scenario())
+    client, snaps = run(scenario())
 
-    assert client._handshake_done
-    assert client._keepalive is None
+    assert client.handshake_done
+    assert len(snaps) == 1
 
 
 def test_connect_reports_refused_tcp():
@@ -235,7 +235,7 @@ def test_connect_resyncs_past_line_noise():
 
     client = run(scenario())
 
-    assert client._handshake_done
+    assert client.handshake_done
     assert client._decode_resync_bytes > 0
 
 
@@ -264,7 +264,7 @@ def test_stream_yields_decoded_snapshots_in_order():
     assert [s.timestamp_ms for s in snaps] == [1000, 1125, 1250, 1375, 1500]
     for i, snap in enumerate(snaps):
         assert snap.channels == pytest.approx(expected_channels(i))
-    assert client._snapshots_yielded == 5
+    assert client.snapshots_yielded == 5
 
 
 def test_stream_alternates_poll_commands_and_acks_each_q():
@@ -368,7 +368,7 @@ def test_device_drop_reconnects_and_keeps_streaming():
     assert statuses[-1]["gap_ms"] >= 0
     # the reconnect redid the full handshake on the new socket
     assert device.stnc_sub_cmds(connection=2)[:4] == [STNC_SYSTEM, STNC_ENUM_AUX, STNC_SYSTEM, STNC_SYSTEM]
-    assert client._handshake_done
+    assert client.handshake_done
 
 
 def test_stalled_device_is_redialed(monkeypatch):

@@ -6,7 +6,7 @@ import asyncio
 import socket
 
 from services import aim_live
-from services.aim_device_cache import clear_cache_for_tests, get_cached
+from services.aim_device_cache import get_cached
 from services.aim_discovery import DISCOVERY_MAGIC
 from services.aim_keepalive import AimKeepalive
 from routes import sessions
@@ -45,7 +45,6 @@ async def _start_fake_device(*, reply: bool = True) -> tuple[_FakeDeviceUdp, asy
 
 def test_keepalive_sends_periodically_and_refreshes_cache() -> None:
     async def body() -> None:
-        clear_cache_for_tests()
         device, device_transport, device_port = await _start_fake_device()
         keepalive = AimKeepalive("127.0.0.1", interval_s=0.05, device_port=device_port, local_port=0)
         try:

@@ -254,11 +254,8 @@ def test_aim_list_skips_udp_discovery_when_the_device_is_already_known(monkeypat
     monkeypatch.setattr("routes.sessions.aim_connector.discover_device", lambda: probes.append(1))
     monkeypatch.setattr("routes.sessions.get_aim_primary_hub", lambda: hub)
     aim_device_cache.record_from_parsed({"ip": "10.0.0.7", "model": "EVO5"})
-    try:
-        assert client.get("/api/aim/sessions").json()["ok"] is True
-        assert client.get("/api/aim/status").json()["device"]["ip"] == "10.0.0.7"
-    finally:
-        aim_device_cache.clear_cache_for_tests()
+    assert client.get("/api/aim/sessions").json()["ok"] is True
+    assert client.get("/api/aim/status").json()["device"]["ip"] == "10.0.0.7"
 
     assert probes == [] and hub.host == "10.0.0.7"
 
@@ -302,9 +299,9 @@ def test_hub_drops_the_primary_after_a_failed_session_list():
         hub._client = dead
         with pytest.raises(ConnectionError):
             await hub.list_sessions("10.0.0.1")
-        return hub._client, dead.closed
+        return hub.primary_connected, dead.closed
 
-    assert asyncio.run(scenario()) == (None, True)
+    assert asyncio.run(scenario()) == (False, True)
 
 
 def test_reassembler_ignores_a_block_far_beyond_the_file():
@@ -321,11 +318,10 @@ def test_reassembler_ignores_a_block_far_beyond_the_file():
 
 
 def test_keepalive_ignores_replies_from_other_hosts():
-    from services.aim_device_cache import clear_cache_for_tests, get_cached
+    from services.aim_device_cache import get_cached
     from services.aim_keepalive import AimKeepalive
 
     reply = b"\xec\x00\x00\x00" + b"\x00" * 120 + b"AiM-EVO5-00740-UConn-EV" + b"\x00" * 97
-    clear_cache_for_tests()
     keepalive = AimKeepalive("10.0.0.1")
 
     keepalive._on_reply(reply, "10.0.0.66")
@@ -333,7 +329,6 @@ def test_keepalive_ignores_replies_from_other_hosts():
 
     keepalive._on_reply(reply, "10.0.0.1")
     assert get_cached().ip == "10.0.0.1" and keepalive.reply_count == 1
-    clear_cache_for_tests()
 
 
 def test_snapshot_base64_is_only_built_on_demand():

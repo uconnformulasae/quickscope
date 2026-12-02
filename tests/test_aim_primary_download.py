@@ -307,7 +307,7 @@ def test_hub_pull_closes_primary_and_reports_remaining_on_failure(tmp_path):
     assert result.remaining == ["a_0242.xrz"]
     assert isinstance(result.error, ConnectionError)
     assert client.calls[-1] == "close"
-    assert hub._client is None
+    assert hub.primary_connected is False
 
 
 def test_hub_pull_refuses_while_live_view_is_active(tmp_path):

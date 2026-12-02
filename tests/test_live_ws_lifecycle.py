@@ -18,11 +18,6 @@ from services import aim_device_cache, aim_live, settings_store
 client = TestClient(app)
 
 
-@pytest.fixture(autouse=True)
-def _no_cached_device(monkeypatch):
-    monkeypatch.setattr(aim_device_cache, "_cached", None)
-
-
 class _Snap:
     def __init__(self, i: int) -> None:
         self.timestamp_ms = i

@@ -9,38 +9,14 @@ from fastapi.testclient import TestClient
 
 from conftest import FakeKeepalive, FakePullHub
 from main import app
-from services import aim_pull_log, session_store
+from services import session_store
 from state import resolve_aim_recorded_at
 
 client = TestClient(app)
 
 
-@pytest.fixture
-def isolated_session_data(tmp_path, monkeypatch):
-    data_dir = tmp_path / "data"
-    sessions_dir = data_dir / "sessions"
-    sessions_dir.mkdir(parents=True)
-    monkeypatch.setattr(session_store, "DATA_DIR", data_dir)
-    monkeypatch.setattr(session_store, "SESSIONS_FILE", data_dir / "sessions.json")
-    monkeypatch.setattr(session_store, "SESSIONS_DIR", sessions_dir)
-    monkeypatch.setattr(
-        session_store,
-        "session_file_path",
-        lambda filename: sessions_dir / filename,
-    )
-    return sessions_dir
-
-
-@pytest.fixture(autouse=True)
-def _clear_aim_pull_log():
-    aim_pull_log.clear()
-    yield
-    aim_pull_log.clear()
-
-
 def _setup_pull_mocks(
     monkeypatch: pytest.MonkeyPatch,
-    isolated_session_data,
     *,
     device_sessions,
     list_error: Exception | None = None,
@@ -115,11 +91,9 @@ def test_resolve_aim_recorded_at_falls_back_to_xrk():
 
 def test_aim_pull_uses_device_date_over_xrk(
     monkeypatch: pytest.MonkeyPatch,
-    isolated_session_data,
 ):
     _setup_pull_mocks(
         monkeypatch,
-        isolated_session_data,
         device_sessions=[
             {
                 "filename": "a_0116.xrz",
@@ -143,11 +117,9 @@ def test_aim_pull_uses_device_date_over_xrk(
 
 def test_aim_pull_falls_back_to_xrk_when_device_list_unavailable(
     monkeypatch: pytest.MonkeyPatch,
-    isolated_session_data,
 ):
     _setup_pull_mocks(
         monkeypatch,
-        isolated_session_data,
         device_sessions=[],
         list_error=ConnectionError("device offline"),
     )
@@ -162,9 +134,8 @@ def test_aim_pull_falls_back_to_xrk_when_device_list_unavailable(
 
 def test_load_session_uses_stored_recorded_at_for_aim_device(
     monkeypatch: pytest.MonkeyPatch,
-    isolated_session_data,
 ):
-    xrk_path = isolated_session_data / "a_0116.xrz"
+    xrk_path = session_store.session_file_path("a_0116.xrz")
     xrk_path.write_bytes(b"x" * 500)
 
     entry = session_store.add_session(
