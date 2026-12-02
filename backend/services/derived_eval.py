@@ -39,7 +39,6 @@ _SAFE_BUILTINS = {
     "map": map, "filter": filter, "list": list, "dict": dict, "tuple": tuple,
     "float": float, "int": int, "bool": bool, "str": str, "sorted": sorted,
     "reversed": reversed, "isinstance": isinstance,
-    "True": True, "False": False, "None": None,
     "print": lambda *a, **kw: None,
 }
 
