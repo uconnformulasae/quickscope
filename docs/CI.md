@@ -13,8 +13,10 @@ QuickScope uses **GitHub-hosted runners** for all CI.
 
 | Job | Runner | What it proves |
 |-----|--------|----------------|
-| `test / ubuntu` | `ubuntu-latest` | `pytest -m "not dll"`, `npm audit`, TypeScript (`npm run check`), Vitest |
-| `test / windows` | `windows-latest` | `pytest -m dll` (MatLabXRK DLL + fixtures) |
+| `backend` | `ubuntu-latest` | `pytest -m "not dll"` |
+| `windows` | `windows-latest` | MatLabXRK DLL regression, plus the Windows-only tests in `test_entry.py` and `test_parse_fallback.py` |
+| `frontend` | `ubuntu-latest` | TypeScript (`npm run check`), Vitest, Vite build |
+| `audit` | `ubuntu-latest` | `npm audit --audit-level=high` |
 | `docker` | `ubuntu-latest` | `docker compose build` + backend `/docs` healthcheck |
 
 Desktop installers are **not** built on PRs. Use `workflow_dispatch` input `skip_docker` to debug faster.
@@ -32,7 +34,7 @@ DLL and libxrk tests need a real `.xrk` in `tests/fixtures/`. The canonical pair
 - `tests/fixtures/endurance_CT16-EV_Standardized_a_5816.xrk`
 - `tests/fixtures/endurance_CT16-EV_Standardized_a_5816_rs.csv`
 
-**Docker note:** Production Linux deployments use libxrk via `docker compose` (see the `docker` CI job). The AiM DLL runs only on Windows (desktop + `test / windows`).
+**Docker note:** Production Linux deployments use libxrk via `docker compose` (see the `docker` CI job). The AiM DLL runs only on Windows (dev machines and the `windows` job).
 
 The Windows job fetches the MatLabXRK DLL from [laz-/xrk](https://github.com/laz-/xrk) at a pinned commit.
 
