@@ -15,8 +15,7 @@ import logging
 import time
 from typing import Optional
 
-from services.aim_device_cache import record_from_parsed
-from services.aim_discovery import DISCOVERY_MAGIC, DISCOVERY_PORT, parse_discovery_text
+from services.aim_discovery import DISCOVERY_MAGIC, DISCOVERY_PORT, remember_device
 
 logger = logging.getLogger(__name__)
 
@@ -133,4 +132,4 @@ class AimKeepalive:
             return
         self.reply_count += 1
         self._last_reply_monotonic = time.monotonic()
-        record_from_parsed(parse_discovery_text(ip, data))
+        remember_device(ip, data)

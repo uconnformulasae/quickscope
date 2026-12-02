@@ -23,10 +23,8 @@ from pathlib import Path
 from typing import Protocol
 
 from services.aim_discovery import (
-    DATA_PORT,
     candidate_device_ips,
     configured_device_port,
-    parse_discovery_text,
     probe_device_ips,
     remember_device,
 )
@@ -41,7 +39,6 @@ from services.aim_live import (
     encode_frame,
     resync_offset,
 )
-from services.settings_store import load as load_settings
 
 logger = logging.getLogger(__name__)
 
@@ -75,29 +72,13 @@ _PROGRESS_IDLE_S = 30.0
 _MAX_FILE_BYTES = 1 << 30
 
 
-def _get_data_port() -> int:
-    return configured_device_port()
-
-
-def _parse_discovery_reply(ip: str, data: bytes) -> dict:
-    parsed = parse_discovery_text(ip, data)
-    return {
-        "ip": parsed["ip"],
-        "ssid": parsed["ssid"],
-        "device_name": parsed["device_name"],
-        "model": parsed.get("model", ""),
-        "serial": parsed.get("serial", ""),
-        "vehicle": parsed.get("vehicle", ""),
-    }
-
-
 def _open_device_socket(timeout: float = 10) -> tuple[socket.socket, str]:
     """Open TCP to the first reachable AiM device IP.
 
     Windows cannot reuse a socket after a failed connect() — each candidate
     gets a fresh socket (WinError 10022 otherwise).
     """
-    port = _get_data_port()
+    port = configured_device_port()
     last_exc: OSError | None = None
     for ip in candidate_device_ips():
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -129,18 +110,16 @@ def _open_device_socket(timeout: float = 10) -> tuple[socket.socket, str]:
 # ── Discovery ───────────────────────────────────────────────────────────────
 
 def discover_device() -> dict | None:
-    """Discover AiM device info via UDP broadcast.
+    """Find the logger over UDP (``probe_device_ips``) and record it as reachable.
 
-    Returns dict with ip, ssid, device_name or None if not found.
+    Returns the parsed reply (ip, ssid, device_name, model, serial, vehicle),
+    or None if nothing answered.
     """
     probed = probe_device_ips()
     if not probed:
         return None
-
-    ip, data = probed
-    info = _parse_discovery_reply(ip, data)
-    remember_device(ip, data)
-    logger.info("Discovered AiM device at %s: %s", ip, info)
+    info = remember_device(*probed)
+    logger.info("Discovered AiM device at %s: %s", info["ip"], info)
     return info
 
 
@@ -377,10 +356,6 @@ def _make_download_progress_ack(byte_count: int) -> bytes:
     return encode_frame(b"STCP", struct.pack("<I", byte_count))
 
 
-def _send_download_progress_ack(sock: socket.socket, byte_count: int) -> None:
-    sock.sendall(_make_download_progress_ack(byte_count))
-
-
 def _prompt_next_batch(
     sock: socket.socket,
     *,
@@ -404,7 +379,7 @@ def _prompt_next_batch(
     if total_file_size > 0 and extracted_size >= total_file_size:
         return acked_through, 0
     boundary = acked_through + batches * _BATCH_PAYLOAD_BYTES
-    _send_download_progress_ack(sock, boundary)
+    sock.sendall(_make_download_progress_ack(boundary))
     if trace is not None:
         trace.log(
             "batch_complete_ack",
@@ -521,7 +496,7 @@ class AimFileReceiver:
         # Dead silence well past any TCP retransmit: ask the device to resume
         # from the contiguous prefix. Safe because replayed blocks are written
         # at their absolute offsets.
-        _send_download_progress_ack(self._sink, self._extracted_size)
+        self._sink.sendall(_make_download_progress_ack(self._extracted_size))
         self._acked_through = self._extracted_size
         self._resume_acks += 1
         self._micro_acks_sent += 1
@@ -745,7 +720,7 @@ def download_aim_session(
         return out_path
 
     filepath = device_file_path(filename)
-    port = _get_data_port()
+    port = configured_device_port()
     logger.info("Downloading %s via AiM device port %d ...", filepath, port)
 
     s, device_ip = _open_device_socket(timeout=30)

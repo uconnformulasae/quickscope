@@ -18,7 +18,6 @@ from services.aim_connector import (
     _extract_session_csv,
     _is_stcp_file_payload,
     _open_device_socket,
-    _parse_discovery_reply,
     _send_and_await_frame,
     discover_device,
     download_aim_session,
@@ -67,22 +66,9 @@ class ScriptedSocket:
 
 
 def test_data_port_comes_from_settings():
-    assert aim_connector._get_data_port() == 2000
+    assert aim_connector.configured_device_port() == 2000
     settings_store.update({"aim_device_port": 2001})
-    assert aim_connector._get_data_port() == 2001
-
-
-def test_parse_discovery_reply_keeps_known_fields():
-    info = _parse_discovery_reply("10.0.0.1", b"AiM-EVO5-00740-CT16\x00")
-
-    assert info == {
-        "ip": "10.0.0.1",
-        "ssid": "AiM-EVO5-00740-CT16",
-        "device_name": "",
-        "model": "EVO5",
-        "serial": "00740",
-        "vehicle": "CT16",
-    }
+    assert aim_connector.configured_device_port() == 2001
 
 
 def test_discover_device_returns_info_and_records_cache(monkeypatch):
