@@ -81,6 +81,11 @@ describe('session endpoints', () => {
     await expect(loadSession('abc')).rejects.toThrow('Bad Gateway');
   });
 
+  it('ignores a detail that is not a message (FastAPI sends a list on 422)', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ detail: [{ loc: ['query'], msg: 'field required' }] }, { status: 422 }));
+    await expect(loadSession('abc')).rejects.toThrow(/^Load failed: 422$/);
+  });
+
   it('renames with a JSON body', async () => {
     fetchMock.mockResolvedValue(jsonResponse({ id: 'abc', filename: 'new.xrk' }));
     await renameSession('abc', 'new.xrk');

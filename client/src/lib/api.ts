@@ -22,10 +22,11 @@ export const API_BASE =
   (typeof window !== 'undefined' && window.__QUICKSCOPE_BACKEND__) ||
   `${isHttps ? 'https' : 'http'}://${typeof window !== 'undefined' ? window.location.hostname : 'localhost'}:8000`;
 
-/** The server's own explanation (`detail`) when it sent one, else `<fallback>: <status>`. */
+/** The server's own explanation (`detail`) when it sent one, else `<fallback>: <status>`.
+ *  FastAPI's validation errors put a list in `detail`, which is not a message. */
 async function detailError(res: Response, fallback: string): Promise<Error> {
   const err = await res.json().catch(() => ({ detail: res.statusText }));
-  return new Error(err.detail || `${fallback}: ${res.status}`);
+  return new Error((typeof err.detail === 'string' && err.detail) || `${fallback}: ${res.status}`);
 }
 
 // The session this window is showing. Sent with every data request so the
@@ -258,10 +259,7 @@ export async function updateSettings(settings: Partial<Settings>): Promise<Setti
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(settings),
   });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(typeof err.detail === 'string' ? err.detail : `Failed to update settings: ${res.status}`);
-  }
+  if (!res.ok) throw await detailError(res, 'Failed to update settings');
   return res.json();
 }
 
