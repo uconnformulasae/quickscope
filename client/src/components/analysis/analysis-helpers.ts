@@ -55,17 +55,23 @@ export function getPlotlyColors() {
   };
 }
 
-/** Load the bundled Plotly.js lazily (shared by Histogram and XY Plot tabs). Works offline. */
-let plotlyPromise: Promise<void> | null = null;
-export function ensurePlotly(onReady: () => void) {
-  if ((window as any).Plotly) {
-    onReady();
+/** The parts of Plotly the analysis tabs call. */
+export interface Plotly {
+  react(el: HTMLElement, data: object[], layout: object, config: object): void;
+  purge(el: HTMLElement): void;
+}
+
+let plotly: Plotly | null = null;
+let plotlyPromise: Promise<Plotly> | null = null;
+
+/** Calls `onReady` with the bundled Plotly.js, loading it on first use. Works offline. */
+export function ensurePlotly(onReady: (plotly: Plotly) => void) {
+  if (plotly) {
+    onReady(plotly);
     return;
   }
   if (!plotlyPromise) {
-    plotlyPromise = import('plotly.js-dist-min').then((mod) => {
-      (window as any).Plotly = mod.default ?? mod;
-    });
+    plotlyPromise = import('plotly.js-dist-min').then((mod) => (plotly = mod.default ?? mod) as Plotly);
     plotlyPromise.catch(() => { plotlyPromise = null; }); // allow a retry on the next call
   }
   plotlyPromise.then(onReady).catch((err) => console.error('Failed to load Plotly', err));
