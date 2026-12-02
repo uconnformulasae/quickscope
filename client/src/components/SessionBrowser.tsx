@@ -70,6 +70,9 @@ const SOURCE_CONFIG = {
   aim_device: { icon: Radio, label: 'AiM' },
 } as const;
 
+/** The rename field's starting text; submitting it unchanged renames nothing. */
+const renameDefault = (s: LocalSession) => s.aim_session_id || pathStem(s.filename);
+
 /** Rendered height of the two-item export menu plus its gap, for choosing up/down. */
 const EXPORT_MENU_HEIGHT_PX = 80;
 
@@ -252,7 +255,7 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
     e.stopPropagation();
     renameDoneRef.current = false;
     setRenamingId(session.id);
-    setRenameValue(session.aim_session_id || pathStem(session.filename));
+    setRenameValue(renameDefault(session));
     setTimeout(() => renameInputRef.current?.select(), 0);
   }, []);
 
@@ -264,7 +267,7 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
     setRenamingId(null);
     if (!id || !value) return;
     const current = sessions.find(s => s.id === id);
-    if (current && value === (current.aim_session_id || pathStem(current.filename))) return;
+    if (current && value === renameDefault(current)) return;
     try {
       await renameSession(id, value);
       await refreshSessions();
@@ -710,7 +713,7 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
                         />
                       ) : (
                         <span className="text-sm font-medium text-foreground truncate">
-                          {session.aim_session_id || session.filename}
+                          {quickscopeSessionDisplayName(session)}
                         </span>
                       )}
                     </div>
