@@ -113,8 +113,6 @@ export function TelemetryChart({
   const pinchStartRef = useRef<{ distance: number; xRange: [number, number]; centerX: number } | null>(null);
 
   // ─── Derived data ───────────────────────────────────────────────────────
-  const visibleChannels = activeChannels;
-
   // Lap compare mode: 2+ selected laps, x = lap-relative time.
   const lapWindows = useMemo(() => buildLapWindows(session.lapMarkers), [session.lapMarkers]);
   const compareLaps = useMemo(() => {
@@ -132,7 +130,7 @@ export function TelemetryChart({
   // Resolve channels: get definition + all samples for each visible channel
   const baseChannelDataMap = useMemo(() => {
     const map = new Map<number, { def: { shortName: string; units: string; color: string }; allSamples: ChannelSample[] }>();
-    for (const ac of visibleChannels) {
+    for (const ac of activeChannels) {
       const sessionChan = session.channels.get(ac.channelId);
       if (sessionChan) {
         const d = display(ac.channelId, sessionChan.shortName, sessionChan.units, session.samples.get(ac.channelId) || []);
@@ -153,7 +151,7 @@ export function TelemetryChart({
       }
     }
     return map;
-  }, [visibleChannels, session, derivedChannels, derivedSamplesMap, display]);
+  }, [activeChannels, session, derivedChannels, derivedSamplesMap, display]);
 
   // In compare mode each channel's samples become lap-relative series; the
   // first lap stands in as allSamples so cursors/min-max/delta work unchanged.
@@ -180,7 +178,7 @@ export function TelemetryChart({
   const overlayAxisLayout = useMemo(() => {
     if (chartMode !== 'overlay') return { unitAxes: new Map<string, { side: 'left' | 'right'; sideIndex: number }>(), axisCount: 0 };
     const seen: string[] = [];
-    for (const ac of visibleChannels) {
+    for (const ac of activeChannels) {
       const data = channelDataMap.get(ac.channelId);
       const units = data?.def.units || '';
       if (!seen.includes(units)) seen.push(units);
@@ -191,7 +189,7 @@ export function TelemetryChart({
       unitAxes.set(seen[i], { side: isLeft ? 'left' : 'right', sideIndex: Math.floor(i / 2) });
     }
     return { unitAxes, axisCount: seen.length };
-  }, [chartMode, visibleChannels, channelDataMap]);
+  }, [chartMode, activeChannels, channelDataMap]);
 
   const { leftMargin, rightMargin } = useMemo(() => {
     if (chartMode !== 'overlay' || overlayAxisLayout.axisCount <= 1) {
@@ -293,41 +291,21 @@ export function TelemetryChart({
   // ─── Compute strip layout ─────────────────────────────────────────────
   const computeStripLayouts = useCallback((canvasH: number): StripLayout[] => {
     const plotH = canvasH - BOTTOM_AXIS_HEIGHT * fontScale;
-    const numCh = visibleChannels.length;
-    if (numCh === 0) return [];
-
-    if (chartMode === 'overlay') {
-      // All channels share the full plot height
-      return visibleChannels.map((ac) => {
-        const data = channelDataMap.get(ac.channelId);
-        const label = data?.def.shortName || `Ch${ac.channelId}`;
-        const units = data?.def.units || '';
-        return {
-          top: 0,
-          height: plotH,
-          channelId: ac.channelId,
-          color: ac.color,
-          label: label + (units ? ` (${units})` : ''),
-          units,
-        };
-      });
-    }
-
-    const stripH = Math.max(MIN_STRIP_HEIGHT, plotH / numCh);
-    return visibleChannels.map((ac, i) => {
+    const overlay = chartMode === 'overlay';
+    const stripH = overlay ? plotH : Math.max(MIN_STRIP_HEIGHT, plotH / activeChannels.length);
+    return activeChannels.map((ac, i) => {
       const data = channelDataMap.get(ac.channelId);
-      const label = data?.def.shortName || `Ch${ac.channelId}`;
-      const units = data?.def.units || '';
+      const units = data?.def.units ?? '';
       return {
-        top: i * stripH,
+        top: overlay ? 0 : i * stripH,
         height: stripH,
         channelId: ac.channelId,
         color: ac.color,
-        label: label + (units ? ` (${units})` : ''),
+        label: (data?.def.shortName || `Ch${ac.channelId}`) + (units ? ` (${units})` : ''),
         units,
       };
     });
-  }, [visibleChannels, channelDataMap, chartMode, fontScale]);
+  }, [activeChannels, channelDataMap, chartMode, fontScale]);
 
   // ─── Time ↔ Pixel conversions ─────────────────────────────────────────
   const timeToX = useCallback((t: number, xRange: [number, number], plotW: number): number => {
@@ -393,7 +371,7 @@ export function TelemetryChart({
     }, axisY);
 
     ctx.restore();
-  }, [session, sessionDuration, channelDataMap, visibleChannels, computeStripLayouts, timeToX, leftMargin, rightMargin, chartMode, overlayAxisLayout, fontScale, compareLaps, compareSeries]);
+  }, [session, sessionDuration, channelDataMap, activeChannels, computeStripLayouts, timeToX, leftMargin, rightMargin, chartMode, overlayAxisLayout, fontScale, compareLaps, compareSeries]);
 
   // ─── On-demand drawing ─────────────────────────────────────────────────
   useEffect(() => {
@@ -407,7 +385,7 @@ export function TelemetryChart({
   }, []);
 
   // ─── Compute required canvas height for separate mode ─────────────────
-  const numVisible = visibleChannels.length;
+  const numVisible = activeChannels.length;
   const requiredCanvasHeight = useMemo(() => {
     if (chartMode === 'overlay' || numVisible === 0) return 0; // 0 = use container height
     return numVisible * MIN_STRIP_HEIGHT + BOTTOM_AXIS_HEIGHT * fontScale;
@@ -873,7 +851,7 @@ export function TelemetryChart({
     const spec: ChartExportSpec = {
       fileName,
       metadata: session.metadata,
-      channels: visibleChannels.flatMap(ac => {
+      channels: activeChannels.flatMap(ac => {
         const data = channelDataMap.get(ac.channelId);
         if (!data) return [];
         return [{
@@ -891,12 +869,12 @@ export function TelemetryChart({
       exportedAt: new Date(),
     };
     setImageExportSpec(spec);
-  }, [fileName, session, visibleChannels, channelDataMap, getEffectiveXRange, sessionDuration, chartMode, compareLaps]);
+  }, [fileName, session, activeChannels, channelDataMap, getEffectiveXRange, sessionDuration, chartMode, compareLaps]);
 
   const closeImageExport = useCallback(() => setImageExportSpec(null), []);
 
   // ─── Empty state ──────────────────────────────────────────────────────
-  if (visibleChannels.length === 0) {
+  if (activeChannels.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center h-full gap-3 text-muted-foreground">
         <svg width="48" height="48" viewBox="0 0 48 48" fill="none">
@@ -1003,7 +981,7 @@ export function TelemetryChart({
       </div>
 
       {deltaMode && (
-        <DeltaPanel store={deltaStore} channels={visibleChannels} channelDataMap={channelDataMap} onClose={closeDelta} />
+        <DeltaPanel store={deltaStore} channels={activeChannels} channelDataMap={channelDataMap} onClose={closeDelta} />
       )}
 
       {unitMenu && (() => {
