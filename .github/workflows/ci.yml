@@ -30,6 +30,8 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
 
       - name: Install Python test deps
         run: |
@@ -68,6 +70,8 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
 
       - name: MatLabXRK DLL
         shell: pwsh
