@@ -72,22 +72,20 @@ async def upload_file(
     # Logged and echoed as-is otherwise: strip control characters and bound it.
     raw_filename = clean_text(file.filename or "", max_len=255, truncate=True)
 
-    if not raw_filename or not raw_filename.lower().endswith((".xrk", ".xrz")):
+    def record(status: upload_log.UploadStatus, name: str, size: int = 0, error: str | None = None) -> None:
         upload_log.record(
-            filename=raw_filename, size=0, duration_s=time.monotonic() - started,
-            client_ip=client_ip, user_agent=user_agent,
-            status="upload_failed", error="invalid extension",
+            filename=name, size=size, duration_s=time.monotonic() - started,
+            client_ip=client_ip, user_agent=user_agent, status=status, error=error,
         )
+
+    if not raw_filename or not raw_filename.lower().endswith((".xrk", ".xrz")):
+        record("upload_failed", raw_filename, error="invalid extension")
         raise HTTPException(400, "Only .xrk/.xrz files are supported")
 
     try:
         filename = sanitize_filename(raw_filename)
     except ValueError:
-        upload_log.record(
-            filename=raw_filename, size=0, duration_s=time.monotonic() - started,
-            client_ip=client_ip, user_agent=user_agent,
-            status="upload_failed", error="invalid filename",
-        )
+        record("upload_failed", raw_filename, error="invalid filename")
         raise HTTPException(400, "Invalid filename")
 
     # A re-upload replaces the stored session. Reuse its exact filename so a
@@ -104,11 +102,7 @@ async def upload_file(
     try:
         size = await _save_upload(file, tmp_dest)
     except _UploadTooLarge:
-        upload_log.record(
-            filename=filename, size=MAX_UPLOAD_BYTES, duration_s=time.monotonic() - started,
-            client_ip=client_ip, user_agent=user_agent,
-            status="upload_failed", error="file too large",
-        )
+        record("upload_failed", filename, MAX_UPLOAD_BYTES, "file too large")
         raise HTTPException(413, f"File is larger than {MAX_UPLOAD_BYTES // (1024 * 1024)} MB")
 
     # Parse before replacing: a bad re-upload must not destroy the stored session file.
@@ -121,11 +115,7 @@ async def upload_file(
     except Exception as exc:
         tmp_dest.unlink(missing_ok=True)
         logger.exception("Failed to parse uploaded file")
-        upload_log.record(
-            filename=filename, size=size, duration_s=time.monotonic() - started,
-            client_ip=client_ip, user_agent=user_agent,
-            status="parse_failed", error=str(exc)[:200],
-        )
+        record("parse_failed", filename, size, str(exc)[:200])
         if isinstance(exc, _NotAnXrkFile):
             raise HTTPException(400, "Not a valid XRK/XRZ file")
         raise HTTPException(500, "Failed to parse file")
@@ -158,10 +148,7 @@ async def upload_file(
     except Exception:
         logger.exception("Failed to warm GPS preview cache for %s", filename)
 
-    upload_log.record(
-        filename=filename, size=size, duration_s=time.monotonic() - started,
-        client_ip=client_ip, user_agent=user_agent, status="ok",
-    )
+    record("ok", filename, size)
     logger.info(
         "upload ok: %s (%d bytes in %.2fs from %s)",
         filename, size, time.monotonic() - started, client_ip,
