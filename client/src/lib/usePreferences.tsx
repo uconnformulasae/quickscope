@@ -24,6 +24,9 @@ export interface Preferences {
   /** Channel shortName → display unit label. */
   unitOverrides: Record<string, string>;
   gpsGradient: GpsGradientPrefs;
+  /** Channel shortName that colours the GPS trail; '' for GPS speed. Kept by
+   *  name so it carries across sessions; sessions without it fall back to speed. */
+  gpsColorChannel: string;
   /** Custom channel colours per theme: theme → channel name → hex. */
   channelColors: { dark: Record<string, string>; light: Record<string, string> };
   /** The user's own plain-English names for channels: code → label. */
@@ -46,6 +49,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
     fixedMin: 0,
     fixedMax: 150,
   },
+  gpsColorChannel: '',
   channelColors: { dark: {}, light: {} },
   channelLabels: {},
 };
@@ -84,6 +88,7 @@ function sanitize(raw: Partial<Preferences> | null | undefined): Preferences {
     unitSystem,
     unitOverrides: overrides,
     gpsGradient: { ...d.gpsGradient, ...(r.gpsGradient && typeof r.gpsGradient === 'object' ? r.gpsGradient : {}) },
+    gpsColorChannel: typeof r.gpsColorChannel === 'string' ? r.gpsColorChannel : d.gpsColorChannel,
     channelColors: sanitizeChannelColors(r.channelColors),
     channelLabels: sanitizeLabels(r.channelLabels),
   };

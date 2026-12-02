@@ -3,7 +3,7 @@ import { Search, X, FlaskConical, Pencil, Trash2, RotateCcw } from 'lucide-react
 import type { XRKSession, ChannelDef } from '../lib/xrk-parser';
 import type { ActiveChannel, DerivedChannel, ChartMode } from '../lib/useXRKStore';
 import { usePreferences } from '../lib/usePreferences';
-import { convertibleUnits, resolveDisplayUnit } from '../lib/units';
+import { overrideUnitOptions, resolveDisplayUnit } from '../lib/units';
 import { effectiveChannelColor, type Theme } from '../lib/channelColors';
 import { ChannelColorPicker } from './ChannelColorPicker';
 import { Presence } from '../lib/motion';
@@ -309,7 +309,9 @@ export function ChannelSidebar({
               const derivedChan = derivedChannels.find(d => d.id === ac.channelId);
               const label = sessionChan?.shortName ?? derivedChan?.name ?? `#${ac.channelId}`;
               const rawUnit = sessionChan?.units ?? derivedChan?.units ?? '';
-              const unitOptions = convertibleUnits(rawUnit);
+              const defaultUnit = resolveDisplayUnit(label, rawUnit, { unitSystem: prefs.unitSystem, unitOverrides: {} });
+              const unitOptions = overrideUnitOptions(rawUnit, defaultUnit);
+              const override = prefs.unitOverrides[label];
               return (
                 <div
                   key={ac.channelId}
@@ -331,12 +333,12 @@ export function ChannelSidebar({
                   {unitOptions.length > 0 && (
                     <select
                       aria-label={`${label} unit`}
-                      value={prefs.unitOverrides[label] ?? ''}
+                      value={override && unitOptions.includes(override) ? override : ''}
                       onChange={e => setUnitOverride(label, e.target.value)}
                       className="mr-1 bg-transparent text-xs outline-none cursor-pointer"
                       style={{ color: ac.color }}
                     >
-                      <option value="">{resolveDisplayUnit(label, rawUnit, { unitSystem: prefs.unitSystem, unitOverrides: {} })}</option>
+                      <option value="">{defaultUnit}</option>
                       {unitOptions.map(u => <option key={u} value={u}>{u}</option>)}
                     </select>
                   )}
