@@ -60,7 +60,8 @@ export interface DrawContext {
   channelDataMap: Map<number, { def: { shortName: string; units: string; color: string }; allSamples: ChannelSample[] }>;
   chartMode: ChartMode;
   sharedYRanges: Map<string, [number, number]>;
-  timeToX: (t: number, xRange: [number, number], plotW: number) => number;
+  /** Canvas x of a time (seconds) at this frame's xRange and plot width. */
+  timeToX: (tSec: number) => number;
   overlayAxisLayout: { unitAxes: Map<string, { side: 'left' | 'right'; sideIndex: number }>; axisCount: number };
   session: XRKSession;
   smoothedYRanges: Map<string, [number, number]>;

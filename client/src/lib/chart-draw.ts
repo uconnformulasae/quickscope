@@ -32,7 +32,7 @@ function seriesOf(dc: DrawContext, samples: ChannelSample[]): ChartSeriesCacheEn
   const entry: ChartSeriesCacheEntry = {
     x0: xRange[0], x1: xRange[1], plotW, lm: dc.lm, start, end,
     ...scanSeries(
-      samples, start, end, (tSec) => dc.timeToX(tSec, xRange, plotW), plotW,
+      samples, start, end, dc.timeToX, plotW,
       xRange[0] * 1000, xRange[1] * 1000,
     ),
   };
@@ -56,11 +56,11 @@ function channelValueRange(dc: DrawContext, channelId: number, allSamples: Chann
 /** Stroke one trace (already min-max reduced). */
 function strokeTrace(dc: DrawContext, ds: ChannelSample[], valToY: (v: number) => number) {
   if (ds.length < 2) return;
-  const { ctx, xRange, plotW } = dc;
+  const { ctx } = dc;
   ctx.beginPath();
   let started = false;
   for (const s of ds) {
-    const x = dc.timeToX(s.timestamp / 1000, xRange, plotW);
+    const x = dc.timeToX(s.timestamp / 1000);
     const y = valToY(s.value);
     if (!started) { ctx.moveTo(x, y); started = true; }
     else ctx.lineTo(x, y);
@@ -175,7 +175,7 @@ export function drawStrips(dc: DrawContext): void {
 
       ctx.beginPath();
       for (const xt of xTicks) {
-        const x = Math.round(dc.timeToX(xt, xRange, plotW)) + 0.5;
+        const x = Math.round(dc.timeToX(xt)) + 0.5;
         if (x >= lm && x <= w - rm) {
           ctx.moveTo(x, strip.top);
           ctx.lineTo(x, strip.top + strip.height);
@@ -191,7 +191,7 @@ export function drawStrips(dc: DrawContext): void {
       for (const lap of session.lapMarkers) {
         const lt = lap.timestamp / 1000;
         if (lt >= xRange[0] && lt <= xRange[1]) {
-          const x = Math.round(dc.timeToX(lt, xRange, plotW)) + 0.5;
+          const x = Math.round(dc.timeToX(lt)) + 0.5;
           ctx.moveTo(x, strip.top);
           ctx.lineTo(x, strip.top + strip.height);
         }
@@ -207,7 +207,7 @@ export function drawStrips(dc: DrawContext): void {
         const shown = session.lapMarkers
           .map((lap, i) => ({ t: lap.timestamp / 1000, label: `L${i + 1}` }))
           .filter(l => l.t >= xRange[0] && l.t <= xRange[1]);
-        const xs = shown.map(l => dc.timeToX(l.t, xRange, plotW));
+        const xs = shown.map(l => dc.timeToX(l.t));
         const keep = thinLabels(xs, shown.map(l => ctx.measureText(l.label).width), 4);
         shown.forEach((l, i) => { if (keep[i]) ctx.fillText(l.label, xs[i], strip.top + 10 * dc.fontScale); });
       }
@@ -255,7 +255,7 @@ export function drawStrips(dc: DrawContext): void {
       ctx.beginPath();
       for (let k = series.start; k < series.end; k++) {
         const s = allSamples[k];
-        const x = dc.timeToX(s.timestamp / 1000, xRange, plotW);
+        const x = dc.timeToX(s.timestamp / 1000);
         const y = valToY(s.value);
         if (x >= lm && x <= w - rm) {
           ctx.moveTo(x + 2.5, y);
@@ -272,7 +272,7 @@ export function drawStrips(dc: DrawContext): void {
     pendingMarkers.push({
       strip, mm, valToY, units: def.units,
       trace: {
-        xs: labelTrace.map(p => dc.timeToX(p.timestamp / 1000, xRange, plotW)),
+        xs: labelTrace.map(p => dc.timeToX(p.timestamp / 1000)),
         ys: labelTrace.map(p => valToY(p.value)),
       },
     });
@@ -354,14 +354,14 @@ function drawMinMaxBoxes(
   valToY: (v: number) => number, units: string, traces: TracePoints[], placed: LabelRect[],
 ) {
   if (!mm) return;
-  const { ctx, w, lm, rm, xRange, plotW } = dc;
+  const { ctx, w, lm, rm } = dc;
   const bounds = { left: lm, right: w - rm, top: strip.top + 2, bottom: strip.top + strip.height - 2 };
   const textColor = contrastText(strip.color);
   const fontPx = Math.round(11 * dc.fontScale);
   const boxH = fontPx + 6;
   ctx.font = `bold ${fontPx}px ${MONO_FONT}`;
   const draw = (s: typeof mm.max, isMax: boolean) => {
-    const x = dc.timeToX(s.timestamp / 1000, xRange, plotW);
+    const x = dc.timeToX(s.timestamp / 1000);
     const y = valToY(s.value);
     ctx.fillStyle = strip.color;
     ctx.beginPath();
@@ -550,7 +550,7 @@ export function drawOverlayLegend(dc: DrawContext): void {
 
 /** Draw the bottom X-axis with ticks and labels */
 export function drawXAxis(dc: DrawContext): number {
-  const { ctx, w, h, lm, rm, plotW, xRange, xTicks, strips } = dc;
+  const { ctx, w, h, lm, rm, xTicks, strips } = dc;
 
   const axisY = strips.length > 0
     ? strips[strips.length - 1].top + strips[strips.length - 1].height
@@ -568,7 +568,7 @@ export function drawXAxis(dc: DrawContext): number {
   ctx.textAlign = 'center';
   const tickStep = xTicks.length >= 2 ? xTicks[1] - xTicks[0] : undefined;
   for (const xt of xTicks) {
-    const x = dc.timeToX(xt, xRange, plotW);
+    const x = dc.timeToX(xt);
     if (x >= lm && x <= w - rm) {
       ctx.beginPath();
       ctx.moveTo(Math.round(x) + 0.5, axisY);

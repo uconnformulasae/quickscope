@@ -19,8 +19,8 @@ interface CursorState {
 function drawCursorLine(
   dc: DrawContext, t: number, color: string, axisY: number, showTimestamp = false,
 ) {
-  const { ctx, w, lm, rm, xRange, plotW } = dc;
-  const x = Math.round(dc.timeToX(t, xRange, plotW)) + 0.5;
+  const { ctx, w, lm, rm } = dc;
+  const x = Math.round(dc.timeToX(t)) + 0.5;
   if (x < lm || x > w - rm) return;
   ctx.strokeStyle = color;
   ctx.lineWidth = 1;
@@ -78,7 +78,7 @@ function stripValToY(strip: StripLayout, yRange: [number, number], v: number): n
 
 /** Draw cursor value readout pills for a given cursor time */
 function drawCursorPills(dc: DrawContext, cursorT: number) {
-  const { ctx, w, rm, xRange, plotW, strips, channelDataMap, chartMode } = dc;
+  const { ctx, w, rm, strips, channelDataMap, chartMode } = dc;
   let pillIndex = 0;
   for (const strip of strips) {
     const data = channelDataMap.get(strip.channelId);
@@ -91,7 +91,7 @@ function drawCursorPills(dc: DrawContext, cursorT: number) {
     // Interpolate for dot position so it sits on the drawn line
     const lineVal = interpolateValue(data.allSamples, cursorT * 1000) ?? snap.value;
     const yRange = getStripYRange(dc, strip, data.def);
-    const dotX = dc.timeToX(cursorT, xRange, plotW);
+    const dotX = dc.timeToX(cursorT);
     const dotY = stripValToY(strip, yRange, lineVal);
 
     // Dot on trace
@@ -135,7 +135,7 @@ function drawCursorPills(dc: DrawContext, cursorT: number) {
 
 /** Draw hover crosshair with hollow dots */
 function drawHoverCrosshair(dc: DrawContext, cursor: CursorState, axisY: number, showPills = true) {
-  const { ctx, xRange, plotW, strips, channelDataMap, chartMode } = dc;
+  const { ctx, xRange, strips, channelDataMap, chartMode } = dc;
   const hoverT = cursor.hoverT;
   if (hoverT === null) return;
 
@@ -156,7 +156,7 @@ function drawHoverCrosshair(dc: DrawContext, cursor: CursorState, axisY: number,
 
       const lineVal = interpolateValue(data.allSamples, hoverT * 1000) ?? snap.value;
       const yRange = getStripYRange(dc, strip, data.def);
-      const dotX = dc.timeToX(hoverT, xRange, plotW);
+      const dotX = dc.timeToX(hoverT);
       const dotY = stripValToY(strip, yRange, lineVal);
 
       ctx.strokeStyle = strip.color;
@@ -228,12 +228,12 @@ export function computeDelta(
 
 /** Draw all cursor overlays: delta shading, cursor lines, value pills, hover. */
 export function drawCursors(dc: DrawContext, cursor: CursorState, axisY: number): void {
-  const { ctx, lm, rm, w, xRange, plotW } = dc;
+  const { ctx, lm, rm, w } = dc;
 
   // Delta region fill
   if (cursor.cursorA !== null && cursor.cursorB !== null) {
-    const xA = dc.timeToX(cursor.cursorA, xRange, plotW);
-    const xB = dc.timeToX(cursor.cursorB, xRange, plotW);
+    const xA = dc.timeToX(cursor.cursorA);
+    const xB = dc.timeToX(cursor.cursorB);
     const left = Math.max(lm, Math.min(xA, xB));
     const right = Math.min(w - rm, Math.max(xA, xB));
     // Both cursors off the same side of the plot: nothing visible to shade

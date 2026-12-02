@@ -361,7 +361,7 @@ export function TelemetryChart({
     const dc: DrawContext = {
       ctx, w, h, lm, rm, plotW, xRange, xTicks, strips,
       channelDataMap, chartMode, sharedYRanges,
-      timeToX, overlayAxisLayout, session,
+      timeToX: t => timeToX(t, xRange, plotW), overlayAxisLayout, session,
       smoothedYRanges: smoothedYRanges.current,
       needsDrawRef,
       colors,
