@@ -8,13 +8,7 @@ surfaced to users as "AiM connect failed: I/O operation on closed file".
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "backend"))
-
-from services.aim_live_trace import AimLiveTrace  # noqa: E402
+from services.aim_live_trace import AimLiveTrace
 
 
 def test_trace_log_after_close_does_not_raise(tmp_path, monkeypatch):

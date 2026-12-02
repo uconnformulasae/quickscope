@@ -2,19 +2,15 @@
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "backend"))
-sys.path.insert(0, str(ROOT / "docs" / "protocol" / "captures"))
+from parse_aim_stream import load_stream, parse_frames
+from services.aim_live_layout import decode_live_channels, parse_channel_layout
 
-from parse_aim_stream import load_stream, parse_frames  # noqa: E402
-from services.aim_live_layout import decode_live_channels, parse_channel_layout  # noqa: E402
-
-FIXTURE = ROOT / "docs" / "protocol" / "captures" / "fixtures" / "live_2026_follow_raw.txt"
-FIXTURE_707B = ROOT / "docs" / "protocol" / "captures" / "fixtures" / "live_707b_evo5_follow_raw.txt"
-FIXTURE_IC = ROOT / "docs" / "protocol" / "captures" / "fixtures" / "live_ic_494b_follow_raw.txt"
+FIXTURES = Path(__file__).resolve().parents[1] / "docs" / "protocol" / "captures" / "fixtures"
+FIXTURE = FIXTURES / "live_2026_follow_raw.txt"
+FIXTURE_707B = FIXTURES / "live_707b_evo5_follow_raw.txt"
+FIXTURE_IC = FIXTURES / "live_ic_494b_follow_raw.txt"
 
 
 def _layout_and_live(fixture: Path, live_len: int) -> tuple[list, bytes]:

@@ -10,25 +10,15 @@ from __future__ import annotations
 
 import base64
 import struct
-import sys
 from pathlib import Path
 
-
-ROOT = Path(__file__).resolve().parents[1]
-BACKEND = ROOT / "backend"
-CAPTURES = ROOT / "docs" / "protocol" / "captures"
-SCRIPTS = ROOT / "scripts"
-sys.path.insert(0, str(BACKEND))
-sys.path.insert(0, str(CAPTURES))
-sys.path.insert(0, str(SCRIPTS))
-
-from services.aim_live import (  # noqa: E402
+from services.aim_live import (
     LIVE_FRAME_SIZE_113CH,
     _is_live_snapshot_payload,
     _stcp_date_followup,
     parse_live_snapshot,
 )
-from services.aim_protocol import (  # noqa: E402
+from services.aim_protocol import (
     STNC_ENUM_AUX,
     STNC_LIVE_POLL_A,
     STNC_LIVE_POLL_B,
@@ -38,9 +28,10 @@ from services.aim_protocol import (  # noqa: E402
     encode_frame,
     stnc_payload,
 )
-from compare_live_pcaps import analyze_poll_micro_cycles  # noqa: E402
-from parse_aim_stream import load_stream, parse_frames  # noqa: E402
+from compare_live_pcaps import analyze_poll_micro_cycles
+from parse_aim_stream import load_stream, parse_frames
 
+CAPTURES = Path(__file__).resolve().parents[1] / "docs" / "protocol" / "captures"
 FIXTURE_LIVE = CAPTURES / "fixtures" / "live_2026_follow_raw.txt"
 FIXTURE_PEDAL = CAPTURES / "fixtures" / "live_pedal_2026_follow_raw.txt"
 # Layout + first live frames cut from full captures by scripts/trim_live_capture.py.

@@ -10,21 +10,15 @@ from __future__ import annotations
 
 import asyncio
 import struct
-import sys
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "backend"))
-sys.path.insert(0, str(ROOT / "scripts"))
-
-from services.aim_live import PUMP_PERIOD_S, AimLiveClient  # noqa: E402
-from services.aim_protocol import (  # noqa: E402
+from services.aim_live import PUMP_PERIOD_S, AimLiveClient
+from services.aim_protocol import (
     STNC_LIVE_POLL_A,
     STNC_LIVE_POLL_B,
     decode_frame,
     encode_frame,
 )
-from compare_live_pcaps import analyze_poll_micro_cycles  # noqa: E402
+from compare_live_pcaps import analyze_poll_micro_cycles
 
 
 def _stnc_sub(frame) -> int | None:

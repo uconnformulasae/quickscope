@@ -5,7 +5,6 @@ from __future__ import annotations
 import atexit
 import os
 import shutil
-import sys
 import tempfile
 from pathlib import Path
 
@@ -24,9 +23,6 @@ if "QUICKSCOPE_DATA_DIR" not in os.environ:
     _scratch_data_dir = tempfile.mkdtemp(prefix="qs-tests-")
     os.environ["QUICKSCOPE_DATA_DIR"] = _scratch_data_dir
     atexit.register(shutil.rmtree, _scratch_data_dir, ignore_errors=True)
-
-sys.path.insert(0, str(REPO_ROOT / "backend"))
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 
 def _tree_state(root: Path) -> dict[Path, tuple[int, int] | None]:
