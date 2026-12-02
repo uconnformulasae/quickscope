@@ -17,17 +17,17 @@ import { TelemetryChart } from './components/TelemetryChart';
 import { TableView } from './components/TableView';
 import { AnalysisPanel } from './components/AnalysisPanel';
 import { SessionHeader } from './components/SessionHeader';
-import { DerivedChannelDialog } from './components/DerivedChannelDialog';
 import { ExportDialog } from './components/ExportDialog';
 import { SessionInfoModal } from './components/SessionInfoModal';
 import { SessionBrowser } from './components/SessionBrowser';
-import { SettingsDialog } from './components/SettingsDialog';
 import { Presence } from './lib/motion';
 import { ResizeHandle } from './components/ResizeHandle';
 import { Upload } from 'lucide-react';
 import { formatRate } from './lib/format-bytes';
 
 const LiveView = lazy(() => import('./components/LiveView').then(m => ({ default: m.LiveView })));
+const SettingsDialog = lazy(() => import('./components/SettingsDialog').then(m => ({ default: m.SettingsDialog })));
+const DerivedChannelDialog = lazy(() => import('./components/DerivedChannelDialog').then(m => ({ default: m.DerivedChannelDialog })));
 
 type View = 'browser' | 'analysis' | 'live';
 
@@ -393,7 +393,9 @@ export default function App() {
           theme={theme}
           onToggleTheme={toggleTheme}
         />
-        <Presence show={settingsOpen}>{settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}</Presence>
+        <Presence show={settingsOpen}>
+          {settingsOpen && <Suspense fallback={null}><SettingsDialog onClose={() => setSettingsOpen(false)} /></Suspense>}
+        </Presence>
       </div>
     );
   }
@@ -590,14 +592,16 @@ export default function App() {
 
       <Presence show={!!(derivedDialogOpen && session)}>
         {derivedDialogOpen && session && (
-        <DerivedChannelDialog
-          session={session}
-          editing={editingDerived}
-          derivedChannels={state.derivedChannels}
-          onClose={handleCloseDerivedDialog}
-          onPreview={handlePreviewDerived}
-          onSubmit={handleSubmitDerived}
-        />
+          <Suspense fallback={null}>
+            <DerivedChannelDialog
+              session={session}
+              editing={editingDerived}
+              derivedChannels={state.derivedChannels}
+              onClose={handleCloseDerivedDialog}
+              onPreview={handlePreviewDerived}
+              onSubmit={handleSubmitDerived}
+            />
+          </Suspense>
         )}
       </Presence>
 
