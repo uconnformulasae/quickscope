@@ -1,11 +1,10 @@
-"""
-QuickScope — Python/libxrk backend
-Parses .xrk files using libxrk and serves channel data via FastAPI.
-Multi-session with local persistence and AiM device integration.
+"""QuickScope backend: the FastAPI app, its middleware and routers.
+
+Run by entry.py (desktop builds) or ``uvicorn main:app``.
 """
 
 import logging
-import os
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,8 +13,6 @@ from origins import ALLOWED_ORIGINS, ALLOWED_ORIGIN_REGEX, LocalOnlyMiddleware
 from routes import sessions, analysis, settings, live, live_layouts
 from services import session_store
 from services.aim_live_logging import setup_aim_live_file_logging
-
-from contextlib import asynccontextmanager
 
 logging.basicConfig(
     level=logging.INFO,
@@ -53,7 +50,6 @@ app.add_middleware(
 app.add_middleware(LocalOnlyMiddleware)
 
 
-
 @app.get("/api/health")
 def health() -> dict:
     """Identifies this server. The desktop shell waits for exactly this answer,
@@ -66,11 +62,3 @@ app.include_router(analysis.router)
 app.include_router(settings.router)
 app.include_router(live.router)
 app.include_router(live_layouts.router)
-
-
-if __name__ == "__main__":
-    import uvicorn
-
-    host = os.environ.get("QUICKSCOPE_HOST", "127.0.0.1")
-    port = int(os.environ.get("QUICKSCOPE_PORT", "8000"))
-    uvicorn.run(app, host=host, port=port)
