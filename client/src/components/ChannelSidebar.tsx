@@ -2,10 +2,10 @@ import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { Search, X, FlaskConical, Pencil, Trash2, RotateCcw } from 'lucide-react';
 import type { XRKSession, ChannelDef } from '../lib/xrk-parser';
 import type { ActiveChannel, DerivedChannel, ChartMode } from '../lib/useXRKStore';
-import { usePreferences } from '../lib/usePreferences';
-import { convertibleUnits, resolveDisplayUnit } from '../lib/units';
+import { usePreferences, type UnitSystem } from '../lib/usePreferences';
 import { effectiveChannelColor, type Theme } from '../lib/channelColors';
 import { ChannelColorPicker } from './ChannelColorPicker';
+import { ChannelUnitSelect } from './ChannelUnitSelect';
 import { Presence } from '../lib/motion';
 
 /** Length of the Reset exit choreography (see .qs-resetting in index.css). */
@@ -246,6 +246,9 @@ export function ChannelSidebar({
                     color={colorOf(dc.name, dc.color)}
                     isActive={isActive}
                     sampleCount={sampleCount}
+                    unitSystem={prefs.unitSystem}
+                    unitOverrides={prefs.unitOverrides}
+                    onUnitPick={unit => setUnitOverride(dc.name, unit)}
                     onToggle={() => onToggleChannel(dc.id, dc.color)}
                     onColor={() => setColorFor(colorFor === dc.name ? null : dc.name)}
                     onEdit={() => onEditDerived(dc)}
@@ -267,6 +270,9 @@ export function ChannelSidebar({
                 chan={chan}
                 color={colorOf(chan.shortName, chan.color)}
                 isActive={isActive}
+                unitSystem={prefs.unitSystem}
+                unitOverrides={prefs.unitOverrides}
+                onUnitPick={unit => setUnitOverride(chan.shortName, unit)}
                 onToggle={() => onToggleChannel(chan.index, chan.color)}
                 onColor={() => setColorFor(colorFor === chan.shortName ? null : chan.shortName)}
               />
@@ -309,7 +315,6 @@ export function ChannelSidebar({
               const derivedChan = derivedChannels.find(d => d.id === ac.channelId);
               const label = sessionChan?.shortName ?? derivedChan?.name ?? `#${ac.channelId}`;
               const rawUnit = sessionChan?.units ?? derivedChan?.units ?? '';
-              const unitOptions = convertibleUnits(rawUnit);
               return (
                 <div
                   key={ac.channelId}
@@ -328,18 +333,17 @@ export function ChannelSidebar({
                     {label}
                     <X className="w-2.5 h-2.5" />
                   </button>
-                  {unitOptions.length > 0 && (
-                    <select
-                      aria-label={`${label} unit`}
-                      value={prefs.unitOverrides[label] ?? ''}
-                      onChange={e => setUnitOverride(label, e.target.value)}
-                      className="mr-1 bg-transparent text-xs outline-none cursor-pointer"
-                      style={{ color: ac.color }}
-                    >
-                      <option value="">{resolveDisplayUnit(label, rawUnit, { unitSystem: prefs.unitSystem, unitOverrides: {} })}</option>
-                      {unitOptions.map(u => <option key={u} value={u}>{u}</option>)}
-                    </select>
-                  )}
+                  <ChannelUnitSelect
+                    shortName={label}
+                    rawUnit={rawUnit}
+                    unitSystem={prefs.unitSystem}
+                    unitOverrides={prefs.unitOverrides}
+                    onPick={unit => setUnitOverride(label, unit)}
+                    selectClassName="mr-1 bg-transparent border-0 hover:border-0 focus:ring-0"
+                    selectStyle={{ color: ac.color }}
+                    labelClassName="mr-1 text-xs"
+                    showStaticLabel={false}
+                  />
                 </div>
               );
             })}
@@ -359,6 +363,9 @@ interface ChannelRowProps {
   /** Colour for the current theme (custom or default). */
   color: string;
   isActive: boolean;
+  unitSystem: UnitSystem;
+  unitOverrides: Record<string, string>;
+  onUnitPick: (unit: string) => void;
   onToggle: () => void;
   onColor: () => void;
 }
@@ -380,7 +387,7 @@ function ColorSwatch({ name, color, isActive, onClick }: { name: string; color: 
   );
 }
 
-function ChannelRow({ chan, color, isActive, onToggle, onColor }: ChannelRowProps) {
+function ChannelRow({ chan, color, isActive, unitSystem, unitOverrides, onUnitPick, onToggle, onColor }: ChannelRowProps) {
   // fileSampleCount comes from the backend's channel list, so it is known even
   // for channels whose samples haven't been lazy-loaded yet.
   const displayCount = chan.fileSampleCount ?? 0;
@@ -407,9 +414,13 @@ function ChannelRow({ chan, color, isActive, onToggle, onColor }: ChannelRowProp
             <span className={`text-xs font-medium truncate ${isActive ? 'text-foreground' : 'text-muted-foreground'}`}>
               {chan.shortName}
             </span>
-            {chan.units && (
-              <span className="text-xs text-muted-foreground flex-shrink-0">{chan.units}</span>
-            )}
+            <ChannelUnitSelect
+              shortName={chan.shortName}
+              rawUnit={chan.units}
+              unitSystem={unitSystem}
+              unitOverrides={unitOverrides}
+              onPick={onUnitPick}
+            />
           </div>
           {chan.longName && chan.longName !== chan.shortName && (
             <p className="text-xs text-muted-foreground truncate leading-tight">{chan.longName}</p>
@@ -446,12 +457,15 @@ interface DerivedChannelRowProps {
   onColor: () => void;
   isActive: boolean;
   sampleCount: number;
+  unitSystem: UnitSystem;
+  unitOverrides: Record<string, string>;
+  onUnitPick: (unit: string) => void;
   onToggle: () => void;
   onEdit: () => void;
   onRemove: () => void;
 }
 
-function DerivedChannelRow({ dc, color, isActive, sampleCount, onToggle, onColor, onEdit, onRemove }: DerivedChannelRowProps) {
+function DerivedChannelRow({ dc, color, isActive, sampleCount, unitSystem, unitOverrides, onUnitPick, onToggle, onColor, onEdit, onRemove }: DerivedChannelRowProps) {
   return (
     <div
       className={`
@@ -472,9 +486,13 @@ function DerivedChannelRow({ dc, color, isActive, sampleCount, onToggle, onColor
             <span className={`text-xs font-medium truncate ${isActive ? 'text-foreground' : 'text-muted-foreground'}`}>
               {dc.name}
             </span>
-            {dc.units && (
-              <span className="text-xs text-muted-foreground flex-shrink-0">{dc.units}</span>
-            )}
+            <ChannelUnitSelect
+              shortName={dc.name}
+              rawUnit={dc.units}
+              unitSystem={unitSystem}
+              unitOverrides={unitOverrides}
+              onPick={onUnitPick}
+            />
           </div>
           <p className="text-xs text-muted-foreground leading-tight">
             {sampleCount > 0 ? formatSampleCount(sampleCount) : 'No data'}

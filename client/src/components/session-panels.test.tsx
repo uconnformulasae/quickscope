@@ -217,6 +217,60 @@ describe('ChannelSidebar', () => {
     expect(handlers.onToggleChannel).toHaveBeenCalledWith(2, '#ff0000');
   });
 
+  it('shows a unit dropdown on a channel row when other units exist', () => {
+    renderSidebar({
+      session: makeSession({ channels: new Map([[1, makeChannel(1, 'RBrakePressure', { units: 'bar', longName: 'Rear brake' })]]) }),
+    });
+
+    const select = within(screen.getByTestId('channel-row-1')).getByLabelText<HTMLSelectElement>('RBrakePressure unit');
+    const options = [...select.options].map(o => o.textContent);
+    expect(new Set(options).size).toBe(options.length);
+    expect(options).toEqual(expect.arrayContaining(['psi', 'kPa']));
+  });
+
+  it('does not toggle the channel when changing its unit in the list', () => {
+    localStorage.clear();
+    const onToggleChannel = vi.fn();
+    render(
+      <PreferencesProvider>
+        <ChannelSidebar
+          session={makeSession({ channels: new Map([[1, makeChannel(1, 'RBrakePressure', { units: 'bar' })]]) })}
+          activeChannels={[]}
+          derivedChannels={[]}
+          derivedSamplesMap={new Map()}
+          onToggleChannel={onToggleChannel}
+          onRemoveDerived={vi.fn()}
+          onEditDerived={vi.fn()}
+          onCreateDerived={vi.fn()}
+          onSearchChange={vi.fn()}
+          onShowOnlyWithDataChange={vi.fn()}
+          onChartModeChange={vi.fn()}
+          search=""
+          showOnlyWithData={false}
+          chartMode="separate"
+        />
+      </PreferencesProvider>,
+    );
+    const select = within(screen.getByTestId('channel-row-1')).getByLabelText('RBrakePressure unit');
+    fireEvent.change(select, { target: { value: 'psi' } });
+    expect(onToggleChannel).not.toHaveBeenCalled();
+    expect(JSON.parse(localStorage.getItem('quickscope-preferences')!).unitOverrides).toEqual({ RBrakePressure: 'psi' });
+  });
+
+  it('lists each unit once in an active chip\'s unit picker', () => {
+    renderSidebar({
+      session: makeSession({ channels: new Map([[1, makeChannel(1, 'RBrakePressure', { units: 'bar' })]]) }),
+      activeChannels: [{ channelId: 1, color: '#f00' }],
+    });
+
+    const select = within(screen.getByTestId('active-channels-footer')).getByLabelText<HTMLSelectElement>('RBrakePressure unit');
+    const options = [...select.options].map(o => o.textContent);
+
+    expect(options[0]).toBe('bar');
+    expect(new Set(options).size).toBe(options.length);
+    expect(options).toEqual(expect.arrayContaining(['psi', 'kPa']));
+  });
+
   it('filters by search across short and long names', () => {
     renderSidebar({ search: 'engine' });
     expect(screen.getByText('1 channels')).toBeTruthy();
