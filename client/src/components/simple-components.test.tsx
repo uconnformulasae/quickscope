@@ -276,6 +276,16 @@ describe('SessionHeader', () => {
     expect(handlers.onFileSelected).toHaveBeenCalledWith(file);
   });
 
+  it('passes every picked file, in order', () => {
+    const { handlers } = renderHeader();
+    const first = new File(['a'], 'a.xrk');
+    const second = new File(['b'], 'b.xrz');
+    const input = screen.getByTestId('input-file-hidden') as HTMLInputElement;
+    expect(input.multiple).toBe(true);
+    fireEvent.change(input, { target: { files: [first, second] } });
+    expect(handlers.onFileSelected.mock.calls.map((call) => call[0])).toEqual([first, second]);
+  });
+
   it('hides session-only controls without a session', () => {
     renderHeader({ session: null, fileName: null });
     expect(screen.queryByText('Chart')).toBeNull();

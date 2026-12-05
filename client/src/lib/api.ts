@@ -102,6 +102,10 @@ export interface LocalSession {
   index_status?: AimIndexStatus;
   created_at: string;
   updated_at: string;
+  /** Absolute path of a video lined up with this log, when one is linked. */
+  video_path?: string | null;
+  /** videoTime = sessionTime + video_offset_s. Negative if the camera started first. */
+  video_offset_s?: number;
 }
 
 export interface AimStatus {
@@ -570,6 +574,24 @@ export async function exportSessionCSV(
 export interface SessionFileDownload {
   blob: Blob;
   filename: string;
+}
+
+/** URL the video element loads. The response accepts range requests so seeking works. */
+export function sessionVideoUrl(sessionId: string): string {
+  return `${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/video`;
+}
+
+export async function updateSessionVideo(
+  sessionId: string,
+  body: { path?: string | null; offset_s?: number },
+): Promise<LocalSession> {
+  const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/video`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw await detailError(res, 'Failed to update video');
+  return res.json();
 }
 
 export async function fetchSessionFile(sessionId: string): Promise<SessionFileDownload> {

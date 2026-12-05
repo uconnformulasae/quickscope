@@ -22,6 +22,8 @@ export interface TelemetryChartProps {
    *  `cursorTime` and lets the chart follow it without a React re-render. */
   cursorStore?: CursorStore;
   onCursorTimeChange?: (t: number | null) => void;
+  /** A placed chart cursor (click or tap), not a hover. Seeks a linked video. */
+  onCursorSeek?: (t: number) => void;
   chartMode?: ChartMode;
   /** Loaded session file name, used by Save image */
   fileName?: string | null;

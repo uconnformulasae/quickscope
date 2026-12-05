@@ -3,7 +3,8 @@ import { buildLapWindows } from './lib/lap-compare';
 import { useSessionViewPersistence } from './lib/useSessionViewPersistence';
 import { applyChannelColors } from './lib/channelColors';
 import { usePreferences } from './lib/usePreferences';
-import { uploadFile, fetchChannelData, fetchLaps, setDataSession, type SessionInfo, type AimStatus, type LocalSession } from './lib/api';
+import { uploadFile, fetchChannelData, fetchLaps, listSessions, setDataSession, updateSessionVideo, type SessionInfo, type AimStatus, type LocalSession } from './lib/api';
+import { isVideoFileName, pathForVideoFile } from './lib/video-sync';
 import { pathStem, quickscopeSessionExportBaseName, sanitizeExportFilePart } from './lib/sessionDisplayName';
 import { useAppState } from './lib/useXRKStore';
 import { useTheme } from './lib/useTheme';
@@ -21,6 +22,7 @@ import { DerivedChannelDialog } from './components/DerivedChannelDialog';
 import { ExportDialog } from './components/ExportDialog';
 import { SessionInfoModal } from './components/SessionInfoModal';
 import { SessionBrowser } from './components/SessionBrowser';
+import { SessionVideoPanel } from './components/SessionVideoPanel';
 import { SettingsDialog } from './components/SettingsDialog';
 import { LiveView } from './components/LiveView';
 import { Presence } from './lib/motion';
@@ -29,6 +31,11 @@ import { Upload } from 'lucide-react';
 import { formatRate } from './lib/format-bytes';
 
 type View = 'browser' | 'analysis' | 'live';
+
+function isAimLogFile(file: File): boolean {
+  const name = file.name.toLowerCase();
+  return name.endsWith('.xrk') || name.endsWith('.xrz');
+}
 
 export default function App() {
   const app = useAppState();
@@ -101,9 +108,47 @@ export default function App() {
   const [loadedSessionId, setLoadedSessionId] = useState<string | null>(null);
   const [loadedSessionSource, setLoadedSessionSource] = useState<LocalSession['source']>('manual_upload');
   const [loadedSessionExportBase, setLoadedSessionExportBase] = useState<string | null>(null);
+  const [videoLink, setVideoLink] = useState<{
+    path: string | null;
+    offsetSec: number;
+    objectUrl: string | null;
+  }>({ path: null, offsetSec: 0, objectUrl: null });
+  const seekVideoRef = useRef<(sessionTimeSec: number) => void>(() => {});
+  const videoRequestRef = useRef(0);
+  const [videoFile, setVideoFile] = useState<File | null>(null);
 
   // Drag over state for chart area
   const [isDragOver, setIsDragOver] = useState(false);
+
+  // The linked video is stored on the session. A blob URL is only for a browser
+  // that cannot see the real file path, and it does not survive a reload.
+  useEffect(() => {
+    const request = ++videoRequestRef.current;
+    setVideoFile(null);
+    if (!loadedSessionId) {
+      setVideoLink((prev) => {
+        if (prev.objectUrl) URL.revokeObjectURL(prev.objectUrl);
+        return { path: null, offsetSec: 0, objectUrl: null };
+      });
+      return;
+    }
+    let cancelled = false;
+    listSessions()
+      .then((sessions) => {
+        if (cancelled || videoRequestRef.current !== request) return;
+        const found = sessions.find((item) => item.id === loadedSessionId);
+        setVideoLink((prev) => {
+          if (prev.objectUrl) URL.revokeObjectURL(prev.objectUrl);
+          return {
+            path: found?.video_path ?? null,
+            offsetSec: found?.video_offset_s ?? 0,
+            objectUrl: null,
+          };
+        });
+      })
+      .catch((err) => console.error('Failed to load linked video:', err));
+    return () => { cancelled = true; };
+  }, [loadedSessionId]);
 
   /** Build XRKSession from backend SessionInfo and switch to analysis view.
    *  `generation` comes from beginSessionChange(); if another load starts
@@ -229,35 +274,74 @@ export default function App() {
     }
   }, [buildAndSetSession, setLoading, setProgress, setError, beginSessionChange, isCurrentSession]);
 
-  /** Called when user uploads a file from the analysis view header */
-  const handleFileSelected = useCallback(async (file: File) => {
-    const generation = beginSessionChange();
-    setLoading(true);
-    setProgress({ stage: 'Uploading to backend...', percent: 1 });
+  // Analysis-view loads. Several files can be picked or dropped together; each
+  // one finishes (upload and open) before the next starts, because the backend
+  // has a single active session.
+  const fileQueueRef = useRef<File[]>([]);
+  const fileDrainingRef = useRef(false);
 
+  const drainFileQueue = useCallback(async () => {
+    if (fileDrainingRef.current) return;
+    fileDrainingRef.current = true;
+    let completed = 0;
     try {
-      const info = await uploadFile(file, (p) => {
-        if (!isCurrentSession(generation)) return;
-        // Map upload bytes to 1..40% of overall progress; the rest is parsing.
-        const uploadPct = p.total > 0 ? (p.loaded / p.total) * 40 : 0;
-        const eta = p.etaSec >= 0 && p.etaSec < 600 ? `, ${p.etaSec.toFixed(0)}s left` : '';
-        setProgress({
-          stage: `Uploading ${(p.loaded / 1e6).toFixed(1)}/${(p.total / 1e6).toFixed(1)} MB at ${formatRate(p.ratePerSec)}${eta}`,
-          percent: Math.max(1, Math.min(40, uploadPct)),
-        });
-      });
-      if (!isCurrentSession(generation)) return;
-      setProgress({ stage: 'Fetching channel data...', percent: 50 });
-      setDataSession(info.sessionId ?? null);
-      setLoadedSessionId(info.sessionId ?? null);
-      setLoadedSessionSource('manual_upload');
-      setLoadedSessionExportBase(sanitizeExportFilePart(pathStem(file.name)));
-      await buildAndSetSession(info, file.name, info.sessionId ?? file.name, generation);
-    } catch (err) {
-      if (!isCurrentSession(generation)) return;
-      setError(`Failed to upload XRK file: ${err instanceof Error ? err.message : String(err)}`);
+      while (fileQueueRef.current.length > 0) {
+        const file = fileQueueRef.current.shift()!;
+        const position = completed + 1;
+        const queueLabel = () => {
+          const count = position + fileQueueRef.current.length;
+          return count > 1 ? `${file.name} (${position} of ${count}) — ` : '';
+        };
+        const generation = beginSessionChange();
+        setLoading(true);
+        setProgress({ stage: `${queueLabel()}Uploading to backend...`, percent: 1 });
+
+        try {
+          const info = await uploadFile(file, (p) => {
+            if (!isCurrentSession(generation)) return;
+            // Map upload bytes to 1..40% of overall progress; the rest is parsing.
+            const uploadPct = p.total > 0 ? (p.loaded / p.total) * 40 : 0;
+            const eta = p.etaSec >= 0 && p.etaSec < 600 ? `, ${p.etaSec.toFixed(0)}s left` : '';
+            setProgress({
+              stage: `${queueLabel()}Uploading ${(p.loaded / 1e6).toFixed(1)}/${(p.total / 1e6).toFixed(1)} MB at ${formatRate(p.ratePerSec)}${eta}`,
+              percent: Math.max(1, Math.min(40, uploadPct)),
+            });
+          });
+          if (!isCurrentSession(generation)) {
+            fileQueueRef.current = [];
+            return;
+          }
+          setProgress({ stage: `${queueLabel()}Fetching channel data...`, percent: 50 });
+          setDataSession(info.sessionId ?? null);
+          setLoadedSessionId(info.sessionId ?? null);
+          setLoadedSessionSource('manual_upload');
+          setLoadedSessionExportBase(sanitizeExportFilePart(pathStem(file.name)));
+          await buildAndSetSession(info, file.name, info.sessionId ?? file.name, generation);
+          if (!isCurrentSession(generation)) {
+            fileQueueRef.current = [];
+            return;
+          }
+          completed += 1;
+        } catch (err) {
+          if (!isCurrentSession(generation)) {
+            fileQueueRef.current = [];
+            return;
+          }
+          setError(`Failed to upload ${file.name}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+    } finally {
+      fileDrainingRef.current = false;
     }
+    if (fileQueueRef.current.length > 0) void drainFileQueue();
   }, [setLoading, setProgress, buildAndSetSession, setError, beginSessionChange, isCurrentSession]);
+
+  /** Called when user uploads a file from the analysis view header */
+  const handleFileSelected = useCallback((file: File) => {
+    if (!isAimLogFile(file)) return;
+    fileQueueRef.current.push(file);
+    void drainFileQueue();
+  }, [drainFileQueue]);
 
   const handleBackToBrowser = useCallback(() => {
     setDataSession(null);
@@ -333,6 +417,7 @@ export default function App() {
     const tSec = timestampMs / 1000;
     const durationSec = durationMs / 1000;
     setCursorTime(tSec);
+    seekVideoRef.current(tSec);
     const currentRange = state.viewRange;
     const isVisible = currentRange
       ? (timestampMs >= currentRange.startMs && timestampMs <= currentRange.endMs)
@@ -377,15 +462,72 @@ export default function App() {
     setIsDragOver(false);
   }, []);
 
+  const saveVideoOffset = useCallback((offsetSec: number) => {
+    setVideoLink((prev) => ({ ...prev, offsetSec }));
+    if (!loadedSessionId) return;
+    void updateSessionVideo(loadedSessionId, { offset_s: offsetSec }).catch((err) => {
+      setError(err instanceof Error ? err.message : 'Failed to save video offset');
+    });
+  }, [loadedSessionId, setError]);
+
+  const attachVideoFile = useCallback((file: File) => {
+    if (!isVideoFileName(file.name) || !loadedSessionId) return;
+    videoRequestRef.current += 1;
+    setVideoFile(file);
+    const diskPath = pathForVideoFile(file);
+    const offsetSec = videoLink.offsetSec;
+    if (diskPath) {
+      void updateSessionVideo(loadedSessionId, { path: diskPath, offset_s: offsetSec })
+        .then((updated) => {
+          setVideoLink((prev) => {
+            if (prev.objectUrl) URL.revokeObjectURL(prev.objectUrl);
+            return {
+              path: updated.video_path ?? diskPath,
+              offsetSec: updated.video_offset_s ?? prev.offsetSec,
+              objectUrl: null,
+            };
+          });
+        })
+        .catch((err) => {
+          setError(err instanceof Error ? err.message : 'Failed to attach video');
+        });
+      return;
+    }
+    const objectUrl = URL.createObjectURL(file);
+    void updateSessionVideo(loadedSessionId, { offset_s: offsetSec }).catch((err) => {
+      setError(err instanceof Error ? err.message : 'Failed to save video offset');
+    });
+    setVideoLink((prev) => {
+      if (prev.objectUrl) URL.revokeObjectURL(prev.objectUrl);
+      return { ...prev, objectUrl };
+    });
+  }, [loadedSessionId, videoLink.offsetSec, setError]);
+
+  const removeVideo = useCallback(() => {
+    if (!loadedSessionId) return;
+    videoRequestRef.current += 1;
+    setVideoFile(null);
+    void updateSessionVideo(loadedSessionId, { path: null, offset_s: 0 })
+      .then(() => {
+        setVideoLink((prev) => {
+          if (prev.objectUrl) URL.revokeObjectURL(prev.objectUrl);
+          return { path: null, offsetSec: 0, objectUrl: null };
+        });
+      })
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : 'Failed to remove video');
+      });
+  }, [loadedSessionId, setError]);
+
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
     setIsDragOver(false);
-    const file = e.dataTransfer.files?.[0];
-    if (file && (file.name.toLowerCase().endsWith('.xrk') || file.name.toLowerCase().endsWith('.xrz'))) {
-      handleFileSelected(file);
+    for (const file of Array.from(e.dataTransfer.files ?? [])) {
+      if (isVideoFileName(file.name)) attachVideoFile(file);
+      else handleFileSelected(file);
     }
-  }, [handleFileSelected]);
+  }, [handleFileSelected, attachVideoFile]);
 
   const { session, activeChannels: rawActiveChannels, leftSidebarOpen, rightSidebarOpen } = state;
 
@@ -503,6 +645,22 @@ export default function App() {
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
         >
+          {session && (
+            <SessionVideoPanel
+              sessionId={loadedSessionId}
+              sessionDurationSec={session.durationMs / 1000}
+              cursorStore={cursorStore}
+              videoPath={videoLink.path}
+              objectUrl={videoLink.objectUrl}
+              offsetSec={videoLink.offsetSec}
+              linkPaused={state.selectedLaps.length >= 2}
+              seekVideoRef={seekVideoRef}
+              sourceFile={videoFile}
+              onAttach={attachVideoFile}
+              onOffsetChange={saveVideoOffset}
+              onRemove={removeVideo}
+            />
+          )}
           {session ? (
             state.viewMode === 'table' ? (
               <TableView
@@ -521,6 +679,10 @@ export default function App() {
                 derivedSamplesMap={derivedSamplesMap}
                 cursorStore={cursorStore}
                 onCursorTimeChange={setCursorTime}
+                onCursorSeek={(t) => {
+                  if (state.selectedLaps.length >= 2) return;
+                  seekVideoRef.current(t);
+                }}
                 chartMode={state.chartMode}
                 fileName={state.fileName}
                 selectedLaps={state.selectedLaps}
@@ -555,7 +717,7 @@ export default function App() {
                   <div className="text-center">
                     <p className="text-sm font-medium text-foreground">No file loaded</p>
                     <p className="text-xs text-muted-foreground mt-1">
-                      Click <span className="font-medium text-foreground">Load File</span> or drop a <span className="font-mono text-xs text-primary-text/80">.xrk</span> file here
+                      Click <span className="font-medium text-foreground">Load File</span> or drop <span className="font-mono text-xs text-primary-text/80">.xrk</span> files here
                     </p>
                   </div>
                 </div>
@@ -568,7 +730,7 @@ export default function App() {
             <div className="absolute inset-0 bg-primary/10 border-2 border-dashed border-primary/50 flex items-center justify-center pointer-events-none z-10">
               <div className="bg-card/90 rounded-xl px-6 py-4 text-center">
                 <Upload className="w-6 h-6 text-primary-text mx-auto mb-2" />
-                <p className="text-sm font-medium text-foreground">Drop .xrk file to load</p>
+                <p className="text-sm font-medium text-foreground">Drop .xrk files to load</p>
               </div>
             </div>
           )}

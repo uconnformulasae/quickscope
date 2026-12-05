@@ -53,6 +53,7 @@ export function TelemetryChart({
   cursorTime,
   cursorStore,
   onCursorTimeChange,
+  onCursorSeek,
   chartMode = 'separate',
   fileName = null,
   selectedLaps,
@@ -220,7 +221,9 @@ export function TelemetryChart({
   const applyExternalCursor = useCallback((t: number | null | undefined) => {
     if (t === undefined || t === cursorXRef.current) return;
     cursorXRef.current = t;
-    if (t === null) clickedXRef.current = null;
+    // An outside move (video playhead, lap jump) becomes the cursor that
+    // stays when the mouse leaves. Hover echoes the same value and returns above.
+    clickedXRef.current = t;
     requestDraw();
   }, []);
 
@@ -703,13 +706,14 @@ export function TelemetryChart({
             cursorEmitTimer.current = null;
           }
           onCursorTimeChange?.(t);
+          onCursorSeek?.(t);
         }
         syncCursorAttrs();
         requestDraw();
       }
     }
     dragStartRef.current = null;
-  }, [getEffectiveXRange, xToTime, leftMargin, rightMargin, onCursorTimeChange, syncCursorAttrs]);
+  }, [getEffectiveXRange, xToTime, leftMargin, rightMargin, onCursorTimeChange, onCursorSeek, syncCursorAttrs]);
 
   const handleMouseLeave = useCallback(() => {
     isDraggingRef.current = false;
@@ -858,7 +862,9 @@ export function TelemetryChart({
           const xRange = getEffectiveXRange();
           const t = clamp(xToTime(endX, xRange, plotW), xRange[0], xRange[1]);
           cursorXRef.current = t;
+          clickedXRef.current = t;
           if (onCursorTimeChange) onCursorTimeChange(t);
+          onCursorSeek?.(t);
           syncCursorAttrs();
           requestDraw();
         }
@@ -877,7 +883,7 @@ export function TelemetryChart({
         xRange: [...getEffectiveXRange()] as [number, number],
       };
     }
-  }, [getEffectiveXRange, xToTime, onCursorTimeChange, leftMargin, rightMargin, syncCursorAttrs]);
+  }, [getEffectiveXRange, xToTime, onCursorTimeChange, onCursorSeek, leftMargin, rightMargin, syncCursorAttrs]);
 
   // ─── Reset zoom from toolbar ──────────────────────────────────────────
   const resetZoom = useCallback(() => {

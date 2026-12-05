@@ -1,12 +1,13 @@
 """Session management routes — CRUD, rename, AiM device integration."""
 
 import asyncio
+import math
 import time
 import weakref
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
 from services.csv_export import parse_export_query, streaming_csv_response
@@ -129,6 +130,72 @@ async def download_session_file(session_id: str):
         media_type="application/octet-stream",
         headers={"Content-Disposition": content_disposition(download_name)},
     )
+
+
+VIDEO_MEDIA_TYPES = {
+    ".mp4": "video/mp4",
+    ".m4v": "video/mp4",
+    ".mov": "video/quicktime",
+    ".webm": "video/webm",
+    ".mkv": "video/x-matroska",
+}
+
+
+class VideoLinkRequest(BaseModel):
+    path: str | None = None
+    offset_s: float | None = None
+
+
+def _checked_video_path(raw: str) -> str:
+    """Absolute path of a video file the user picked. Nothing is copied."""
+    text = raw.strip()
+    if not text:
+        raise HTTPException(400, "Video path is required")
+    path = Path(text)
+    if not path.is_absolute():
+        raise HTTPException(400, "Video path must be absolute")
+    if path.suffix.lower() not in VIDEO_MEDIA_TYPES:
+        raise HTTPException(400, "Unsupported video type")
+    if not path.is_file():
+        raise HTTPException(400, "Video file not found")
+    return str(path)
+
+
+@router.put("/sessions/{session_id}/video")
+def set_session_video(session_id: str, body: VideoLinkRequest):
+    """Remember a local video path and the manual sync offset for this log."""
+    if session_store.get_session(session_id) is None:
+        raise HTTPException(404, "Session not found")
+    provided = body.model_fields_set
+    if not provided:
+        raise HTTPException(400, "Nothing to update")
+    fields: dict = {}
+    if "path" in provided:
+        fields["video_path"] = None if body.path is None else _checked_video_path(body.path)
+    if "offset_s" in provided:
+        if body.offset_s is None or not math.isfinite(body.offset_s):
+            raise HTTPException(400, "Offset must be a finite number")
+        fields["video_offset_s"] = body.offset_s
+    updated = session_store.update_session(session_id, **fields)
+    if updated is None:
+        raise HTTPException(404, "Session not found")
+    return updated
+
+
+@router.get("/sessions/{session_id}/video")
+def get_session_video(session_id: str):
+    """Stream the linked video. Range requests let the player seek."""
+    entry = session_store.get_session(session_id)
+    if not entry:
+        raise HTTPException(404, "Session not found")
+    raw = entry.get("video_path")
+    if not raw:
+        raise HTTPException(404, "No video linked")
+    path = Path(raw)
+    media_type = VIDEO_MEDIA_TYPES.get(path.suffix.lower())
+    if media_type is None or not path.is_file():
+        raise HTTPException(404, "Video file not found")
+    return FileResponse(path, media_type=media_type)
 
 
 @router.get("/sessions/{session_id}/export")

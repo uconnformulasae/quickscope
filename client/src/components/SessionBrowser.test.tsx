@@ -331,6 +331,164 @@ describe('SessionBrowser', () => {
     );
     expect(screen.queryByText(/Uploading/)).toBeNull();
   });
+
+  it('uploads several picked files one at a time, then opens the last', async () => {
+    const sent: string[] = [];
+    class FakeXHR {
+      static last: FakeXHR;
+      upload: { onprogress: ((e: { loaded: number; total: number }) => void) | null } = { onprogress: null };
+      status = 0;
+      statusText = '';
+      responseText = '';
+      timeout = 0;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      ontimeout: (() => void) | null = null;
+      onabort: (() => void) | null = null;
+      open() {}
+      constructor() { FakeXHR.last = this; }
+      send(body?: FormData) {
+        const file = body?.get('file');
+        if (file instanceof File) sent.push(file.name);
+      }
+    }
+    vi.stubGlobal('XMLHttpRequest', FakeXHR);
+    const props = renderBrowser();
+    await screen.findByText('old.xrk');
+
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    expect(input.multiple).toBe(true);
+    fireEvent.change(input, {
+      target: {
+        files: [
+          new File(['a'], 'a.xrk'),
+          new File(['nope'], 'notes.txt'),
+          new File(['b'], 'b.xrz'),
+        ],
+      },
+    });
+
+    expect(await screen.findByText(/a\.xrk \(1 of 2\)/)).toBeTruthy();
+    expect(sent).toEqual(['a.xrk']);
+
+    routes['/api/sessions'] = () => [
+      ...sessions,
+      session({ id: 'a-id', filename: 'a.xrk' }),
+      session({ id: 'b-id', filename: 'b.xrz' }),
+    ];
+    FakeXHR.last.status = 200;
+    FakeXHR.last.responseText = JSON.stringify({ durationMs: 1, sessionId: 'a-id' });
+    FakeXHR.last.onload?.();
+
+    await waitFor(() => expect(sent).toEqual(['a.xrk', 'b.xrz']));
+    expect(screen.getByText(/b\.xrz \(2 of 2\)/)).toBeTruthy();
+    expect(props.onSessionLoaded).not.toHaveBeenCalled();
+
+    FakeXHR.last.status = 200;
+    FakeXHR.last.responseText = JSON.stringify({ durationMs: 2, sessionId: 'b-id' });
+    FakeXHR.last.onload?.();
+
+    await waitFor(() =>
+      expect(props.onSessionLoaded).toHaveBeenCalledWith(
+        { durationMs: 2, sessionId: 'b-id' },
+        'b-id',
+        'b.xrz',
+        'manual_upload',
+        'b.xrz',
+      ),
+    );
+    expect(props.onSessionLoaded).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps going after a failed file and still opens the last success', async () => {
+    const sent: string[] = [];
+    class FakeXHR {
+      static last: FakeXHR;
+      upload: { onprogress: null } = { onprogress: null };
+      status = 0;
+      statusText = '';
+      responseText = '';
+      timeout = 0;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      ontimeout: (() => void) | null = null;
+      onabort: (() => void) | null = null;
+      open() {}
+      constructor() { FakeXHR.last = this; }
+      send(body?: FormData) {
+        const file = body?.get('file');
+        if (file instanceof File) sent.push(file.name);
+      }
+    }
+    vi.stubGlobal('XMLHttpRequest', FakeXHR);
+    const props = renderBrowser();
+    await screen.findByText('old.xrk');
+
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, {
+      target: { files: [new File(['bad'], 'bad.xrk'), new File(['ok'], 'ok.xrk')] },
+    });
+    await waitFor(() => expect(sent).toEqual(['bad.xrk']));
+
+    FakeXHR.last.status = 400;
+    FakeXHR.last.responseText = JSON.stringify({ detail: 'Not a valid XRK/XRZ file' });
+    FakeXHR.last.onload?.();
+
+    expect(await screen.findByText(/bad\.xrk: Not a valid XRK\/XRZ file/)).toBeTruthy();
+    await waitFor(() => expect(sent).toEqual(['bad.xrk', 'ok.xrk']));
+
+    routes['/api/sessions'] = () => [...sessions, session({ id: 'ok-id', filename: 'ok.xrk' })];
+    FakeXHR.last.status = 200;
+    FakeXHR.last.responseText = JSON.stringify({ durationMs: 3, sessionId: 'ok-id' });
+    FakeXHR.last.onload?.();
+
+    await waitFor(() => expect(props.onSessionLoaded).toHaveBeenCalledTimes(1));
+    expect(props.onSessionLoaded.mock.calls[0][1]).toBe('ok-id');
+    expect(screen.getByText(/bad\.xrk: Not a valid XRK\/XRZ file/)).toBeTruthy();
+  });
+
+  it('appends a second pick to the queue instead of starting it in parallel', async () => {
+    const sent: string[] = [];
+    class FakeXHR {
+      static last: FakeXHR;
+      upload: { onprogress: null } = { onprogress: null };
+      status = 0;
+      statusText = '';
+      responseText = '';
+      timeout = 0;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      ontimeout: (() => void) | null = null;
+      onabort: (() => void) | null = null;
+      open() {}
+      constructor() { FakeXHR.last = this; }
+      send(body?: FormData) {
+        const file = body?.get('file');
+        if (file instanceof File) sent.push(file.name);
+      }
+    }
+    vi.stubGlobal('XMLHttpRequest', FakeXHR);
+    renderBrowser();
+    await screen.findByText('old.xrk');
+
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(['a'], 'a.xrk')] } });
+    await waitFor(() => expect(sent).toEqual(['a.xrk']));
+
+    fireEvent.change(input, { target: { files: [new File(['b'], 'b.xrk')] } });
+    expect(sent).toEqual(['a.xrk']);
+    expect(await screen.findByText(/a\.xrk \(1 of 2\)/)).toBeTruthy();
+
+    routes['/api/sessions'] = () => [
+      ...sessions,
+      session({ id: 'a-id', filename: 'a.xrk' }),
+      session({ id: 'b-id', filename: 'b.xrk' }),
+    ];
+    FakeXHR.last.status = 200;
+    FakeXHR.last.responseText = JSON.stringify({ durationMs: 1, sessionId: 'a-id' });
+    FakeXHR.last.onload?.();
+    await waitFor(() => expect(sent).toEqual(['a.xrk', 'b.xrk']));
+  });
 });
 
 describe('one load at a time', () => {

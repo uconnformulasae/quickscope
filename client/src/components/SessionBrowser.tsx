@@ -69,6 +69,11 @@ const SOURCE_CONFIG = {
   aim_device: { icon: Radio, label: 'AiM' },
 } as const;
 
+function isAimLogFile(file: File): boolean {
+  const name = file.name.toLowerCase();
+  return name.endsWith('.xrk') || name.endsWith('.xrz');
+}
+
 /** Rendered height of the two-item export menu plus its gap, for choosing up/down. */
 const EXPORT_MENU_HEIGHT_PX = 80;
 
@@ -85,6 +90,7 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
   const [renameValue, setRenameValue] = useState('');
   const [uploadProgress, setUploadProgress] = useState<{
     loaded: number; total: number; ratePerSec: number;
+    fileName: string; position: number; count: number;
   } | null>(null);
   const [uploadLog, setUploadLog] = useState<UploadLogEntry[]>([]);
   const [aimPullLog, setAimPullLog] = useState<AimPullLogEntry[]>([]);
@@ -158,6 +164,10 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
   // with another's data, so a second load waits until the first has finished
   // (including the app building the session, hence the awaits below).
   const loadBusyRef = useRef(false);
+  // Picked or dropped logs wait here and upload one at a time. A second batch
+  // joins the tail instead of being dropped or sent in parallel.
+  const uploadQueueRef = useRef<File[]>([]);
+  const uploadDrainingRef = useRef(false);
 
   const handleSessionClick = useCallback(async (session: LocalSession) => {
     if (loadBusyRef.current) return;
@@ -278,52 +288,101 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
     }
   }, [renamingId, renameValue, sessions, refreshSessions]);
 
-  const handleFileUpload = useCallback(async (file: File) => {
-    if (!file.name.toLowerCase().endsWith('.xrk') && !file.name.toLowerCase().endsWith('.xrz')) return;
-    if (loadBusyRef.current) return;
+  const drainUploadQueue = useCallback(async () => {
+    if (uploadDrainingRef.current) return;
+    uploadDrainingRef.current = true;
     loadBusyRef.current = true;
-    setLoadingId('upload');
-    setUploadProgress({ loaded: 0, total: file.size, ratePerSec: 0 });
-    setError(null);
+    const failures: string[] = [];
+    let last: {
+      info: SessionInfo;
+      sessionId: string;
+      fileName: string;
+      source: LocalSession['source'];
+      displayName: string;
+    } | null = null;
     try {
-      const info = await uploadFile(file, (p) => {
-        setUploadProgress({
-          loaded: p.loaded,
-          total: p.total,
-          ratePerSec: p.ratePerSec,
+      setError(null);
+      let completed = 0;
+      while (uploadQueueRef.current.length > 0) {
+        const file = uploadQueueRef.current.shift()!;
+        const position = completed + 1;
+        const progressFor = (loaded: number, total: number, ratePerSec: number) => ({
+          loaded,
+          total,
+          ratePerSec,
+          fileName: file.name,
+          position,
+          count: position + uploadQueueRef.current.length,
         });
-      });
-      const updated = await listSessions();
-      setSessions(updated);
-      const newest = info.sessionId
-        ? updated.find(s => s.id === info.sessionId)
-        : updated.find(s => s.filename === file.name);
-      if (newest) {
-        await onSessionLoaded(
-          info,
-          newest.id,
-          file.name,
-          newest.source,
-          quickscopeSessionDisplayName(newest),
-        );
-      } else if (info.sessionId) {
-        await onSessionLoaded(info, info.sessionId, file.name, 'manual_upload', pathStem(file.name));
+        setLoadingId('upload');
+        setUploadProgress(progressFor(0, file.size, 0));
+        try {
+          const info = await uploadFile(file, (p) => {
+            setUploadProgress(progressFor(p.loaded, p.total, p.ratePerSec));
+          });
+          completed += 1;
+          const updated = await listSessions();
+          setSessions(updated);
+          const newest = info.sessionId
+            ? updated.find(s => s.id === info.sessionId)
+            : updated.find(s => s.filename === file.name);
+          if (newest) {
+            last = {
+              info,
+              sessionId: newest.id,
+              fileName: file.name,
+              source: newest.source,
+              displayName: quickscopeSessionDisplayName(newest),
+            };
+          } else if (info.sessionId) {
+            last = {
+              info,
+              sessionId: info.sessionId,
+              fileName: file.name,
+              source: 'manual_upload',
+              displayName: pathStem(file.name),
+            };
+          }
+        } catch (err) {
+          const message = err instanceof Error ? err.message : 'Upload failed';
+          failures.push(`${file.name}: ${message}`);
+          setError(failures.join('; '));
+        }
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Upload failed');
+      // Open once, after the queue drains. Opening each file would leave this
+      // screen and abandon anything still waiting.
+      if (last) {
+        try {
+          await onSessionLoaded(last.info, last.sessionId, last.fileName, last.source, last.displayName);
+        } catch (err) {
+          failures.push(err instanceof Error ? err.message : 'Load failed');
+          setError(failures.join('; '));
+        }
+      }
     } finally {
+      uploadDrainingRef.current = false;
       loadBusyRef.current = false;
       setLoadingId(null);
       setUploadProgress(null);
     }
+    if (uploadQueueRef.current.length > 0) void drainUploadQueue();
   }, [onSessionLoaded]);
+
+  const enqueueUploads = useCallback((fileList: Iterable<File>) => {
+    const accepted = Array.from(fileList).filter(isAimLogFile);
+    if (accepted.length === 0) return;
+    uploadQueueRef.current.push(...accepted);
+    setUploadProgress((prev) => (
+      prev ? { ...prev, count: prev.position + uploadQueueRef.current.length } : prev
+    ));
+    void drainUploadQueue();
+  }, [drainUploadQueue]);
 
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
     setIsDragOver(false);
-    const file = e.dataTransfer.files?.[0];
-    if (file) handleFileUpload(file);
-  }, [handleFileUpload]);
+    if (e.dataTransfer.files?.length) enqueueUploads(e.dataTransfer.files);
+  }, [enqueueUploads]);
 
   const sortedSessions = useMemo(() => {
     const filtered = sessions.filter(s => {
@@ -400,7 +459,7 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
         <button
           onClick={() => fileInputRef.current?.click()}
           className="flex items-center gap-1.5 h-8 px-3 rounded-lg text-[13px] font-medium text-foreground/85 hover:bg-muted transition-colors"
-          title="Upload an .xrk / .xrz file"
+          title="Upload .xrk / .xrz files"
         >
           <Upload className="w-4 h-4" />
           Upload
@@ -409,10 +468,10 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
           ref={fileInputRef}
           type="file"
           accept=".xrk,.xrz,.XRK,.XRZ"
+          multiple
           className="hidden"
           onChange={e => {
-            const file = e.target.files?.[0];
-            if (file) handleFileUpload(file);
+            if (e.target.files?.length) enqueueUploads(e.target.files);
             e.target.value = '';
           }}
         />
@@ -500,7 +559,10 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
           <div className="flex items-center justify-between mb-1.5">
             <span className="text-primary-text font-medium flex items-center gap-1.5">
               <Loader2 className="w-3 h-3 animate-spin" />
-              Uploading {formatBytes(uploadProgress.loaded)} / {formatBytes(uploadProgress.total)}
+              {uploadProgress.count > 1
+                ? `Uploading ${uploadProgress.fileName} (${uploadProgress.position} of ${uploadProgress.count}) · `
+                : 'Uploading '}
+              {formatBytes(uploadProgress.loaded)} / {formatBytes(uploadProgress.total)}
             </span>
             <span className="text-muted-foreground tabular">{formatRate(uploadProgress.ratePerSec)}</span>
           </div>
@@ -657,7 +719,7 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
                 </div>
                 <p className="text-sm font-medium text-foreground/60">No sessions yet</p>
                 <p className="text-xs text-center max-w-xs">
-                  Upload a <span className="font-mono text-primary-text/80">.xrk</span> file or pull from an AiM device to get started.
+                  Upload <span className="font-mono text-primary-text/80">.xrk</span> files or pull from an AiM device to get started.
                 </p>
               </>
             ) : (
@@ -842,7 +904,7 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
         <div className="absolute inset-0 bg-primary/10 border-2 border-dashed border-primary/50 flex items-center justify-center z-10 rounded-lg">
           <div className="bg-card/90 rounded-xl px-6 py-4 text-center">
             <Upload className="w-6 h-6 text-primary-text mx-auto mb-2" />
-            <p className="text-sm font-medium text-foreground">Drop .xrk / .xrz file to upload</p>
+            <p className="text-sm font-medium text-foreground">Drop .xrk / .xrz files to upload</p>
           </div>
         </div>
       )}
