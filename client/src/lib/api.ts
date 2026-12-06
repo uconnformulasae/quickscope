@@ -102,6 +102,18 @@ export interface LocalSession {
   index_status?: AimIndexStatus;
   created_at: string;
   updated_at: string;
+  // Added for team sync; optional so older fixtures still type-check.
+  /** Hash of the file; the session's identity on the team server. */
+  sha256?: string | null;
+  /** The server revision this row last matched; null if the server has never seen it. */
+  remote_rev?: number | null;
+  /** Synced fields edited here and not yet pushed. */
+  dirty?: string[];
+  upload_requested?: boolean;
+  pending_delete?: boolean;
+  /** Derived by the backend: local_only, queued, synced, edited, on_server, missing, deleting. */
+  sync_state?: string;
+  notes?: string;
 }
 
 export interface AimStatus {
@@ -131,6 +143,8 @@ export interface Settings {
   aim_wifi_ssid: string;
   aim_device_ip: string;
   aim_device_port: number;
+  /** Team sync server address; empty means sync is off. Edited in Team sync settings. */
+  sync_server_url?: string;
 }
 
 // ─── Session Management ─────────────────────────────────────────────────────
@@ -157,6 +171,134 @@ export async function renameSession(sessionId: string, filename: string): Promis
   return res.json();
 }
 
+// ─── Team sync ──────────────────────────────────────────────────────────────
+
+export type SyncState =
+  | 'local_only' | 'queued' | 'synced' | 'edited' | 'on_server' | 'missing' | 'deleting';
+
+export type SyncPhase = 'off' | 'signed_out' | 'idle' | 'syncing' | 'offline' | 'update_required';
+
+export interface TeamUser {
+  login: string;
+  role: 'member' | 'admin';
+}
+
+export interface SyncStatus {
+  /** A team server address is set. */
+  configured: boolean;
+  signed_in: boolean;
+  user: TeamUser | null;
+  state: SyncPhase;
+  last_sync: string | null;
+  /** Sessions the user asked to upload that have not gone yet. */
+  queued_uploads: number;
+  notices: string[];
+}
+
+export interface DeviceCode {
+  device_code: string;
+  /** Typed by the person at `verification_uri`. */
+  user_code: string;
+  verification_uri: string;
+  expires_in: number;
+  interval: number;
+}
+
+export type SignInPoll =
+  | { status: 'pending'; interval: number }
+  | { status: 'signed_in'; user: TeamUser }
+  | { status: 'error'; error: string };
+
+async function postJson<T>(path: string, body: unknown, fallback: string): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) throw await detailError(res, fallback);
+  return res.json();
+}
+
+export async function getSyncStatus(): Promise<SyncStatus> {
+  const res = await fetch(`${API_BASE}/api/sync/status`);
+  if (!res.ok) throw new Error(`Failed to read sync status: ${res.status}`);
+  return res.json();
+}
+
+export function startSignIn(): Promise<DeviceCode> {
+  return postJson('/api/sync/sign-in/start', undefined, 'Could not start sign-in');
+}
+
+export function pollSignIn(deviceCode: string, interval = 5): Promise<SignInPoll> {
+  return postJson('/api/sync/sign-in/poll', { device_code: deviceCode, interval }, 'Sign-in failed');
+}
+
+export async function signOutOfTeam(): Promise<void> {
+  await postJson('/api/sync/sign-out', undefined, 'Sign-out failed');
+}
+
+export async function syncNow(): Promise<void> {
+  await postJson('/api/sync/now', undefined, 'Could not start a sync');
+}
+
+/** A session deleted for the team. `restorable` is false once the server has cleared its file. */
+export interface DeletedSession {
+  sha256: string;
+  filename: string;
+  track_name: string;
+  driver_name: string;
+  deleted_at: string;
+  restorable: boolean;
+}
+
+/** Admins only. */
+export async function listDeletedSessions(): Promise<DeletedSession[]> {
+  const res = await fetch(`${API_BASE}/api/sync/deleted`);
+  if (!res.ok) throw await detailError(res, 'Could not list deleted sessions');
+  return (await res.json()).sessions;
+}
+
+/** Admins only: bring a deleted session back for the whole team. */
+export async function restoreDeletedSession(sha256: string): Promise<void> {
+  await postJson(`/api/sync/deleted/${encodeURIComponent(sha256)}/restore`, undefined, 'Could not restore the session');
+}
+
+export async function clearSyncNotices(): Promise<void> {
+  await postJson('/api/sync/notices/clear', undefined, 'Could not clear notices');
+}
+
+/** Ask for these sessions to be uploaded. Nothing leaves the laptop unless it is asked for here. */
+export function uploadToTeam(ids: string[]): Promise<{ queued: string[]; skipped: string[] }> {
+  return postJson('/api/sync/upload', { ids }, 'Could not queue the upload');
+}
+
+/** Delete for the whole team (admins only). Nobody's local file is touched. */
+export function deleteForTeam(sessionId: string): Promise<LocalSession> {
+  return postJson(`/api/sessions/${encodeURIComponent(sessionId)}/delete-for-team`, undefined, 'Could not delete for the team');
+}
+
+/** Edit driver, track, vehicle, notes or the recorded date. Send only what changed. */
+export async function patchSessionMetadata(
+  sessionId: string,
+  changes: {
+    track_name?: string;
+    driver_name?: string;
+    vehicle_name?: string;
+    notes?: string;
+    /** Naive wall-clock ISO, or null to clear. */
+    recorded_at?: string | null;
+  },
+): Promise<LocalSession> {
+  const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/metadata`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(changes),
+  });
+  if (!res.ok) throw await detailError(res, 'Save failed');
+  return res.json();
+}
+
+/** Remove the session's file from this laptop. A session on the team server stays listed. */
 export async function deleteSession(sessionId: string): Promise<void> {
   const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
   if (!res.ok) throw new Error(`Delete failed: ${res.status}`);

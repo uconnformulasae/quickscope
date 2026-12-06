@@ -1,0 +1,275 @@
+// @vitest-environment jsdom
+import '../test/dom-setup';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { LocalSession, SyncStatus } from '../lib/api';
+
+function make(over: Partial<LocalSession>): LocalSession {
+  return {
+    id: 'x', aim_session_id: 'run', filename: 'run.xrk', local_path: '/x/run.xrk', track_name: '', driver_name: '',
+    vehicle_name: '', recorded_at: null, duration_s: 60, lap_count: 0, source: 'manual_upload',
+    created_at: '2026-10-01T00:00:00+00:00', updated_at: '2026-10-01T00:00:00+00:00',
+    sha256: 'a'.repeat(64), remote_rev: null, dirty: [], upload_requested: false, pending_delete: false, ...over,
+  };
+}
+
+const STATES: Record<string, LocalSession> = {
+  local_only: make({ id: 'local', aim_session_id: 'Local one', sync_state: 'local_only' }),
+  queued: make({ id: 'queued', aim_session_id: 'Queued one', sync_state: 'queued', upload_requested: true }),
+  synced: make({ id: 'synced', aim_session_id: 'Synced one', sync_state: 'synced', remote_rev: 3 }),
+  edited: make({ id: 'edited', aim_session_id: 'Edited one', sync_state: 'edited', remote_rev: 4, dirty: ['notes'] }),
+  on_server: make({ id: 'remote', aim_session_id: 'Remote one', sync_state: 'on_server', remote_rev: 5, local_path: null }),
+  missing: make({ id: 'missing', aim_session_id: 'Missing one', sync_state: 'missing', local_path: null }),
+  deleting: make({ id: 'deleting', aim_session_id: 'Deleting one', sync_state: 'deleting', remote_rev: 6, pending_delete: true }),
+};
+
+function status(over: Partial<SyncStatus> = {}): SyncStatus {
+  return { configured: true, signed_in: true, user: { login: 'pat', role: 'member' }, state: 'idle', last_sync: 'T1',
+    queued_uploads: 0, notices: [], ...over };
+}
+
+const api = vi.hoisted(() => ({
+  listSessions: vi.fn(),
+  loadSession: vi.fn(),
+  deleteSession: vi.fn(),
+  deleteForTeam: vi.fn(),
+  uploadToTeam: vi.fn(),
+  getSyncStatus: vi.fn(),
+  getLibraryStatus: vi.fn(),
+  renameSession: vi.fn(),
+  patchSession: vi.fn(),
+  getAimStatus: vi.fn(),
+  uploadFile: vi.fn(),
+  fetchUploadLog: vi.fn(),
+  fetchAimPullLog: vi.fn(),
+  fetchGPSPreview: vi.fn(),
+}));
+vi.mock('../lib/api', async (importOriginal) => ({ ...(await importOriginal<object>()), ...api }));
+
+import { SessionBrowser } from './SessionBrowser';
+
+let confirmSpy: ReturnType<typeof vi.spyOn>;
+
+beforeEach(() => {
+  api.listSessions.mockResolvedValue(Object.values(STATES));
+  api.getSyncStatus.mockResolvedValue(status());
+  api.getLibraryStatus.mockResolvedValue({ state: 'ready', done: 0, total: 0 });
+  api.getAimStatus.mockResolvedValue({ connected: false, device: null });
+  api.fetchUploadLog.mockResolvedValue([]);
+  api.fetchAimPullLog.mockResolvedValue([]);
+  api.fetchGPSPreview.mockResolvedValue(null);
+  api.uploadToTeam.mockResolvedValue({ queued: [], skipped: [] });
+  api.deleteSession.mockResolvedValue(undefined);
+  api.deleteForTeam.mockResolvedValue({});
+  api.loadSession.mockResolvedValue({ metadata: {}, channels: [] });
+  confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+  vi.useRealTimers();
+  confirmSpy.mockRestore();
+});
+
+function renderBrowser(onSessionLoaded = vi.fn()) {
+  render(<SessionBrowser onSessionLoaded={onSessionLoaded} onOpenSettings={() => {}} onOpenLive={() => {}} theme="dark" onToggleTheme={() => {}} />);
+  return onSessionLoaded;
+}
+
+const rowOf = async (name: string) => (await screen.findByText(name)).closest('[role="button"]') as HTMLElement;
+
+describe('SessionBrowser sync badges', () => {
+  it('shows a badge for each sync state', async () => {
+    renderBrowser();
+    const expected: Record<string, string> = {
+      'Local one': 'Local only', 'Queued one': 'Queued to upload', 'Synced one': 'Synced', 'Edited one': 'Edited',
+      'Remote one': 'On server', 'Missing one': 'Missing file', 'Deleting one': 'Deleting',
+    };
+    for (const [name, badge] of Object.entries(expected)) {
+      expect(within(await rowOf(name)).getByText(badge)).toBeTruthy();
+    }
+  });
+
+  it('shows no badges or sync controls when sync is not set up', async () => {
+    api.getSyncStatus.mockResolvedValue(status({ configured: false, signed_in: false, user: null, state: 'off' }));
+    renderBrowser();
+    await screen.findByText('Local one');
+    expect(screen.queryByText('Local only')).toBeNull();
+    expect(screen.queryByText('Upload to team')).toBeNull();
+    expect(screen.queryByLabelText(/Select /)).toBeNull();
+  });
+
+  it('shows no sync controls when the backend has no sync status at all', async () => {
+    api.getSyncStatus.mockRejectedValue(new Error('404'));
+    renderBrowser();
+    await screen.findByText('Local one');
+    expect(screen.queryByText('Upload to team')).toBeNull();
+  });
+});
+
+describe('SessionBrowser upload to team', () => {
+  it('sends the selected sessions that can be uploaded and clears the selection', async () => {
+    api.uploadToTeam.mockResolvedValue({ queued: ['local'], skipped: [] });
+    renderBrowser();
+    fireEvent.click(await screen.findByLabelText('Select Local one'));
+    fireEvent.click(screen.getByLabelText('Select Synced one'));        // already on the server: not sent
+    fireEvent.click(screen.getByText('Upload to team'));
+    await waitFor(() => expect(api.uploadToTeam).toHaveBeenCalledWith(['local']));
+    await waitFor(() => expect((screen.getByLabelText('Select Local one') as HTMLInputElement).checked).toBe(false));
+    expect(api.listSessions.mock.calls.length).toBeGreaterThan(1);       // the list refreshes
+  });
+
+  it('is disabled until something that can be uploaded is selected', async () => {
+    renderBrowser();
+    const button = (await screen.findByText('Upload to team')).closest('button') as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText('Select Synced one'));
+    expect(button.disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText('Select Local one'));
+    expect(button.disabled).toBe(false);
+  });
+
+  it('is disabled when signed out and says why', async () => {
+    api.getSyncStatus.mockResolvedValue(status({ signed_in: false, user: null, state: 'signed_out' }));
+    renderBrowser();
+    const button = (await screen.findByText('Upload to team')).closest('button') as HTMLButtonElement;
+    fireEvent.click(await screen.findByLabelText('Select Local one'));
+    expect(button.disabled).toBe(true);
+    expect(button.title).toMatch(/sign in/i);
+    expect(api.uploadToTeam).not.toHaveBeenCalled();
+  });
+
+  it('has a per-row upload button for sessions that are local only', async () => {
+    renderBrowser();
+    const row = await rowOf('Local one');
+    fireEvent.click(within(row).getByTitle('Upload to team'));
+    await waitFor(() => expect(api.uploadToTeam).toHaveBeenCalledWith(['local']));
+    expect(within(await rowOf('Synced one')).queryByTitle('Upload to team')).toBeNull();
+  });
+
+  it('shows the reason when the upload request is refused', async () => {
+    api.uploadToTeam.mockRejectedValue(new Error('Sign in to the team server first.'));
+    renderBrowser();
+    fireEvent.click(await screen.findByLabelText('Select Local one'));
+    fireEvent.click(screen.getByText('Upload to team'));
+    expect(await screen.findByText('Sign in to the team server first.')).toBeTruthy();
+  });
+
+  it('mentions sessions that were skipped', async () => {
+    api.uploadToTeam.mockResolvedValue({ queued: [], skipped: ['local'] });
+    renderBrowser();
+    fireEvent.click(await screen.findByLabelText('Select Local one'));
+    fireEvent.click(screen.getByText('Upload to team'));
+    expect(await screen.findByText(/1 session couldn't be queued/i)).toBeTruthy();
+  });
+});
+
+describe('SessionBrowser the two deletes', () => {
+  it('remove from laptop on a synced row says it stays on the server and calls the local delete', async () => {
+    renderBrowser();
+    fireEvent.click(within(await rowOf('Synced one')).getByTitle('Remove from this laptop'));
+    expect(confirmSpy).toHaveBeenCalledWith(expect.stringMatching(/stays on the team server/i));
+    await waitFor(() => expect(api.deleteSession).toHaveBeenCalledWith('synced'));
+    expect(api.deleteForTeam).not.toHaveBeenCalled();
+  });
+
+  it('delete on a local-only row keeps the old wording and is a real delete', async () => {
+    renderBrowser();
+    fireEvent.click(within(await rowOf('Local one')).getByTitle('Delete'));
+    expect(confirmSpy).toHaveBeenCalledWith('Delete this session from local storage?');
+    await waitFor(() => expect(api.deleteSession).toHaveBeenCalledWith('local'));
+  });
+
+  it('does nothing when the confirmation is cancelled', async () => {
+    confirmSpy.mockReturnValue(false);
+    renderBrowser();
+    fireEvent.click(within(await rowOf('Synced one')).getByTitle('Remove from this laptop'));
+    expect(api.deleteSession).not.toHaveBeenCalled();
+  });
+
+  it('hides delete for team from members', async () => {
+    renderBrowser();
+    await screen.findByText('Synced one');
+    expect(screen.queryByTitle('Delete for team')).toBeNull();
+  });
+
+  it('shows delete for team to admins only on sessions that are on the server', async () => {
+    api.getSyncStatus.mockResolvedValue(status({ user: { login: 'ada', role: 'admin' } }));
+    renderBrowser();
+    expect(within(await rowOf('Synced one')).getByTitle('Delete for team')).toBeTruthy();
+    expect(within(await rowOf('Remote one')).getByTitle('Delete for team')).toBeTruthy();
+    expect(within(await rowOf('Local one')).queryByTitle('Delete for team')).toBeNull();
+    expect(within(await rowOf('Queued one')).queryByTitle('Delete for team')).toBeNull();
+  });
+
+  it('delete for team explains that nobody’s files are deleted, then calls the team delete', async () => {
+    api.getSyncStatus.mockResolvedValue(status({ user: { login: 'ada', role: 'admin' } }));
+    renderBrowser();
+    fireEvent.click(within(await rowOf('Synced one')).getByTitle('Delete for team'));
+    expect(confirmSpy).toHaveBeenCalledWith(expect.stringMatching(/whole team.*keep.*local only/is));
+    await waitFor(() => expect(api.deleteForTeam).toHaveBeenCalledWith('synced'));
+    expect(api.deleteSession).not.toHaveBeenCalled();
+  });
+
+  it('shows why a team delete was refused', async () => {
+    api.getSyncStatus.mockResolvedValue(status({ user: { login: 'ada', role: 'admin' } }));
+    api.deleteForTeam.mockRejectedValue(new Error('Only team admins can delete a session for the whole team.'));
+    renderBrowser();
+    fireEvent.click(within(await rowOf('Synced one')).getByTitle('Delete for team'));
+    expect(await screen.findByText(/Only team admins can delete/)).toBeTruthy();
+  });
+});
+
+describe('SessionBrowser opening and polling', () => {
+  it('opens an on-server session through the normal load (the backend downloads it first)', async () => {
+    const onLoaded = renderBrowser();
+    fireEvent.click(await screen.findByText('Remote one'));
+    await waitFor(() => expect(api.loadSession).toHaveBeenCalledWith('remote'));
+    await waitFor(() => expect(onLoaded).toHaveBeenCalled());
+  });
+
+  it('shows why an on-server session could not be opened', async () => {
+    api.loadSession.mockRejectedValue(new Error("Can't reach the team server to download this session. Connect to the internet and try again."));
+    renderBrowser();
+    fireEvent.click(await screen.findByText('Remote one'));
+    expect(await screen.findByText(/Connect to the internet and try again/)).toBeTruthy();
+  });
+
+  it('does not poll for sync status when sync is not set up', async () => {
+    vi.useFakeTimers();
+    api.getSyncStatus.mockResolvedValue(status({ configured: false, signed_in: false, user: null, state: 'off' }));
+    renderBrowser();
+    await act(async () => { await vi.advanceTimersByTimeAsync(31_000); });
+    expect(api.getSyncStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks again when the window regains focus, so setting up sync shows up without polling', async () => {
+    api.getSyncStatus.mockResolvedValue(status({ configured: false, signed_in: false, user: null, state: 'off' }));
+    renderBrowser();
+    await screen.findByText('Local one');
+    api.getSyncStatus.mockResolvedValue(status());
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(await screen.findByText('Local only')).toBeTruthy();
+  });
+
+  it('polls every five seconds when set up, and reloads the list when a sync has finished', async () => {
+    vi.useFakeTimers();
+    renderBrowser();
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    const lists = api.listSessions.mock.calls.length;
+    api.getSyncStatus.mockResolvedValue(status({ last_sync: 'T2' }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_100); });
+    expect(api.getSyncStatus.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(api.listSessions.mock.calls.length).toBeGreaterThan(lists);
+  });
+
+  it('does not reload the list when nothing synced', async () => {
+    vi.useFakeTimers();
+    renderBrowser();
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    const lists = api.listSessions.mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(11_000); });
+    expect(api.listSessions.mock.calls.length).toBe(lists);
+  });
+});

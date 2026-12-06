@@ -53,6 +53,8 @@ backend with `QUICKSCOPE_DATA_DIR` and `QUICKSCOPE_PORT` env vars, waits for
 A preload script injects `window.__QUICKSCOPE_BACKEND__` so the renderer's
 `api.ts` knows where to send requests.
 
+**Team sync.** The backend stores the sync token in the operating system's credential store through `keyring` (macOS Keychain, Windows Credential Locker, or Secret Service). PyInstaller cannot see which `keyring` backend is chosen at run time, so the spec collects `keyring.backends`. On a machine with no credential store the token falls back to a `0600` file in the data folder. The Electron shell passes its version to the backend as `QUICKSCOPE_VERSION` so an old build can be told to update. After changing the spec, smoke-test the frozen backend from `cwd=/` with an old-style data folder: `/api/health` answers, `/api/sessions` rows have `sha256` and `sync_state`, and `/api/sync/status` reports `configured: false`.
+
 ## Local build (test before shipping)
 
 Prerequisites: Python 3.12, Node 20.

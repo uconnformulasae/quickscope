@@ -14,6 +14,15 @@ import {
   listSessions,
   liveWebSocketUrl,
   loadSession,
+  patchSessionMetadata,
+  clearSyncNotices,
+  deleteForTeam,
+  getSyncStatus,
+  pollSignIn,
+  signOutOfTeam,
+  startSignIn,
+  syncNow,
+  uploadToTeam,
   pullFromAim,
   renameSession,
   setDataSession,
@@ -254,5 +263,89 @@ describe('data session', () => {
     await fetchLaps();
 
     expect(fetchMock.mock.calls.map(c => c[0])).toEqual([`${BASE}/api/gps`, `${BASE}/api/laps`]);
+  });
+});
+
+
+describe('session metadata', () => {
+  it('patches only the given fields', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ id: 's1', notes: 'wet' }));
+    await expect(patchSessionMetadata('s1', { notes: 'wet', recorded_at: null })).resolves.toEqual({ id: 's1', notes: 'wet' });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`${BASE}/api/sessions/s1/metadata`);
+    expect(init.method).toBe('PATCH');
+    expect(JSON.parse(init.body)).toEqual({ notes: 'wet', recorded_at: null });
+  });
+
+  it('surfaces the server message', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ detail: 'Notes is too long (max 10000 characters)' }, { status: 422 }));
+    await expect(patchSessionMetadata('s1', { notes: 'x' })).rejects.toThrow('too long');
+  });
+});
+
+
+describe('team sync', () => {
+  it('reads the sync status', async () => {
+    const status = { configured: true, signed_in: true, user: { login: 'pat', role: 'admin' }, state: 'idle',
+      last_sync: null, queued_uploads: 2, notices: [] };
+    fetchMock.mockResolvedValue(jsonResponse(status));
+    await expect(getSyncStatus()).resolves.toEqual(status);
+    expect(fetchMock.mock.calls[0][0]).toBe(`${BASE}/api/sync/status`);
+  });
+
+  it('starts sign-in and returns the code to type', async () => {
+    const code = { device_code: 'dc', user_code: 'ABCD-1234', verification_uri: 'https://github.com/login/device', expires_in: 900, interval: 5 };
+    fetchMock.mockResolvedValue(jsonResponse(code));
+    await expect(startSignIn()).resolves.toEqual(code);
+    expect(fetchMock.mock.calls[0][1].method).toBe('POST');
+    expect(fetchMock.mock.calls[0][0]).toBe(`${BASE}/api/sync/sign-in/start`);
+  });
+
+  it('surfaces why sign-in could not start', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ detail: 'Set the team server address first.' }, { status: 400 }));
+    await expect(startSignIn()).rejects.toThrow('Set the team server address first.');
+  });
+
+  it('polls with the device code and interval', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ status: 'pending', interval: 5 }));
+    await expect(pollSignIn('dc', 5)).resolves.toEqual({ status: 'pending', interval: 5 });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ device_code: 'dc', interval: 5 });
+    expect(fetchMock.mock.calls[0][0]).toBe(`${BASE}/api/sync/sign-in/poll`);
+  });
+
+  it('signs out, syncs now and clears notices with POSTs', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ ok: true }));
+    await signOutOfTeam();
+    await syncNow();
+    await clearSyncNotices();
+    expect(fetchMock.mock.calls.map((c) => [c[0], c[1].method])).toEqual([
+      [`${BASE}/api/sync/sign-out`, 'POST'],
+      [`${BASE}/api/sync/now`, 'POST'],
+      [`${BASE}/api/sync/notices/clear`, 'POST'],
+    ]);
+  });
+
+  it('asks the backend to upload the chosen sessions', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ queued: ['a'], skipped: ['b'] }));
+    await expect(uploadToTeam(['a', 'b'])).resolves.toEqual({ queued: ['a'], skipped: ['b'] });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ ids: ['a', 'b'] });
+    expect(fetchMock.mock.calls[0][0]).toBe(`${BASE}/api/sync/upload`);
+  });
+
+  it('surfaces why an upload request was refused', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ detail: 'Sign in to the team server first.' }, { status: 400 }));
+    await expect(uploadToTeam(['a'])).rejects.toThrow('Sign in to the team server first.');
+  });
+
+  it('deletes for the team through its own route, not the local delete', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ id: 's 1', sync_state: 'deleting' }));
+    await expect(deleteForTeam('s 1')).resolves.toMatchObject({ sync_state: 'deleting' });
+    expect(fetchMock.mock.calls[0][0]).toBe(`${BASE}/api/sessions/s%201/delete-for-team`);
+    expect(fetchMock.mock.calls[0][1].method).toBe('POST');
+  });
+
+  it('shows the server message when a team delete is refused', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ detail: 'Only team admins can delete a session for the whole team.' }, { status: 403 }));
+    await expect(deleteForTeam('s1')).rejects.toThrow('Only team admins');
   });
 });

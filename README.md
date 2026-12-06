@@ -138,6 +138,10 @@ Optional env overrides:
 | `QUICKSCOPE_ALLOWED_HOSTS` | Comma-separated hostnames/IPs, besides this machine, that the backend and dev server answer to. Unset by default: QuickScope is local-only. To open it from another device, set this to the host machine's LAN address and bind to it (`--host 0.0.0.0`, `HOST=0.0.0.0 npm run dev`, or `QUICKSCOPE_BIND=0.0.0.0` for Docker). |
 | `AIM_XRK_DLL` | Path to `MatLabXRK-2017-64-ReleaseU.dll` |
 
+## Team sync (optional)
+
+QuickScope can share sessions with your team through a sync server (see `server/README.md`). It is off by default. To try it locally: start Postgres with `docker compose -f server/compose.dev.yml up -d`, run the server as described in `server/README.md`, then in **Settings → Team sync** enter the server address (`https://…`, or `http://localhost:…` for development) and sign in with GitHub. Nothing is uploaded until you choose **Upload to team** on a session. Deploying the server is not covered here.
+
 ## AiM Device Connection
 
 When connected to the AiM device's WiFi hotspot:

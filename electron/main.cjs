@@ -147,6 +147,8 @@ async function startBackend() {
     QUICKSCOPE_HOST: BACKEND_HOST,
     QUICKSCOPE_PORT: String(backendPort),
     QUICKSCOPE_DATA_DIR: dataDir,
+    // Lets the sync client tell the server which build it is (older builds are asked to update).
+    QUICKSCOPE_VERSION: app.getVersion(),
     // The backend exits when its stdin closes (see backend/entry.py). That is
     // the only signal it gets if this process dies without running any quit
     // handler: a crash, a force-kill, or a Windows logoff.

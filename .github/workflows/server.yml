@@ -1,0 +1,57 @@
+name: Server
+
+# Tests for the team sync server. Runs only when the server (or this file) changes.
+# It builds no image and deploys nothing.
+on:
+  pull_request:
+    paths:
+      - 'server/**'
+      - '.github/workflows/server.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: server tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: pw
+          POSTGRES_DB: qs_test
+        ports:
+          - 55433:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install the server and its test tools
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e "server[dev]"
+
+      # The S3 store is moto, started inside the tests; only Postgres is a service.
+      - name: Server tests
+        env:
+          QS_TEST_DATABASE_URL: postgresql+psycopg://postgres:pw@localhost:55433/qs_test
+        run: python -m pytest server/tests -q

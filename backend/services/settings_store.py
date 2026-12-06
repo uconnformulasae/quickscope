@@ -7,7 +7,9 @@ from pathlib import Path
 
 from config import DATA_DIR
 from services.json_store import load_json, save_json
-from sanitize import InvalidInput, validate_device_ip, validate_device_port, validate_wifi_ssid
+from sanitize import (
+    InvalidInput, validate_device_ip, validate_device_port, validate_sync_url, validate_wifi_ssid,
+)
 
 SETTINGS_FILE = DATA_DIR / "settings.json"
 
@@ -15,6 +17,8 @@ DEFAULTS = {
     "aim_wifi_ssid": "AiM-EVO5-00740-UConn-EV",
     "aim_device_ip": "10.0.0.1",
     "aim_device_port": 2000,
+    # Team sync is off until this is set (and the user signs in); there is no default server.
+    "sync_server_url": "",
 }
 
 ALLOWED_KEYS = frozenset(DEFAULTS.keys())
@@ -25,6 +29,7 @@ _VALIDATORS = {
     "aim_wifi_ssid": validate_wifi_ssid,
     "aim_device_ip": validate_device_ip,
     "aim_device_port": validate_device_port,
+    "sync_server_url": validate_sync_url,
 }
 assert set(_VALIDATORS) == ALLOWED_KEYS
 

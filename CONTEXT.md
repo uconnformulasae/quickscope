@@ -21,7 +21,7 @@
 | `backend/parsers/` | `aim_dll.py` (AiM MatLabXRK DLL, Windows), libxrk path + `libxrk_fixup.py` (GPS timecode rebasing), `log_adapter.py`, `parse_gate.py` | XRK parsing, parser selection |
 | `backend/services/` | `session_store.py` (JSON session index), `settings_store.py`, `aim_connector.py` / `aim_live.py` / `aim_discovery.py` / `aim_keepalive.py` / `aim_primary_hub.py` / `aim_pull_*` (AiM WiFi client, pulls and live stream), `lap_detection.py`, `gps_preview.py`, `csv_export.py`, `derived_eval.py`, `session_cache.py`, `live_layout_store.py`, `live_channel_cache.py` | Business logic |
 | `backend/origins.py`, `backend/sanitize.py` | Local-only Host/Origin middleware; input validation | Security, request validation |
-| `backend/data/` (gitignored) | `sessions.json`, `sessions/` (file cache), `settings.json`, `live_layouts.json`, `cache/`, `logs/` | Runtime storage in dev, not source |
+| `backend/data/` (gitignored) | `sessions.json`, `sessions/` (file cache), `sync_state.json` (server cursor, who is signed in), `settings.json`, `live_layouts.json`, `cache/`, `logs/` | Runtime storage in dev, not source |
 | `client/src/App.tsx` | Root component, view routing | Wiring in new views |
 | `client/src/lib/` | `api.ts`, `useXRKStore.ts` (single `useState` store), `cursorStore.ts`, `chart-draw.ts` / `chart-export.ts` / `chart-cursors.ts`, `formula-engine.ts`, `units.ts`, `binary-search.ts`, `xrk-parser.ts` (types only), plus `*.test.ts` | Frontend state/data flow |
 | `client/src/components/` | `TelemetryChart.tsx`, `AnalysisPanel.tsx`, `ChannelSidebar.tsx`, `SessionBrowser.tsx`, `LiveView.tsx`, `TableView.tsx`, `GPSMapView.tsx`, dialogs (`Modal.tsx`, `ExportDialog.tsx`, `ImageExportDialog.tsx`, `DerivedChannelDialog.tsx`, `SettingsDialog.tsx`), subfolders `analysis/` (tabs), `live/` (dashboard, layouts, widgets), `settings/`, `formula/`, `ui/` (shadcn) | UI features |
@@ -92,3 +92,8 @@ To register a local `.xrk` without the GUI: copy it into `backend/data/sessions/
 ## Local install (teammate's Mac, 2026-09-11)
 - `~/Applications/QuickScope.app` is a local unsigned arm64 build (`npm run build`, `backend/.venv/bin/pyinstaller quickscope-backend.spec`, `CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac --arm64 --dir`). Data dir: `~/Library/Application Support/quickscope/`, separate from the dev `backend/data/`.
 - Rebuild and re-copy with `ditto release/mac-arm64/QuickScope.app ~/Applications/QuickScope.app` after pulling changes.
+
+
+## Team sync
+
+Optional. `server/` is the team server (FastAPI + Postgres + an S3-compatible store); the laptop side is `backend/services/sync_*.py` and `backend/routes/sync.py`. Design: `docs/superpowers/specs/2026-12-02-sync-server-design.md`. Sync is off until a server address is set in Settings and the person signs in with GitHub; uploads are manual ("Upload to team"); "Remove from this laptop" and "Delete for team" are different actions. Server tests: `server/README.md`. Laptop tests stub the server (`tests/fake_sync_server.py`) and `tests/test_sync_integration.py` runs the real one when `server/.venv` and Postgres (`server/compose.dev.yml`) are available.

@@ -19,6 +19,22 @@ sys.path.insert(0, str(REPO_ROOT / "backend"))
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 
+class _MemoryKeyring:
+    shared: "_MemoryKeyring"
+
+    def __init__(self) -> None:
+        self.data: dict = {}
+
+    def get_password(self, service, user):  # noqa: ANN001
+        return self.data.get((service, user))
+
+    def set_password(self, service, user, value):  # noqa: ANN001
+        self.data[(service, user)] = value
+
+    def delete_password(self, service, user):  # noqa: ANN001
+        self.data.pop((service, user), None)
+
+
 @pytest.fixture(autouse=True)
 def isolated_data_dir(tmp_path, monkeypatch):
     """Point every on-disk store at a per-test temp dir.
@@ -33,6 +49,8 @@ def isolated_data_dir(tmp_path, monkeypatch):
         live_layout_store,
         session_store,
         settings_store,
+        sync_state,
+        token_store,
     )
 
     data_dir = tmp_path / "qs_data"
@@ -41,6 +59,13 @@ def isolated_data_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(session_store, "DATA_DIR", data_dir)
     monkeypatch.setattr(session_store, "SESSIONS_FILE", data_dir / "sessions.json")
     monkeypatch.setattr(session_store, "SESSIONS_DIR", sessions_dir)
+    monkeypatch.setattr(sync_state, "DATA_DIR", data_dir)
+    monkeypatch.setattr(sync_state, "STATE_FILE", data_dir / "sync_state.json")
+    monkeypatch.setattr(token_store, "DATA_DIR", data_dir)
+    monkeypatch.setattr(token_store, "TOKEN_FILE", data_dir / "sync_token")
+    # Never touch the developer's real keychain: an in-memory one stands in.
+    monkeypatch.setattr(token_store, "_keyring_backend", lambda: _MemoryKeyring.shared)
+    _MemoryKeyring.shared = _MemoryKeyring()
     monkeypatch.setattr(settings_store, "DATA_DIR", data_dir)
     monkeypatch.setattr(settings_store, "SETTINGS_FILE", data_dir / "settings.json")
     monkeypatch.setattr(live_layout_store, "DATA_DIR", data_dir)

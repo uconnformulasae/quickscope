@@ -200,7 +200,7 @@ def test_failed_settings_write_keeps_previous_file(monkeypatch):
 def test_defaults_have_no_railway_url():
     assert "railway_url" not in settings_store.DEFAULTS
     assert set(settings_store.DEFAULTS) == {
-        "aim_wifi_ssid", "aim_device_ip", "aim_device_port",
+        "aim_wifi_ssid", "aim_device_ip", "aim_device_port", "sync_server_url",
     }
 
 

@@ -1,13 +1,15 @@
 """Session management routes — CRUD, rename, AiM device integration."""
 
 import asyncio
+import os
 import time
+from datetime import datetime
 import weakref
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from services.csv_export import parse_export_query, streaming_csv_response
 from services.xrk_export import content_disposition, read_xrk_export_bytes
@@ -25,6 +27,10 @@ from services import aim_pull_indexer, aim_pull_progress
 from services.aim_primary_hub import AimLiveActiveError, get_aim_primary_hub
 from parsers.parse_gate import PRIORITY_INTERACTIVE
 from services.session_cache import session_cache
+from services import sync_files, sync_index, sync_runtime
+from services.sync_client import SyncError, SyncUnauthorized, SyncUnreachable
+from services.file_hash import sha256_file
+from sanitize import InvalidInput, clean_multiline, clean_text
 from state import (
     state, logger,
     parse_file, extract_session_info, sanitize_filename,
@@ -42,7 +48,49 @@ router = APIRouter(prefix="/api")
 
 @router.get("/sessions")
 def list_sessions():
-    return session_store.list_sessions()
+    return [_with_sync_state(s) for s in session_store.list_sessions()]
+
+
+def _with_sync_state(entry: dict) -> dict:
+    has_file = session_store.resolve_session_path(entry) is not None
+    return {**entry, "sync_state": sync_index.derive_sync_state(entry, has_file)}
+
+
+class MetadataPatch(BaseModel):
+    """Editable metadata. Renaming has its own route; unknown fields are rejected."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    track_name: str = ""
+    driver_name: str = ""
+    vehicle_name: str = ""
+    notes: str = ""
+    recorded_at: str | None = None
+
+
+@router.patch("/sessions/{session_id}/metadata")
+def patch_session_metadata(session_id: str, body: MetadataPatch):
+    if not session_store.get_session(session_id):
+        raise HTTPException(404, "Session not found")
+    changes = body.model_dump(exclude_unset=True)
+    try:
+        for key in ("track_name", "driver_name", "vehicle_name"):
+            if key in changes:
+                changes[key] = clean_text(changes[key], max_len=200, field=key.replace("_", " ").capitalize())
+        if "notes" in changes:
+            changes["notes"] = clean_multiline(changes["notes"], max_len=10_000, field="Notes")
+        if changes.get("recorded_at") is not None:
+            try:
+                changes["recorded_at"] = datetime.fromisoformat(changes["recorded_at"].strip()).replace(tzinfo=None).isoformat()
+            except ValueError:
+                raise InvalidInput("recorded_at must be a date and time like 2026-10-09T20:17:51")
+    except InvalidInput as exc:
+        raise HTTPException(422, str(exc))
+    updated = session_store.update_session(session_id, **changes)
+    if updated is None:
+        raise HTTPException(404, "Session not found")
+    sync_runtime.request_pass()
+    return _with_sync_state(updated)
 
 
 @router.post("/sessions/{session_id}/load")
@@ -53,7 +101,11 @@ async def load_session(session_id: str):
 
     local_path = session_store.repair_session_path(session_id, entry)
     if local_path is None:
-        raise HTTPException(400, "Session file not available locally. Pull it first.")
+        local_path = (
+            await asyncio.to_thread(sync_files.adopt_local_copy, session_id)
+            or await _download_from_team(session_id, entry)
+        )
+        entry = session_store.get_session(session_id) or entry    # the file may be saved under a new name
 
     cached = session_cache.get_valid(session_id, local_path)
     if cached is not None:
@@ -76,6 +128,25 @@ async def load_session(session_id: str):
     if entry.get("source") == "aim_device" and entry.get("recorded_at"):
         info = apply_stored_recorded_at(info, entry["recorded_at"])
     return info
+
+
+async def _download_from_team(session_id: str, entry: dict) -> Path:
+    """Fetch a session that is only on the team server (downloaded when someone opens it)."""
+    if entry.get("remote_rev") is None or not entry.get("sha256"):
+        raise HTTPException(400, "Session file not available locally. Pull it first.")
+    client = sync_runtime.current_client()
+    if client is None:
+        raise HTTPException(400, "Sign in to the team server (Settings) to open this session.")
+    try:
+        return await asyncio.to_thread(sync_files.download_session, session_id, client)
+    except SyncUnauthorized:
+        raise HTTPException(400, "Your team sign-in has expired. Sign in again in Settings to open this session.")
+    except SyncUnreachable:
+        raise HTTPException(
+            400, "Can't reach the team server to download this session. Connect to the internet and try again.",
+        )
+    except (sync_files.DownloadError, SyncError) as exc:
+        raise HTTPException(400, str(exc) or "The session could not be downloaded.")
 
 
 async def _parsed_log_for_session(session_id: str):
@@ -231,6 +302,7 @@ def rename_session(session_id: str, body: RenameRequest):
         else:
             session_cache.rename(session_id, entry["filename"])
         raise HTTPException(500, "Could not save the renamed session")
+    sync_runtime.request_pass()
     return updated
 
 
@@ -269,7 +341,12 @@ def delete_session(session_id: str):
     session_cache.evict(session_id)
     gps_preview.evict(session_id, local_path)
 
-    session_store.delete_session(session_id)
+    # "Remove from this laptop": local only. A session the team server knows stays in the
+    # list (to be downloaded again when opened); deleting for the team is a separate action.
+    if entry.get("remote_rev") is not None:
+        session_store.update_session(session_id, from_server=True, local_path=None, upload_requested=False)
+    else:
+        session_store.delete_session(session_id)
     return {"ok": True}
 
 
@@ -354,7 +431,7 @@ async def list_aim_sessions():
     )
 
     local_sessions = session_store.list_sessions()
-    local_filenames = {s["filename"] for s in local_sessions}
+    local_filenames = {s["filename"] for s in local_sessions if session_store.resolve_session_path(s)}
 
     for s in sessions:
         s["already_downloaded"] = s["filename"] in local_filenames
@@ -477,6 +554,7 @@ async def _run_pull(hub, filenames: list[str], batch: "_PullBatch", device_ip: s
     finally:
         aim_pull_progress.end_pull()
 
+    sync_runtime.request_pass()      # a pulled session may now be ready to upload
     return batch.response()
 
 
@@ -584,6 +662,7 @@ class _PullBatch:
             raise RuntimeError(
                 f"Incomplete download: got {file_bytes} bytes, expected {expected_size} bytes"
             )
+        sha256 = sha256_file(path)
         logger.info("AiM pull: saved %s (%d bytes) in %.1fs", path, file_bytes, duration_s)
 
         device_date = device_meta.get("date", "")
@@ -595,12 +674,24 @@ class _PullBatch:
         }
         # ``path`` can carry a suffix the logger's name doesn't: a different
         # local session already had that name, so this one is stored beside it.
-        local_name = path.name
-        existing = session_store.find_by_filename(local_name)
+        existing = session_store.match_incoming_file(path.name, sha256)
+        namesake = session_store.find_by_filename(path.name)
+        if namesake is not None and (existing is None or namesake["id"] != existing["id"]):
+            # The name belongs to a team session with no file here: step aside from it.
+            moved = path.with_name(session_store.free_filename(path.name, sha256))
+            os.replace(path, moved)
+            path, fields["local_path"] = moved, str(moved)
         if existing is not None:
-            entry = session_store.update_session(existing["id"], **fields) or existing
+            session_store.attach_file(existing["id"], path)
+            entry = sync_index.record_landed_hash(existing["id"], sha256) or existing
+            if entry.get("remote_rev") is not None or "recorded_at" in entry.get("dirty", []):
+                fields.pop("recorded_at")                   # the team's value, or the user's, stands
+            # What the logger says is not an edit by the user, so nothing becomes dirty.
+            entry = session_store.update_session(existing["id"], from_server=True, **fields) or entry
         else:
-            entry = session_store.add_session(filename=local_name, source="aim_device", **fields)
+            entry = session_store.add_session(
+                filename=path.name, source="aim_device", sha256=sha256, **fields,
+            )
 
         aim_pull_indexer.enqueue(aim_pull_indexer.IndexJob(
             session_id=entry["id"],

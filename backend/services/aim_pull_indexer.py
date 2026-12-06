@@ -103,8 +103,7 @@ def index_one(job: IndexJob) -> bool:
         return False
 
     meta = info.get("metadata", {})
-    updated = session_store.update_session(
-        job.session_id,
+    parsed = dict(
         track_name=meta.get("venue", ""),
         driver_name=meta.get("driver", ""),
         vehicle_name=meta.get("vehicle", ""),
@@ -113,8 +112,14 @@ def index_one(job: IndexJob) -> bool:
         ),
         duration_s=info.get("durationMs", 0) / 1000,
         lap_count=info.get("lapCount", 0),
-        index_status="ok",
     )
+    # Parsed values are not user edits: they never replace what the team or the user set.
+    row = session_store.get_session(job.session_id) or {}
+    if row.get("remote_rev") is not None:
+        parsed = {}
+    for field in row.get("dirty", []):
+        parsed.pop(field, None)
+    updated = session_store.update_session(job.session_id, from_server=True, index_status="ok", **parsed)
     if updated is None:
         # Deleted while it was queued: nothing left to describe or cache.
         logger.info("AiM index: %s was deleted before indexing finished", job.filename)

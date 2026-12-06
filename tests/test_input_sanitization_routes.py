@@ -47,7 +47,7 @@ def test_settings_normalises_valid_values():
         json={"aim_device_ip": " 192.168.4.1 ", "aim_device_port": "2001", "aim_wifi_ssid": " Car\nNet "},
     )
     assert res.status_code == 200
-    assert res.json() == {"aim_device_ip": "192.168.4.1", "aim_device_port": 2001, "aim_wifi_ssid": "CarNet"}
+    assert res.json() == {"aim_device_ip": "192.168.4.1", "aim_device_port": 2001, "aim_wifi_ssid": "CarNet", "sync_server_url": ""}
 
 
 def test_settings_unknown_keys_are_still_ignored_not_rejected():

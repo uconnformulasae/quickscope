@@ -16,7 +16,8 @@ from sanitize import (
     validate_channel_payload,
 )
 from parsers.parse_gate import PRIORITY_INTERACTIVE
-from services import session_store, lap_detection, upload_log, gps_preview, derived_eval
+from services import session_store, lap_detection, upload_log, gps_preview, derived_eval, sync_index
+from services.file_hash import StreamHasher
 from services.session_cache import session_cache
 from state import (
     state, logger, CHART_COLORS,
@@ -41,20 +42,25 @@ class _UploadTooLarge(Exception):
     pass
 
 
-async def _save_upload(file: UploadFile, tmp_dest) -> int:
-    """Stream the upload to ``tmp_dest``; raise _UploadTooLarge past the cap."""
+async def _save_upload(file: UploadFile, tmp_dest) -> tuple[int, str]:
+    """Stream the upload to ``tmp_dest``, hashing as it goes; returns ``(size, sha256)``.
+
+    Raises _UploadTooLarge past the cap.
+    """
     size = 0
+    hasher = StreamHasher()
     try:
         with open(tmp_dest, "wb") as out:
             while chunk := await file.read(_UPLOAD_CHUNK_BYTES):
                 size += len(chunk)
                 if size > MAX_UPLOAD_BYTES:
                     raise _UploadTooLarge()
+                hasher.update(chunk)
                 out.write(chunk)
     except BaseException:
         tmp_dest.unlink(missing_ok=True)
         raise
-    return size
+    return size, hasher.hexdigest()
 
 
 # ─── Upload ──────────────────────────────────────────────────────────────────
@@ -88,19 +94,12 @@ async def upload_file(
         )
         raise HTTPException(400, "Invalid filename")
 
-    # A re-upload replaces the stored session. Reuse its exact filename so a
-    # case-variant name ("A.xrk" over "a.xrk") can't leave the index pointing
-    # at one spelling and the file under another.
-    existing = session_store.find_by_filename(filename)
-    if existing:
-        filename = existing["filename"]
-
     dest = session_store.session_file_path(filename)
     dest.parent.mkdir(parents=True, exist_ok=True)
     # Keep the real extension last: the AiM DLL may pick the format from it.
     tmp_dest = dest.with_name(f".upload-{uuid.uuid4().hex}-{dest.name}")
     try:
-        size = await _save_upload(file, tmp_dest)
+        size, sha256 = await _save_upload(file, tmp_dest)
     except _UploadTooLarge:
         upload_log.record(
             filename=filename, size=MAX_UPLOAD_BYTES, duration_s=time.monotonic() - started,
@@ -115,6 +114,15 @@ async def upload_file(
         # libxrk returns an empty log for bytes that aren't an XRK file instead of raising.
         if not log.channels:
             raise _NotAnXrkFile("file contains no channels")
+        info = await asyncio.to_thread(extract_session_info, log, filename)
+        # No await from here to the row being written: two uploads of the same new
+        # name finishing together must end up as one session.
+        row = session_store.match_incoming_file(filename, sha256)
+        if row is not None and not session_store.is_server_only(row):
+            filename = row["filename"]                      # a re-upload replaces the stored session
+        elif row is None or session_store.find_by_filename(filename) not in (None, row):
+            filename = session_store.free_filename(filename, sha256)
+        dest = session_store.session_file_path(filename)
         os.replace(tmp_dest, dest)
     except Exception as exc:
         tmp_dest.unlink(missing_ok=True)
@@ -128,13 +136,11 @@ async def upload_file(
             raise HTTPException(400, "Not a valid XRK/XRZ file")
         raise HTTPException(500, "Failed to parse file")
 
-    info = await asyncio.to_thread(extract_session_info, log, filename)
     meta = info["metadata"]
+    if "fileName" in info:
+        info["fileName"] = filename
 
-    # Looked up again and added under one lock: two uploads of the same new
-    # name finishing together must end up as one session, not two entries
-    # for one file.
-    entry, _created = session_store.get_or_add_session(
+    entry, _created = (row, False) if row is not None else session_store.get_or_add_session(
         filename=filename,
         source="manual_upload",
         local_path=str(dest),
@@ -144,7 +150,12 @@ async def upload_file(
         recorded_at=parse_recorded_at(meta.get("date", ""), meta.get("time", "")),
         duration_s=info["durationMs"] / 1000,
         lap_count=info["lapCount"],
+        sha256=sha256,
     )
+    if not _created:
+        # A re-upload replaced the file under an existing row.
+        session_store.attach_file(entry["id"], dest)
+        sync_index.record_landed_hash(entry["id"], sha256)
     state.activate(entry["id"], log, filename, dest)
 
     try:

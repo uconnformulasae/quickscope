@@ -13,7 +13,10 @@ function jsonResponse(body: unknown, status = 200) {
 }
 
 beforeEach(() => {
-  fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+  fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (String(url).endsWith('/api/sync/status')) {
+      return jsonResponse({ configured: false, signed_in: false, user: null, state: 'off', last_sync: null, queued_uploads: 0, notices: [] });
+    }
     if (init?.method === 'PUT') return jsonResponse(JSON.parse(String(init.body)));
     return jsonResponse(STORED);
   });
