@@ -35,6 +35,7 @@ class FakeServer:
         self.persistent_errors: dict[str, Exception] = {}
         self.on_patch: Optional[Callable[[str, dict], None]] = None
         self.reject_blob_with: Optional[int] = None
+        self.cas_calls: list[tuple[str, str]] = []
 
     # ── helpers for tests ───────────────────────────────────────────────────────
 
@@ -67,9 +68,10 @@ class FakeServer:
 
     # ── SyncClient surface ──────────────────────────────────────────────────────
 
-    def github_sign_in(self, github_token: str) -> dict:
-        self._maybe_fail("github_sign_in")
-        login = github_token.removeprefix("gho_")
+    def cas_sign_in(self, ticket: str, service: str) -> dict:
+        self._maybe_fail("cas_sign_in")
+        self.cas_calls.append((ticket, service))
+        login = ticket.removeprefix("ST-")
         return {"api_token": f"api-{login}", "expires_at": "2027-03-02T00:00:00+00:00",
                 "user": {"login": login, "role": self.role}}
 
@@ -81,7 +83,7 @@ class FakeServer:
 
     def meta(self) -> dict:
         self._maybe_fail("meta")
-        return {"server_version": "test", "min_client_version": self.min_client_version, "github_client_id": "cid"}
+        return {"server_version": "test", "min_client_version": self.min_client_version, "cas_server_url": "https://login.uconn.edu/cas"}
 
     def changes(self, since: int, limit: int = 500) -> dict:
         self._maybe_fail("changes")

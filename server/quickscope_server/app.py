@@ -13,24 +13,25 @@ from sqlalchemy import Engine, func, insert, select
 from quickscope_server import blob_routes, models, sessions_api, tokens
 from quickscope_server.blobs import BlobStore
 from quickscope_server.config import Settings
-from quickscope_server.github import GitHubClient
+from quickscope_server.cas import CasClient, CasUnavailable, valid_service, valid_ticket
 
 
-class GitHubSignIn(BaseModel):
-    github_token: str = Field(min_length=1)
+class CasSignIn(BaseModel):
+    ticket: str = Field(min_length=1, max_length=300)
+    service: str = Field(min_length=1, max_length=300)
 
 
 def create_app(
     settings: Settings,
     blob_store: Optional[BlobStore],
-    github: GitHubClient,
+    cas: CasClient,
     engine: Engine,
     clock: Optional[Callable[[], datetime]] = None,
 ) -> FastAPI:
     app = FastAPI(title="QuickScope sync server", version=settings.server_version)
     app.state.settings = settings
     app.state.blob_store = blob_store
-    app.state.github = github
+    app.state.cas = cas
     app.state.engine = engine
     app.state.clock = clock or (lambda: datetime.now(timezone.utc))
 
@@ -40,26 +41,32 @@ def create_app(
         return {
             "server_version": settings.server_version,
             "min_client_version": settings.min_client_version,
-            "github_client_id": settings.github_client_id,
+            "cas_server_url": settings.cas_server_url,
         }
 
-    @app.post("/v1/auth/github")
-    def sign_in(body: GitHubSignIn, request: Request) -> dict:
-        """Exchange a GitHub token for an API token, if the person is in the org."""
-        if not github.token_belongs_to_app(body.github_token):
-            raise HTTPException(401, "not_our_app")
-        login = github.get_login(body.github_token)
-        if not github.is_org_member(body.github_token, login, settings.github_org):
-            raise HTTPException(401, "not_in_org")
+    @app.post("/v1/auth/cas")
+    def sign_in(body: CasSignIn) -> dict:
+        """Exchange a UConn CAS ticket for an API token. Anyone with a NetID becomes a member."""
+        if not valid_service(body.service):
+            raise HTTPException(400, "bad_service")
+        if not valid_ticket(body.ticket):
+            raise HTTPException(401, "invalid_ticket")
+        try:
+            netid = cas.validate(body.ticket, body.service)
+        except CasUnavailable:
+            raise HTTPException(502, "cas_unavailable")
+        if netid is None:
+            raise HTTPException(401, "invalid_ticket")
+        netid = netid.lower()
         now = app.state.clock()
-        # The GitHub token is not kept: it has done its job.
+        # The ticket is not kept: it has done its job.
         with engine.begin() as conn:
             row = conn.execute(
-                select(models.users).where(func.lower(models.users.c.github_login) == login.lower())
+                select(models.users).where(func.lower(models.users.c.netid) == netid.lower())
             ).mappings().first()
             if row is None:
                 user_id, role = uuid.uuid4(), "member"
-                conn.execute(insert(models.users).values(id=user_id, github_login=login, role=role))
+                conn.execute(insert(models.users).values(id=user_id, netid=netid, role=role))
             else:
                 if row["disabled_at"] is not None:
                     raise HTTPException(403, "disabled")
@@ -68,10 +75,9 @@ def create_app(
         return {
             "api_token": raw,
             "expires_at": expires_at.isoformat(),
-            "user": {"login": login, "role": role},
+            "user": {"login": netid, "role": role},
         }
 
     app.include_router(blob_routes.router)
-    app.include_router(sessions_api.router)
     app.include_router(sessions_api.router)
     return app

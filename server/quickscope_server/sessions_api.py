@@ -80,7 +80,7 @@ def _row_json(row: Any) -> dict:
 
 
 def _select_with_login():
-    return select(models.sessions, models.users.c.github_login.label("uploaded_by_login")).select_from(
+    return select(models.sessions, models.users.c.netid.label("uploaded_by_login")).select_from(
         models.sessions.join(models.users, models.users.c.id == models.sessions.c.uploaded_by)
     )
 

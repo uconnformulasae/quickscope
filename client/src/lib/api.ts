@@ -195,11 +195,11 @@ export interface SyncStatus {
   notices: string[];
 }
 
-export interface DeviceCode {
-  device_code: string;
-  /** Typed by the person at `verification_uri`. */
-  user_code: string;
-  verification_uri: string;
+export interface SignInStart {
+  /** Identifies this sign-in; the app polls with it. */
+  state: string;
+  /** UConn's NetID login page, which sends the browser back to this laptop when done. */
+  login_url: string;
   expires_in: number;
   interval: number;
 }
@@ -225,12 +225,12 @@ export async function getSyncStatus(): Promise<SyncStatus> {
   return res.json();
 }
 
-export function startSignIn(): Promise<DeviceCode> {
+export function startSignIn(): Promise<SignInStart> {
   return postJson('/api/sync/sign-in/start', undefined, 'Could not start sign-in');
 }
 
-export function pollSignIn(deviceCode: string, interval = 5): Promise<SignInPoll> {
-  return postJson('/api/sync/sign-in/poll', { device_code: deviceCode, interval }, 'Sign-in failed');
+export function pollSignIn(state: string): Promise<SignInPoll> {
+  return postJson('/api/sync/sign-in/poll', { state }, 'Sign-in failed');
 }
 
 export async function signOutOfTeam(): Promise<void> {

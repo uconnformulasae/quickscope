@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import os
 import socket
-from dataclasses import dataclass
 
 import pytest
 
@@ -50,8 +49,6 @@ def settings(s3_endpoint):
     return load_settings({
         "DATABASE_URL": TEST_DB_URL, "S3_BUCKET": BUCKET, "S3_ENDPOINT_URL": s3_endpoint,
         "S3_ACCESS_KEY": "test", "S3_SECRET_KEY": "test", "S3_REGION": "us-east-1",
-        "GITHUB_CLIENT_ID": "test-client-id", "GITHUB_CLIENT_SECRET": "test-client-secret",
-        "GITHUB_ORG": "uconnformulasae",
     })
 
 
@@ -93,48 +90,47 @@ def blob_store(settings, _bucket):
     return S3BlobStore(settings)
 
 
-@dataclass
-class _GitHubUser:
-    login: str
-    in_org: bool = True
-    our_app: bool = True
+class FakeCas:
+    """Stands in for UConn CAS: hands out one-use tickets and says whose they are."""
 
-
-class FakeGitHub:
-    """Stands in for GitHub: knows which tokens exist, whose they are, and who is in the org."""
+    SERVICE = "http://localhost:51234/api/sync/cas/callback?state=" + "a" * 43
 
     def __init__(self) -> None:
-        self.users: dict[str, _GitHubUser] = {}
-        self.calls: list[str] = []
+        self.tickets: dict[str, tuple[str, str]] = {}
+        self.calls: list[tuple[str, str]] = []
+        self.down = False
+        self._count = 0
 
-    def add_user(self, token: str, login: str, *, in_org: bool = True, our_app: bool = True) -> str:
-        self.users[token] = _GitHubUser(login, in_org, our_app)
-        return token
+    def issue(self, netid: str, service: str = SERVICE) -> str:
+        self._count += 1
+        ticket = f"ST-{self._count}-{netid}"
+        self.tickets[ticket] = (netid, service)
+        return ticket
 
-    def token_belongs_to_app(self, token: str) -> bool:
-        self.calls.append("token_belongs_to_app")
-        user = self.users.get(token)
-        return bool(user and user.our_app)
+    def validate(self, ticket: str, service: str):
+        from quickscope_server.cas import CasUnavailable
 
-    def get_login(self, token: str) -> str:
-        self.calls.append("get_login")
-        return self.users[token].login
+        self.calls.append((ticket, service))
+        if self.down:
+            raise CasUnavailable("CAS is down")
+        known = self.tickets.pop(ticket, None)           # a ticket works once, for one address
+        return known[0] if known and known[1] == service else None
 
-    def is_org_member(self, token: str, login: str, org: str) -> bool:
-        self.calls.append("is_org_member")
-        return self.users[token].in_org
+    def sign_in(self, client, netid: str):
+        """Sign ``netid`` in through the server, as a laptop would."""
+        return client.post("/v1/auth/cas", json={"ticket": self.issue(netid), "service": self.SERVICE})
 
 
 @pytest.fixture
-def github() -> FakeGitHub:
-    return FakeGitHub()
+def cas() -> FakeCas:
+    return FakeCas()
 
 
 @pytest.fixture
-def app(settings, engine, blob_store, github):
+def app(settings, engine, blob_store, cas):
     from quickscope_server.app import create_app
 
-    return create_app(settings, blob_store, github, engine)
+    return create_app(settings, blob_store, cas, engine)
 
 
 @pytest.fixture

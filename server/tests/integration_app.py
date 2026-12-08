@@ -1,8 +1,8 @@
 """A self-contained server app for the laptop's integration tests (``uvicorn integration_app:app``).
 
 Test use only. It starts its own S3-compatible store (moto), points the server at the
-Postgres from ``compose.dev.yml``, starts from empty tables, and accepts GitHub tokens of
-the form ``gh-<login>`` as org members. It is never part of the real server.
+Postgres from ``compose.dev.yml``, starts from empty tables, and accepts CAS tickets of
+the form ``ST-<netid>``. It is never part of the real server.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from sqlalchemy import MetaData
 
 from quickscope_server.app import create_app
 from quickscope_server.blobs import S3BlobStore
+from quickscope_server.cas import HttpCasClient
 from quickscope_server.config import load_settings
 from quickscope_server.db import make_engine, run_migrations
 
@@ -28,17 +29,11 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-class _TokenIsLogin:
-    """``gh-pat`` is the GitHub token of user ``pat``; everyone is in the org."""
+class _TicketIsNetid:
+    """``ST-<netid>`` is a ticket for that NetID, good for any address the server accepts."""
 
-    def token_belongs_to_app(self, token: str) -> bool:
-        return token.startswith("gh-")
-
-    def get_login(self, token: str) -> str:
-        return token[3:]
-
-    def is_org_member(self, token: str, login: str, org: str) -> bool:
-        return True
+    def validate(self, ticket: str, service: str):
+        return ticket[3:] if ticket.startswith("ST-") else None
 
 
 _port = _free_port()
@@ -50,7 +45,6 @@ boto3.client("s3", endpoint_url=f"http://127.0.0.1:{_port}", aws_access_key_id="
 _settings = load_settings({
     "DATABASE_URL": DB_URL, "S3_BUCKET": "integration", "S3_ENDPOINT_URL": f"http://127.0.0.1:{_port}",
     "S3_ACCESS_KEY": "t", "S3_SECRET_KEY": "t", "S3_REGION": "us-east-1",
-    "GITHUB_CLIENT_ID": "cid", "GITHUB_CLIENT_SECRET": "sec", "GITHUB_ORG": "org",
 })
 _engine = make_engine(DB_URL)
 with _engine.begin() as _conn:
@@ -59,4 +53,6 @@ with _engine.begin() as _conn:
     _meta.drop_all(_conn)
 run_migrations(_engine)
 
-app = create_app(_settings, S3BlobStore(_settings), _TokenIsLogin(), _engine)
+# QS_REAL_CAS=1 uses UConn's real CAS, to try a real NetID login by hand (storage stays a stand-in).
+_cas = HttpCasClient(_settings) if os.environ.get("QS_REAL_CAS") else _TicketIsNetid()
+app = create_app(_settings, S3BlobStore(_settings), _cas, _engine)

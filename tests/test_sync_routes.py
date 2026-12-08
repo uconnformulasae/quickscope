@@ -1,4 +1,4 @@
-"""Team-sync routes: status, GitHub sign-in, upload requests, team delete, open-to-download."""
+"""Team-sync routes: status, upload requests, team delete, open-to-download."""
 
 import httpx
 import pytest
@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from fake_sync_server import FakeServer, sha
 from main import app
-from services import github_device_flow, session_store, settings_store, sync_files, sync_runtime, sync_state, token_store
+from services import session_store, settings_store, sync_files, sync_runtime, sync_state, token_store
 from services.sync_client import SyncForbidden, SyncRejected, SyncUnauthorized, SyncUnreachable
 
 client = TestClient(app)
@@ -96,86 +96,6 @@ def test_notices_can_be_cleared(team):
     sync_state.add_notice("x")
     client.post("/api/sync/notices/clear")
     assert sync_state.load()["notices"] == []
-
-
-# ─── GitHub sign-in (device flow) ────────────────────────────────────────────
-
-
-def github_http(responses):
-    seen = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append((str(request.url), dict(httpx.QueryParams(request.content.decode())) if request.content else {},
-                     request.headers.get("accept")))
-        return httpx.Response(200, json=responses.pop(0))
-
-    return httpx.Client(transport=httpx.MockTransport(handler)), seen
-
-
-def test_sign_in_start_needs_a_server_address():
-    res = client.post("/api/sync/sign-in/start")
-    assert res.status_code == 400 and "address" in res.json()["detail"]
-
-
-def test_sign_in_start_returns_the_code_to_type(team, monkeypatch):
-    http, seen = github_http([{"device_code": "dc", "user_code": "ABCD-1234",
-                               "verification_uri": "https://github.com/login/device", "expires_in": 900, "interval": 5}])
-    monkeypatch.setattr(github_device_flow, "make_http", lambda: http)
-    body = client.post("/api/sync/sign-in/start").json()
-    assert body == {"device_code": "dc", "user_code": "ABCD-1234",
-                    "verification_uri": "https://github.com/login/device", "expires_in": 900, "interval": 5}
-    url, form, accept = seen[0]
-    assert url == "https://github.com/login/device/code" and form == {"client_id": "cid", "scope": "read:org"}
-    assert accept == "application/json"
-
-
-def test_sign_in_start_reports_an_unreachable_team_server(team):
-    team.errors["meta"] = SyncUnreachable("down")
-    res = client.post("/api/sync/sign-in/start")
-    assert res.status_code == 502 and "reach" in res.json()["detail"].lower()
-
-
-def test_sign_in_start_reports_github_trouble(team, monkeypatch):
-    def broken():
-        raise httpx.ConnectError("no github")
-
-    monkeypatch.setattr(github_device_flow, "make_http", lambda: httpx.Client(transport=httpx.MockTransport(lambda r: broken())))
-    res = client.post("/api/sync/sign-in/start")
-    assert res.status_code == 502 and "github" in res.json()["detail"].lower()
-
-
-@pytest.mark.parametrize("answer,expected", [
-    ({"error": "authorization_pending"}, {"status": "pending", "interval": 5}),
-    ({"error": "slow_down"}, {"status": "pending", "interval": 10}),
-    ({"error": "expired_token"}, {"status": "error", "error": "The sign-in code expired. Start again."}),
-    ({"error": "access_denied"}, {"status": "error", "error": "Sign-in was cancelled on GitHub."}),
-])
-def test_poll_while_waiting_or_failed(team, monkeypatch, answer, expected):
-    monkeypatch.setattr(github_device_flow, "make_http", lambda: github_http([answer])[0])
-    assert client.post("/api/sync/sign-in/poll", json={"device_code": "dc", "interval": 5}).json() == expected
-
-
-def test_poll_success_stores_the_token_safely_and_remembers_the_user(team, monkeypatch, passes):
-    monkeypatch.setattr(github_device_flow, "make_http", lambda: github_http([{"access_token": "gho_pat"}])[0])
-    body = client.post("/api/sync/sign-in/poll", json={"device_code": "dc"}).json()
-    assert body == {"status": "signed_in", "user": {"login": "pat", "role": "member"}}
-    assert token_store.load_token() == "api-pat"
-    assert sync_state.load()["user"] == {"login": "pat", "role": "member"}
-    assert "api-pat" not in settings_store.SETTINGS_FILE.read_text() and "gho_pat" not in str(sync_state.load())
-    assert passes == [1]                                           # sync starts at once
-    assert client.get("/api/sync/status").json()["signed_in"] is True
-
-
-def test_poll_refuses_someone_outside_the_organisation(team, monkeypatch):
-    monkeypatch.setattr(github_device_flow, "make_http", lambda: github_http([{"access_token": "gho_x"}])[0])
-    team.errors["github_sign_in"] = SyncUnauthorized("not_in_org")
-    body = client.post("/api/sync/sign-in/poll", json={"device_code": "dc"}).json()
-    assert body["status"] == "error" and "organi" in body["error"].lower()
-    assert token_store.load_token() is None
-
-
-def test_poll_without_a_device_code_is_422(team):
-    assert client.post("/api/sync/sign-in/poll", json={}).status_code == 422
 
 
 def test_sign_out_forgets_everything(team):

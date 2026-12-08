@@ -13,29 +13,27 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def sign_in(client, github, engine, login, role="member"):
-    token = f"gh-{login}"
-    github.add_user(token, login)
-    res = client.post("/v1/auth/github", json={"github_token": token})
+def sign_in(client, cas, engine, login, role="member"):
+    res = cas.sign_in(client, login)
     if role != "member":
         with engine.begin() as c:
-            c.execute(text("update users set role = :r where github_login = :l"), {"r": role, "l": login})
+            c.execute(text("update users set role = :r where netid = :l"), {"r": role, "l": login})
     return {"Authorization": f"Bearer {res.json()['api_token']}"}
 
 
 @pytest.fixture
-def member(client, github, engine):
-    return sign_in(client, github, engine, "pat")
+def member(client, cas, engine):
+    return sign_in(client, cas, engine, "pat")
 
 
 @pytest.fixture
-def other(client, github, engine):
-    return sign_in(client, github, engine, "sam")
+def other(client, cas, engine):
+    return sign_in(client, cas, engine, "sam")
 
 
 @pytest.fixture
-def admin(client, github, engine):
-    return sign_in(client, github, engine, "ada", "admin")
+def admin(client, cas, engine):
+    return sign_in(client, cas, engine, "ada", "admin")
 
 
 def upload(client, headers, data=b"session bytes"):

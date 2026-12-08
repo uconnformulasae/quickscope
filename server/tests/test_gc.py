@@ -12,9 +12,8 @@ def sha(data: bytes) -> str:
 
 
 @pytest.fixture
-def uploader(client, github, engine):
-    github.add_user("gh-pat", "pat")
-    res = client.post("/v1/auth/github", json={"github_token": "gh-pat"})
+def uploader(client, cas, engine):
+    res = cas.sign_in(client, "pat")
     return {"Authorization": f"Bearer {res.json()['api_token']}"}
 
 
@@ -82,12 +81,11 @@ def test_a_blob_with_a_session_row_is_not_an_orphan(client, uploader, engine, bl
     assert blob_store.exists(digest)
 
 
-def test_restore_after_gc_is_410_and_the_tombstone_stays(client, uploader, engine, blob_store, github):
-    github.add_user("gh-ada", "ada")
-    client.post("/v1/auth/github", json={"github_token": "gh-ada"})
+def test_restore_after_gc_is_410_and_the_tombstone_stays(client, uploader, engine, blob_store, cas):
+    cas.sign_in(client, "ada")
     with engine.begin() as c:
-        c.execute(text("update users set role = 'admin' where github_login = 'ada'"))
-    admin = {"Authorization": f"Bearer {client.post('/v1/auth/github', json={'github_token': 'gh-ada'}).json()['api_token']}"}
+        c.execute(text("update users set role = 'admin' where netid = 'ada'"))
+    admin = {"Authorization": f"Bearer {cas.sign_in(client, 'ada').json()['api_token']}"}
     digest = make_session(client, uploader, b"gone")
     client.delete(f"/v1/sessions/{digest}", headers=admin)
     delete_at(engine, digest, NOW - timedelta(days=40))

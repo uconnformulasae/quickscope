@@ -23,7 +23,7 @@ Anti-goals (a failure even if it works):
 - Build the source's design, not the earlier diagram or the earlier local-database work.
 - **Uploads are manual.** Nothing leaves a laptop until the user clicks "Upload to team" on a session (multi-select allowed). Metadata and deletes still sync automatically for sessions already on the server.
 - Uploads pass through the server (hash verified there); downloads are a presigned R2 link.
-- Sign-in is GitHub, as in the source (this settles the earlier "how do people get access" question).
+- ~~Sign-in is GitHub, as in the source.~~ **Replaced by UConn NetID (CAS) sign-in**: see `2026-12-05-netid-sign-in-design.md`. There is no GitHub sign-in and no GitHub organization check; anyone with a NetID is a `member`.
 - The server and sync loop are specified in the source; the user does not want MinIO in production, server search, or resumable uploads in v1.
 
 - **Two kinds of delete.** "Remove from this laptop" (anyone, low stakes: deletes the local file; a synced session stays in the list as *On server*; a never-uploaded session is deleted outright, as today). "Delete for team" (privileged roles only) soft-deletes on the server and **never touches any laptop's local file**: other installs drop the row from their library and keep the file.
@@ -54,7 +54,7 @@ Each phase ends in tests that can be re-run; the next starts when they pass.
 | Phase | What | Gate |
 | --- | --- | --- |
 | 0 | Client groundwork, no network: new index keys (`sha256`, `remote_rev`, `dirty`, `upload_requested`, `pending_delete`); streaming hash at the three places a file lands; one-time backfill with duplicate merge; `dirty` marking from the indexer, rename route and metadata edits; `migrate_legacy_entries` keeps the new keys | Backend tests; existing suite still green |
-| 1 | `server/` skeleton: config, Alembic migration for `users`, `api_tokens`, `sessions`, `rev_counter`; GitHub sign-in (device-flow token → org-membership check → API token, injectable GitHub client for tests); token + role dependency; `GET /v1/meta`; admin CLI | Server tests against Postgres |
+| 1 | `server/` skeleton: config, Alembic migration for `users`, `api_tokens`, `sessions`, `rev_counter`; NetID sign-in (CAS ticket → NetID → API token, injectable CAS client for tests; first built as GitHub sign-in, replaced on 2026-12-05); token + role dependency; `GET /v1/meta`; admin CLI | Server tests against Postgres |
 | 2 | Sync API: `changes`, `PUT/GET blobs`, `PUT/PATCH/DELETE sessions`, `restore`; `rev` assignment; R2/S3 adapter (MinIO in tests); `gc` job | API tests incl. concurrent `rev` ordering, idempotent retries, `422` on hash mismatch, role rules |
 | 3 | Laptop: `sync_client`, `sync_loop` (pauses during pulls and live view), sign-in flow routes, upload-to-team, download-on-open with `.part` resume, remove-download, delete-for-team; UI: Settings sign-in, status badges, Upload to team (multi-select), On-server rows | Tests against the real server app in-process; client tests |
 | 4 | **Not in scope** (deployment): compose for production, Caddyfile, deploy workflow, backups, restore drill. Only `compose.dev.yml` (Postgres + MinIO for tests), a CI test job and a short `server/README.md` are built | Tests run in CI |
@@ -62,7 +62,7 @@ Each phase ends in tests that can be re-run; the next starts when they pass.
 
 ## Left to the team
 
-All deployment: the VM, Cloudflare R2 buckets and keys, the GitHub OAuth app (and org approval of it), DNS, secrets, backups, the restore drill, the test day, and naming an owner. The source's open questions are not our concern for this build.
+All deployment: the VM, Cloudflare R2 buckets and keys, DNS, secrets, backups, the restore drill, the test day, and naming an owner. The source's open questions are not our concern for this build.
 
 ## Left to the builder
 

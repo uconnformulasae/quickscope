@@ -14,7 +14,8 @@ function status(over: Partial<SyncStatus> = {}): SyncStatus {
   return { configured: true, signed_in: false, user: null, state: 'signed_out', last_sync: null, queued_uploads: 0, notices: [], ...over };
 }
 
-const CODE = { device_code: 'dc', user_code: 'ABCD-1234', verification_uri: 'https://github.com/login/device', expires_in: 900, interval: 5 };
+const LOGIN_URL = 'https://login.uconn.edu/cas/login?service=http%3A%2F%2Flocalhost%3A8000%2Fapi%2Fsync%2Fcas%2Fcallback%3Fstate%3Dabc';
+const START = { state: 'abc', login_url: LOGIN_URL, expires_in: 600, interval: 5 };
 
 interface World {
   settings: { sync_server_url: string };
@@ -41,7 +42,7 @@ function backend(over: Partial<World> = {}) {
       return jsonResponse(w.settings);
     }
     if (path === '/api/sync/status') return jsonResponse(w.status);
-    if (path === '/api/sync/sign-in/start') return jsonResponse(CODE);
+    if (path === '/api/sync/sign-in/start') return jsonResponse(START);
     if (path === '/api/sync/sign-in/poll') {
       const next = w.polls.shift() ?? { status: 'pending', interval: 5 };
       if (next.status === 'signed_in') w.status = status({ signed_in: true, user: next.user, state: 'idle' });
@@ -65,12 +66,16 @@ function renderSection() {
   return render(<TeamSyncSettings msPerSecond={1} statusRefreshMs={60_000} />);
 }
 
+let openSpy: ReturnType<typeof vi.spyOn>;
+
 beforeEach(() => {
   fetchMock = vi.fn();
   vi.stubGlobal('fetch', fetchMock);
+  openSpy = vi.spyOn(window, 'open').mockReturnValue(null);
 });
 
 afterEach(() => {
+  openSpy.mockRestore();
   cleanup();
   vi.unstubAllGlobals();
 });
@@ -80,7 +85,7 @@ describe('TeamSyncSettings', () => {
     backend({ settings: { sync_server_url: '' }, status: status({ configured: false, state: 'off' }) });
     renderSection();
     expect(await screen.findByText(/not set up/i)).toBeTruthy();
-    expect(screen.queryByText('Sign in with GitHub')).toBeNull();
+    expect(screen.queryByText('Sign in with UConn NetID')).toBeNull();
   });
 
   it('saves the address and then offers sign-in', async () => {
@@ -89,7 +94,7 @@ describe('TeamSyncSettings', () => {
     const input = await screen.findByLabelText('Team server address');
     fireEvent.change(input, { target: { value: 'https://sync.example.org' } });
     fireEvent.click(screen.getByText('Set address'));
-    expect(await screen.findByText('Sign in with GitHub')).toBeTruthy();
+    expect(await screen.findByText('Sign in with UConn NetID')).toBeTruthy();
     expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({ sync_server_url: 'https://sync.example.org' });
   });
 
@@ -105,44 +110,46 @@ describe('TeamSyncSettings', () => {
   it('signed out: shows the sign-in button and says so', async () => {
     backend();
     renderSection();
-    expect(await screen.findByText('Sign in with GitHub')).toBeTruthy();
+    expect(await screen.findByText('Sign in with UConn NetID')).toBeTruthy();
     expect(screen.getByText(/not signed in/i)).toBeTruthy();
   });
 
-  it('sign-in shows the code and polls until signed in', async () => {
+  it('sign-in opens the UConn login, offers its link, and polls until signed in', async () => {
     const { calls } = backend({ polls: [
       { status: 'pending', interval: 5 }, { status: 'pending', interval: 5 },
       { status: 'signed_in', user: { login: 'pat', role: 'member' } },
     ] });
     renderSection();
-    fireEvent.click(await screen.findByText('Sign in with GitHub'));
-    expect(await screen.findByText('ABCD-1234')).toBeTruthy();
-    const link = screen.getByText(/github\.com\/login\/device/);
-    expect(link.closest('a')!.getAttribute('href')).toBe('https://github.com/login/device');
+    fireEvent.click(await screen.findByText('Sign in with UConn NetID'));
+    const link = await screen.findByRole('link', { name: /UConn login/i });
+    expect(link.getAttribute('href')).toBe(LOGIN_URL);
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(openSpy).toHaveBeenCalledWith(LOGIN_URL, '_blank', 'noopener');
+    expect(screen.getByText(/Waiting for you to finish signing in/)).toBeTruthy();
     expect(await screen.findByText(/signed in as pat/i)).toBeTruthy();
-    expect(screen.queryByText('ABCD-1234')).toBeNull();
+    expect(screen.queryByRole('link', { name: /UConn login/i })).toBeNull();
     expect(calls.filter((c) => c.path === '/api/sync/sign-in/poll')).toHaveLength(3);
-    expect(calls.find((c) => c.path === '/api/sync/sign-in/poll')!.body).toEqual({ device_code: 'dc', interval: 5 });
+    expect(calls.find((c) => c.path === '/api/sync/sign-in/poll')!.body).toEqual({ state: 'abc' });
   });
 
   it('shows why sign-in failed and stops polling', async () => {
-    const { calls } = backend({ polls: [{ status: 'error', error: "Your GitHub account isn't a member of the team's organization." }] });
+    const { calls } = backend({ polls: [{ status: 'error', error: "UConn didn't accept that login. Start the sign-in again." }] });
     renderSection();
-    fireEvent.click(await screen.findByText('Sign in with GitHub'));
-    expect(await screen.findByText(/isn't a member of the team's organization/)).toBeTruthy();
+    fireEvent.click(await screen.findByText('Sign in with UConn NetID'));
+    expect(await screen.findByText(/UConn didn't accept that login/)).toBeTruthy();
     const before = calls.filter((c) => c.path === '/api/sync/sign-in/poll').length;
     await new Promise((r) => setTimeout(r, 30));
     expect(calls.filter((c) => c.path === '/api/sync/sign-in/poll')).toHaveLength(before);
-    expect(screen.getByText('Sign in with GitHub')).toBeTruthy();       // can try again
+    expect(screen.getByText('Sign in with UConn NetID')).toBeTruthy();       // can try again
   });
 
-  it('cancel stops polling and hides the code', async () => {
+  it('cancel stops polling and hides the login link', async () => {
     const { calls } = backend();
     renderSection();
-    fireEvent.click(await screen.findByText('Sign in with GitHub'));
-    await screen.findByText('ABCD-1234');
+    fireEvent.click(await screen.findByText('Sign in with UConn NetID'));
+    await screen.findByRole('link', { name: /UConn login/i });
     fireEvent.click(screen.getByText('Cancel'));
-    expect(screen.queryByText('ABCD-1234')).toBeNull();
+    expect(screen.queryByRole('link', { name: /UConn login/i })).toBeNull();
     const before = calls.filter((c) => c.path === '/api/sync/sign-in/poll').length;
     await new Promise((r) => setTimeout(r, 30));
     expect(calls.filter((c) => c.path === '/api/sync/sign-in/poll')).toHaveLength(before);
@@ -153,7 +160,7 @@ describe('TeamSyncSettings', () => {
     fetchMock.mockImplementationOnce(async () => jsonResponse(status()))   // settings
       .mockImplementationOnce(async () => jsonResponse(status()));          // status
     renderSection();
-    const button = await screen.findByText('Sign in with GitHub');
+    const button = await screen.findByText('Sign in with UConn NetID');
     fetchMock.mockImplementation(async () => jsonResponse({ detail: "Can't reach the team server." }, 502));
     fireEvent.click(button);
     expect(await screen.findByText("Can't reach the team server.")).toBeTruthy();
@@ -165,14 +172,14 @@ describe('TeamSyncSettings', () => {
     renderSection();
     expect(await screen.findByText('Signed in as ada (admin)')).toBeTruthy();
     expect(screen.getByText(/2 waiting to upload/i)).toBeTruthy();
-    expect(screen.queryByText('Sign in with GitHub')).toBeNull();
+    expect(screen.queryByText('Sign in with UConn NetID')).toBeNull();
   });
 
   it('sign-out calls the route and goes back to signed out', async () => {
     const { calls } = backend({ status: status({ signed_in: true, user: { login: 'ada', role: 'member' }, state: 'idle' }) });
     renderSection();
     fireEvent.click(await screen.findByText('Sign out'));
-    expect(await screen.findByText('Sign in with GitHub')).toBeTruthy();
+    expect(await screen.findByText('Sign in with UConn NetID')).toBeTruthy();
     expect(calls.some((c) => c.path === '/api/sync/sign-out' && c.method === 'POST')).toBe(true);
   });
 
@@ -207,8 +214,8 @@ describe('TeamSyncSettings', () => {
   it('stops polling when the section goes away', async () => {
     const { calls } = backend();
     const { unmount } = renderSection();
-    fireEvent.click(await screen.findByText('Sign in with GitHub'));
-    await screen.findByText('ABCD-1234');
+    fireEvent.click(await screen.findByText('Sign in with UConn NetID'));
+    await screen.findByRole('link', { name: /UConn login/i });
     unmount();
     const before = calls.filter((c) => c.path === '/api/sync/sign-in/poll').length;
     await new Promise((r) => setTimeout(r, 30));

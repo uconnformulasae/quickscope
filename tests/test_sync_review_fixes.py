@@ -183,23 +183,24 @@ def test_the_picker_only_says_downloaded_when_the_file_is_here(monkeypatch, file
 
 
 @pytest.mark.parametrize("status,detail,words", [
-    (401, "not_in_org", "organization"),
-    (401, "not_our_app", "different app"),
+    (401, "invalid_ticket", "UConn"),
+    (400, "bad_service", "Update QuickScope"),
     (403, "disabled", "disabled"),
+    (502, "cas_unavailable", "UConn"),
 ])
 def test_a_refused_sign_in_is_explained(monkeypatch, status, detail, words):
     settings_store.update({"sync_server_url": URL})
 
     def handler(request):
         if request.url.path == "/v1/meta":
-            return httpx.Response(200, json={"github_client_id": "cid"})
+            return httpx.Response(200, json={"cas_server_url": "https://login.uconn.edu/cas"})
         return httpx.Response(status, json={"detail": detail})
 
     monkeypatch.setattr(sync_runtime, "make_client", lambda url, token: SyncClient(
         url, token, httpx.Client(transport=httpx.MockTransport(handler))))
-    monkeypatch.setattr("routes.sync.github_device_flow.poll",
-                        lambda *a: {"status": "ok", "access_token": "gho_x"})
-    body = client.post("/api/sync/sign-in/poll", json={"device_code": "dc"}).json()
+    state = client.post("/api/sync/sign-in/start").json()["state"]
+    client.get("/api/sync/cas/callback", params={"state": state, "ticket": "ST-1-pat"})
+    body = client.post("/api/sync/sign-in/poll", json={"state": state}).json()
     assert body["status"] == "error" and words in body["error"] and detail not in body["error"].split()
 
 
@@ -210,9 +211,9 @@ def sign_in(monkeypatch, url, fake):
     settings_store.update({"sync_server_url": url})
     monkeypatch.setattr(sync_runtime, "make_client", lambda u, t: fake)
     monkeypatch.setattr(sync_runtime, "request_pass", lambda: None)
-    monkeypatch.setattr("routes.sync.github_device_flow.poll",
-                        lambda *a: {"status": "ok", "access_token": "gho_pat"})
-    assert client.post("/api/sync/sign-in/poll", json={"device_code": "dc"}).json()["status"] == "signed_in"
+    state = client.post("/api/sync/sign-in/start").json()["state"]
+    client.get("/api/sync/cas/callback", params={"state": state, "ticket": "ST-1-pat"})
+    assert client.post("/api/sync/sign-in/poll", json={"state": state}).json()["status"] == "signed_in"
 
 
 def test_changing_the_address_does_not_send_the_old_token_there(monkeypatch):

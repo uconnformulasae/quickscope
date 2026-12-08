@@ -19,9 +19,6 @@ class Settings:
     s3_bucket: str
     s3_access_key: str
     s3_secret_key: str
-    github_client_id: str
-    github_client_secret: str
-    github_org: str
     s3_endpoint_url: Optional[str] = None
     s3_region: str = "auto"
     max_blob_bytes: int = 256 * 1024 * 1024
@@ -29,6 +26,7 @@ class Settings:
     token_ttl_days: int = 90
     server_version: str = __version__
     upload_tmp_dir: Optional[str] = None
+    cas_server_url: str = "https://login.uconn.edu/cas"
 
 
 _REQUIRED = {
@@ -36,9 +34,6 @@ _REQUIRED = {
     "S3_BUCKET": "s3_bucket",
     "S3_ACCESS_KEY": "s3_access_key",
     "S3_SECRET_KEY": "s3_secret_key",
-    "GITHUB_CLIENT_ID": "github_client_id",
-    "GITHUB_CLIENT_SECRET": "github_client_secret",
-    "GITHUB_ORG": "github_org",
 }
 
 
@@ -53,6 +48,13 @@ def _positive_int(env: Mapping[str, str], name: str, default: int) -> int:
     if value <= 0:
         raise ConfigError(f"{name} must be greater than zero, got {value}")
     return value
+
+
+def _https_url(env: Mapping[str, str], name: str, default: str) -> str:
+    raw = (env.get(name) or "").strip() or default
+    if not raw.startswith("https://") or len(raw) <= len("https://"):
+        raise ConfigError(f"{name} must be an https:// address, got {raw!r}")
+    return raw.rstrip("/")
 
 
 def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
@@ -70,4 +72,5 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         min_client_version=(env.get("MIN_CLIENT_VERSION") or "").strip() or "0.0.0",
         token_ttl_days=_positive_int(env, "TOKEN_TTL_DAYS", 90),
         upload_tmp_dir=(env.get("UPLOAD_TMP_DIR") or "").strip() or None,
+        cas_server_url=_https_url(env, "CAS_SERVER_URL", "https://login.uconn.edu/cas"),
     )

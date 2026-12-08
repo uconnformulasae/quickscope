@@ -16,7 +16,7 @@ SHA = "a" * 64
 
 def make_user(conn, login="pat", role="member"):
     uid = uuid.uuid4()
-    conn.execute(insert(models.users).values(id=uid, github_login=login, role=role))
+    conn.execute(insert(models.users).values(id=uid, netid=login, role=role))
     return uid
 
 
@@ -45,7 +45,7 @@ def test_role_check_rejects_unknown_role(engine):
             make_user(c, role="lead")
 
 
-def test_github_login_is_unique(engine):
+def test_netid_is_unique(engine):
     with engine.begin() as c:
         make_user(c, "pat")
     with pytest.raises(IntegrityError):
@@ -140,3 +140,10 @@ def test_migration_matches_models(engine):
     with engine.connect() as conn:
         diff = compare_metadata(MigrationContext.configure(conn), models.metadata)
     assert diff == []
+
+
+def test_users_are_keyed_by_netid_not_a_github_login(engine):
+    from sqlalchemy import inspect
+
+    columns = {c["name"] for c in inspect(engine).get_columns("users")}
+    assert "netid" in columns and "github_login" not in columns

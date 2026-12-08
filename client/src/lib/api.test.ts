@@ -293,8 +293,8 @@ describe('team sync', () => {
     expect(fetchMock.mock.calls[0][0]).toBe(`${BASE}/api/sync/status`);
   });
 
-  it('starts sign-in and returns the code to type', async () => {
-    const code = { device_code: 'dc', user_code: 'ABCD-1234', verification_uri: 'https://github.com/login/device', expires_in: 900, interval: 5 };
+  it('starts sign-in and returns the UConn login address', async () => {
+    const code = { state: 'abc', login_url: 'https://login.uconn.edu/cas/login?service=x', expires_in: 600, interval: 2 };
     fetchMock.mockResolvedValue(jsonResponse(code));
     await expect(startSignIn()).resolves.toEqual(code);
     expect(fetchMock.mock.calls[0][1].method).toBe('POST');
@@ -306,10 +306,10 @@ describe('team sync', () => {
     await expect(startSignIn()).rejects.toThrow('Set the team server address first.');
   });
 
-  it('polls with the device code and interval', async () => {
-    fetchMock.mockResolvedValue(jsonResponse({ status: 'pending', interval: 5 }));
-    await expect(pollSignIn('dc', 5)).resolves.toEqual({ status: 'pending', interval: 5 });
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ device_code: 'dc', interval: 5 });
+  it('polls with the sign-in state', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ status: 'pending', interval: 2 }));
+    await expect(pollSignIn('abc')).resolves.toEqual({ status: 'pending', interval: 2 });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ state: 'abc' });
     expect(fetchMock.mock.calls[0][0]).toBe(`${BASE}/api/sync/sign-in/poll`);
   });
 

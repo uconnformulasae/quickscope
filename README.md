@@ -140,7 +140,7 @@ Optional env overrides:
 
 ## Team sync (optional)
 
-QuickScope can share sessions with your team through a sync server (see `server/README.md`). It is off by default. To try it locally: start Postgres with `docker compose -f server/compose.dev.yml up -d`, run the server as described in `server/README.md`, then in **Settings → Team sync** enter the server address (`https://…`, or `http://localhost:…` for development) and sign in with GitHub. Nothing is uploaded until you choose **Upload to team** on a session. Deploying the server is not covered here.
+QuickScope can share sessions with your team through a sync server (see `server/README.md`). It is off by default. To try it locally: start Postgres with `docker compose -f server/compose.dev.yml up -d`, run the server as described in `server/README.md`, then in **Settings → Team sync** enter the server address (`https://…`, or `http://localhost:…` for development) and sign in with your UConn NetID (a browser window opens for UConn's login). Nothing is uploaded until you choose **Upload to team** on a session. Deploying the server is not covered here.
 
 ## AiM Device Connection
 

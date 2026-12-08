@@ -14,7 +14,7 @@ users = Table(
     "users",
     metadata,
     Column("id", UUID(as_uuid=True), primary_key=True),
-    Column("github_login", Text, nullable=False, unique=True),
+    Column("netid", Text, nullable=False, unique=True),
     Column("role", Text, nullable=False),
     Column("disabled_at", DateTime(timezone=True), nullable=True),
     CheckConstraint("role in ('member', 'admin')", name="users_role_check"),

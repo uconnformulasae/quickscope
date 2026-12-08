@@ -78,7 +78,8 @@ def make_admin(login: str) -> None:
 
 
 def client_for(url: str, login: str) -> SyncClient:
-    token = SyncClient(url, None).github_sign_in(f"gh-{login}")["api_token"]
+    service = "http://localhost:51234/api/sync/cas/callback?state=" + "a" * 43
+    token = SyncClient(url, None).cas_sign_in(f"ST-{login}", service)["api_token"]
     return SyncClient(url, token)
 
 

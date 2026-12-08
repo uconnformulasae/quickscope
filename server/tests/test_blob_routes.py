@@ -12,15 +12,14 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def member_headers(client, github, login="pat", token="gh-1"):
-    github.add_user(token, login)
-    res = client.post("/v1/auth/github", json={"github_token": token})
+def member_headers(client, cas, login="pat"):
+    res = cas.sign_in(client, login)
     return {"Authorization": f"Bearer {res.json()['api_token']}"}
 
 
 @pytest.fixture
-def headers(client, github):
-    return member_headers(client, github)
+def headers(client, cas):
+    return member_headers(client, cas)
 
 
 def put(client, headers, data: bytes, path_sha: str | None = None):
@@ -57,15 +56,15 @@ def test_empty_body_is_refused(client, headers, blob_store):
 
 
 @pytest.fixture
-def small_client(settings, engine, blob_store, github, tmp_path):
+def small_client(settings, engine, blob_store, cas, tmp_path):
     small = dataclasses.replace(settings, max_blob_bytes=1024, upload_tmp_dir=str(tmp_path / "tmp"))
     (tmp_path / "tmp").mkdir()
-    with TestClient(create_app(small, blob_store, github, engine)) as c:
+    with TestClient(create_app(small, blob_store, cas, engine)) as c:
         yield c
 
 
-def test_over_the_cap_is_413(small_client, github, blob_store, tmp_path):
-    headers = member_headers(small_client, github)
+def test_over_the_cap_is_413(small_client, cas, blob_store, tmp_path):
+    headers = member_headers(small_client, cas)
     data = b"x" * 2048
     res = put(small_client, headers, data)
     assert res.status_code == 413
@@ -73,15 +72,15 @@ def test_over_the_cap_is_413(small_client, github, blob_store, tmp_path):
     assert list((tmp_path / "tmp").iterdir()) == []
 
 
-def test_exactly_at_the_cap_is_accepted(small_client, github, blob_store):
-    headers = member_headers(small_client, github)
+def test_exactly_at_the_cap_is_accepted(small_client, cas, blob_store):
+    headers = member_headers(small_client, cas)
     data = b"y" * 1024
     assert put(small_client, headers, data).status_code == 200
     assert blob_store.exists(sha(data))
 
 
-def test_chunked_body_without_content_length_is_hashed_and_capped(small_client, github, blob_store, tmp_path):
-    headers = member_headers(small_client, github)
+def test_chunked_body_without_content_length_is_hashed_and_capped(small_client, cas, blob_store, tmp_path):
+    headers = member_headers(small_client, cas)
 
     def chunks(total):
         for _ in range(total // 256):
@@ -121,11 +120,11 @@ def test_download_of_a_missing_blob_is_404(client, headers):
     assert client.get(f"/v1/blobs/{sha(b'nothing')}", headers=headers, follow_redirects=False).status_code == 404
 
 
-def test_temp_files_are_removed_after_every_outcome(settings, engine, blob_store, github, tmp_path):
+def test_temp_files_are_removed_after_every_outcome(settings, engine, blob_store, cas, tmp_path):
     cfg = dataclasses.replace(settings, upload_tmp_dir=str(tmp_path / "tmp"))
     (tmp_path / "tmp").mkdir()
-    with TestClient(create_app(cfg, blob_store, github, engine)) as c:
-        headers = member_headers(c, github)
+    with TestClient(create_app(cfg, blob_store, cas, engine)) as c:
+        headers = member_headers(c, cas)
         put(c, headers, b"good bytes")                              # stored
         put(c, headers, b"mismatch", path_sha=sha(b"something"))   # rejected
         put(c, headers, b"good bytes")                              # already exists

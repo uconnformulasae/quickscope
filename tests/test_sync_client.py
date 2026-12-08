@@ -26,19 +26,20 @@ def ok(body):
 
 
 def test_meta_sends_no_token_and_a_three_second_timeout():
-    c, seen = client_with(ok({"server_version": "1", "min_client_version": "0.0.0", "github_client_id": "cid"}))
-    assert c.meta()["github_client_id"] == "cid"
+    c, seen = client_with(ok({"server_version": "1", "min_client_version": "0.0.0", "cas_server_url": "https://login.uconn.edu/cas"}))
+    assert c.meta()["cas_server_url"] == "https://login.uconn.edu/cas"
     req = seen[0]
     assert (req.method, str(req.url)) == ("GET", f"{BASE}/v1/meta")
     assert "authorization" not in req.headers
     assert req.extensions["timeout"]["read"] == 3 and req.extensions["timeout"]["connect"] == 3
 
 
-def test_github_sign_in_posts_the_token_without_authorization():
-    c, seen = client_with(ok({"api_token": "t", "expires_at": "x", "user": {"login": "pat", "role": "member"}}), token=None)
-    assert c.github_sign_in("gho_abc")["user"]["login"] == "pat"
+def test_cas_sign_in_posts_the_ticket_and_address_without_authorization():
+    c, seen = client_with(ok({"api_token": "t", "expires_at": "x", "user": {"login": "pat12345", "role": "member"}}), token=None)
+    assert c.cas_sign_in("ST-1-abc", "http://localhost:5/api/sync/cas/callback?state=x")["user"]["login"] == "pat12345"
     req = seen[0]
-    assert (req.method, req.url.path, json.loads(req.content)) == ("POST", "/v1/auth/github", {"github_token": "gho_abc"})
+    assert (req.method, req.url.path, json.loads(req.content)) == (
+        "POST", "/v1/auth/cas", {"ticket": "ST-1-abc", "service": "http://localhost:5/api/sync/cas/callback?state=x"})
     assert "authorization" not in req.headers
 
 

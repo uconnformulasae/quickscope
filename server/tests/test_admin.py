@@ -6,7 +6,7 @@ from quickscope_server.admin import run
 
 def rows(engine):
     with engine.connect() as c:
-        return c.execute(text("select github_login, role, disabled_at is not null from users order by 1")).all()
+        return c.execute(text("select netid, role, disabled_at is not null from users order by 1")).all()
 
 
 def test_set_role_creates_a_missing_user_so_an_admin_can_be_provisioned_first(engine, capsys):
@@ -42,10 +42,11 @@ def test_disable_unknown_user_is_an_error(engine, capsys):
     assert "ghost" in capsys.readouterr().err
 
 
-def test_logins_are_matched_ignoring_case(engine):
-    run(["set-role", "Pat", "admin"], engine)
-    run(["set-role", "pat", "member"], engine)
-    assert rows(engine) == [("Pat", "member", False)]
+def test_netids_are_matched_ignoring_case_and_stored_in_lower_case(engine):
+    run(["set-role", "Pat12345", "admin"], engine)
+    run(["set-role", "pat12345", "member"], engine)
+    assert rows(engine) == [("pat12345", "member", False)]
+    assert run(["disable", "PAT12345"], engine) == 0
 
 
 def test_list_shows_logins_roles_and_disabled(engine, capsys):

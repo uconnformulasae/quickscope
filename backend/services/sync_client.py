@@ -102,8 +102,9 @@ class SyncClient:
     def meta(self) -> dict:
         return self._json("GET", "/v1/meta", auth=False, timeout=httpx.Timeout(META_TIMEOUT_S))
 
-    def github_sign_in(self, github_token: str) -> dict:
-        return self._json("POST", "/v1/auth/github", auth=False, json={"github_token": github_token})
+    def cas_sign_in(self, ticket: str, service: str) -> dict:
+        """Trade a UConn CAS ticket (made for ``service``) for an API token."""
+        return self._json("POST", "/v1/auth/cas", auth=False, json={"ticket": ticket, "service": service})
 
     def changes(self, since: int, limit: int = 500) -> dict:
         return self._json("GET", "/v1/changes", params={"since": since, "limit": limit})

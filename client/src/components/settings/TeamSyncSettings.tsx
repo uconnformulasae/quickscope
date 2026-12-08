@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   clearSyncNotices, getSettings, getSyncStatus, pollSignIn, signOutOfTeam, startSignIn, updateSettings,
-  type DeviceCode, type SyncStatus,
+  type SignInStart, type SyncStatus,
 } from '../../lib/api';
 import { DeletedSessions } from './DeletedSessions';
 
@@ -27,13 +27,13 @@ function formatWhen(iso: string | null): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
 }
 
-/** "Team sync" section of the Settings dialog: server address, GitHub sign-in, status. */
+/** "Team sync" section of the Settings dialog: server address, UConn NetID sign-in, status. */
 export function TeamSyncSettings({ msPerSecond = 1000, statusRefreshMs = 5000 }: TeamSyncSettingsProps) {
   const [address, setAddress] = useState('');
   const [status, setStatus] = useState<SyncStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [device, setDevice] = useState<DeviceCode | null>(null);
+  const [signIn, setSignIn] = useState<SignInStart | null>(null);
   const alive = useRef(true);
   const pollTimer = useRef<ReturnType<typeof setTimeout>>();
   const pollRun = useRef(0);          // bumped to cancel an in-flight sign-in
@@ -79,40 +79,41 @@ export function TeamSyncSettings({ msPerSecond = 1000, statusRefreshMs = 5000 }:
   const stopSignIn = () => {
     pollRun.current += 1;
     if (pollTimer.current) clearTimeout(pollTimer.current);
-    setDevice(null);
+    setSignIn(null);
   };
 
   const beginSignIn = async () => {
     setError(null);
-    let code: DeviceCode;
+    let started: SignInStart;
     try {
-      code = await startSignIn();
+      started = await startSignIn();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not start sign-in');
       return;
     }
     if (!alive.current) return;
     const run = ++pollRun.current;
-    setDevice(code);
+    setSignIn(started);
+    window.open(started.login_url, '_blank', 'noopener');     // the link below is there if this is blocked
 
-    const poll = async (deviceCode: string, interval: number) => {
+    const poll = (interval: number) => {
       pollTimer.current = setTimeout(async () => {
         if (run !== pollRun.current) return;
         try {
-          const result = await pollSignIn(deviceCode, interval);
+          const result = await pollSignIn(started.state);
           if (run !== pollRun.current) return;
-          if (result.status === 'pending') return poll(deviceCode, result.interval);
-          setDevice(null);
+          if (result.status === 'pending') return poll(result.interval);
+          setSignIn(null);
           if (result.status === 'error') setError(result.error);
           await refreshStatus();
         } catch (err) {
           if (run !== pollRun.current) return;
-          setDevice(null);
+          setSignIn(null);
           setError(err instanceof Error ? err.message : 'Sign-in failed');
         }
       }, interval * msPerSecond);
     };
-    poll(code.device_code, code.interval);
+    poll(started.interval);
   };
 
   const signOut = async () => {
@@ -160,25 +161,23 @@ export function TeamSyncSettings({ msPerSecond = 1000, statusRefreshMs = 5000 }:
           <p className="text-xs text-muted-foreground">Not set up. Enter your team server address to start syncing.</p>
         )}
 
-        {status?.configured && !status.signed_in && !device && (
+        {status?.configured && !status.signed_in && !signIn && (
           <div className="flex items-center gap-3">
             <p className="text-xs text-muted-foreground flex-1">Not signed in. You can still use QuickScope on its own.</p>
-            <button type="button" onClick={beginSignIn} className={buttonCls}>Sign in with GitHub</button>
+            <button type="button" onClick={beginSignIn} className={buttonCls}>Sign in with UConn NetID</button>
           </div>
         )}
 
-        {device && (
+        {signIn && (
           <div className="rounded-md border border-border bg-muted/30 px-3 py-3 space-y-2">
             <p className="text-xs text-muted-foreground">
-              Go to{' '}
-              <a href={device.verification_uri} target="_blank" rel="noreferrer" className="text-primary-text underline">
-                {device.verification_uri.replace(/^https?:\/\//, '')}
-              </a>{' '}
-              and enter this code:
+              Log in with your NetID in the browser window that just opened. If it didn't open,{' '}
+              <a href={signIn.login_url} target="_blank" rel="noreferrer" className="text-primary-text underline">
+                open the UConn login
+              </a>.
             </p>
-            <p className="font-mono text-lg tracking-widest text-foreground">{device.user_code}</p>
             <div className="flex items-center justify-between">
-              <p className="text-[11px] text-muted-foreground">Waiting for you to finish on GitHub…</p>
+              <p className="text-[11px] text-muted-foreground">Waiting for you to finish signing in…</p>
               <button type="button" onClick={stopSignIn} className={quietButtonCls}>Cancel</button>
             </div>
           </div>

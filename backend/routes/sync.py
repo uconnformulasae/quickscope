@@ -1,4 +1,4 @@
-"""Team sync routes: status, GitHub sign-in, upload requests and team deletes.
+"""Team sync routes: status, UConn NetID sign-in, upload requests and team deletes.
 
 The token never leaves the backend: the frontend only ever sees who is signed in.
 """
@@ -6,11 +6,13 @@ The token never leaves the backend: the frontend only ever sees who is signed in
 from __future__ import annotations
 
 import re
+from html import escape
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
-from services import github_device_flow, session_store, sync_runtime, sync_state, token_store
+from services import cas_sign_in, session_store, sync_runtime, sync_state, token_store
 from services.sync_client import SyncError, SyncForbidden, SyncRejected, SyncUnauthorized, SyncUnreachable
 from services.sync_index import derive_sync_state
 
@@ -74,55 +76,74 @@ def _team_client():  # noqa: ANN202
 
 
 @router.post("/sync/sign-in/start")
-def sign_in_start() -> dict:
-    """Begin GitHub's device flow: returns the code the person types at github.com/login/device."""
+def sign_in_start(request: Request) -> dict:
+    """Begin the UConn NetID sign-in: returns the UConn login address to open in the browser."""
     _, team = _team_client()
     try:
-        client_id = team.meta()["github_client_id"]
-    except (SyncError, KeyError):
+        cas_url = team.meta().get("cas_server_url")
+    except SyncError:
         raise HTTPException(502, "Can't reach the team server. Check the address and your connection.")
-    try:
-        return github_device_flow.start(client_id)
-    except github_device_flow.GitHubUnavailable:
-        raise HTTPException(502, "Can't reach GitHub right now. Check your connection and try again.")
+    if not cas_sign_in.is_https(cas_url):
+        raise HTTPException(502, "The team server gave an unusable UConn login address. It may need updating.")
+    return cas_sign_in.start(cas_url, cas_sign_in.own_port(request.url.port))
 
 
 _REFUSALS = {
-    "not_in_org": "Your GitHub account isn't a member of the team's organization.",
-    "not_our_app": "GitHub gave a token for a different app. Start the sign-in again.",
+    "invalid_ticket": "UConn didn't accept that login. Start the sign-in again.",
+    "bad_service": "This version of QuickScope can't sign in to the team server. Update QuickScope and try again.",
     "disabled": "Your team account has been disabled. Ask a team admin.",
+    "cas_unavailable": "Can't reach UConn's login service right now. Try again in a few minutes.",
 }
 
 
 def _refusal(exc: SyncError) -> str:
     """Why the server said no, in words. (A 401 or 403 carries its reason as the message.)"""
     detail = getattr(exc, "detail", None) or str(exc)
-    return _REFUSALS.get(detail, f"The team server refused the sign-in ({detail or 'no reason given'}).")
+    if detail in _REFUSALS:
+        return _REFUSALS[detail]
+    status = getattr(exc, "status", None)
+    return f"The team server couldn't sign you in{f' (error {status})' if status else ''}."
 
 
-class PollRequest(BaseModel):
-    device_code: str
-    interval: int = 5
+def _page(message: str, ok: bool) -> HTMLResponse:
+    title = "Signed in" if ok else "Sign-in didn't finish"
+    html = (
+        "<!doctype html><meta charset='utf-8'><title>QuickScope</title>"
+        "<body style='font-family:system-ui;max-width:32rem;margin:15vh auto;padding:0 1rem'>"
+        f"<h2>{title}</h2><p>{escape(message)}</p></body>"
+    )
+    return HTMLResponse(html, status_code=200 if ok else 400,
+                        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
 
-@router.post("/sync/sign-in/poll")
-def sign_in_poll(body: PollRequest) -> dict:
-    url, team = _team_client()
-    try:
-        client_id = team.meta()["github_client_id"]
-        result = github_device_flow.poll(client_id, body.device_code, body.interval)
-    except (SyncError, KeyError):
-        raise HTTPException(502, "Can't reach the team server. Check the address and your connection.")
-    except github_device_flow.GitHubUnavailable:
-        raise HTTPException(502, "Can't reach GitHub right now. Check your connection and try again.")
-    if result["status"] != "ok":
-        return result
-    try:
-        signed = team.github_sign_in(result["access_token"])   # the GitHub token is used once and dropped
-    except SyncUnreachable:
-        raise HTTPException(502, "Can't reach the team server. Check the address and your connection.")
-    except SyncError as exc:
-        return {"status": "error", "error": _refusal(exc)}
+@router.get("/sync/cas/callback")
+def cas_callback(state: str = "", ticket: str = "") -> HTMLResponse:
+    """Where UConn sends the browser after a NetID login. The ticket goes to the team server
+    and is dropped; the page only says how it went."""
+    service = cas_sign_in.claim(state)
+    if service is None:
+        return _page("This sign-in expired or was already used. Go back to QuickScope and start again.", False)
+    url = sync_runtime.server_url()
+    if not ticket:
+        message = "The sign-in wasn't finished at UConn. Start again from QuickScope."
+    elif not url:
+        message = _NEEDS_ADDRESS
+    else:
+        try:
+            signed = sync_runtime.make_client(url, None).cas_sign_in(ticket, service)   # the ticket is used once and dropped
+            _remember_sign_in(url, signed)
+        except SyncUnreachable:
+            message = "Can't reach the team server. Check the address and your connection."
+        except SyncError as exc:
+            message = _refusal(exc)
+        else:
+            cas_sign_in.finish(state, {"status": "signed_in", "user": sync_state.load()["user"]})
+            return _page("You're signed in to QuickScope. You can close this tab.", True)
+    cas_sign_in.finish(state, {"status": "error", "error": message})
+    return _page(message, False)
+
+
+def _remember_sign_in(url: str, signed: dict) -> None:
     previous = sync_state.load()["server"]
     if previous and previous != url:
         session_store.forget_server()           # revisions and links from another server mean nothing here
@@ -133,7 +154,15 @@ def sign_in_poll(body: PollRequest) -> dict:
     state["user"] = {"login": signed["user"]["login"], "role": signed["user"]["role"]}
     sync_state.save(state)
     sync_runtime.request_pass()
-    return {"status": "signed_in", "user": state["user"]}
+
+
+class PollRequest(BaseModel):
+    state: str
+
+
+@router.post("/sync/sign-in/poll")
+def sign_in_poll(body: PollRequest) -> dict:
+    return cas_sign_in.poll(body.state)
 
 
 @router.post("/sync/sign-out")
