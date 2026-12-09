@@ -1,4 +1,4 @@
-"""``PUT /v1/blobs/{sha256}`` (verified upload) and ``GET`` (redirect to a presigned URL)."""
+"""``PUT /v1/blobs/{sha256}`` (verified upload) and ``GET`` (redirect to a short-lived download link)."""
 
 from __future__ import annotations
 
@@ -10,9 +10,10 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import RedirectResponse
+from fastapi.responses import FileResponse, RedirectResponse
 
 from quickscope_server.auth import current_user
+from quickscope_server.blobs import DiskBlobStore
 
 router = APIRouter(prefix="/v1")
 
@@ -74,4 +75,21 @@ async def get_blob(sha256: str, request: Request, _user=Depends(current_user)) -
     store = request.app.state.blob_store
     if not await run_in_threadpool(store.exists, sha256):
         raise HTTPException(404, "not_found")
-    return RedirectResponse(store.presigned_get_url(sha256, 300), status_code=302)
+    url = store.presigned_get_url(sha256, 300)
+    if url.startswith("/"):                       # disk storage: the file is served from here
+        url = str(request.base_url).rstrip("/") + url
+    return RedirectResponse(url, status_code=302)
+
+
+@router.get("/files/{sha256}")
+async def get_file(sha256: str, request: Request, expires: str = "", sig: str = "") -> FileResponse:
+    """A disk-stored file. No token: the signed, expiring link is the permission."""
+    sha256 = checked_sha(sha256)
+    store = request.app.state.blob_store
+    if not isinstance(store, DiskBlobStore):
+        raise HTTPException(404, "not_found")
+    if not store.link_is_good(sha256, expires, sig):
+        raise HTTPException(403, "bad_link")
+    if not store.exists(sha256):
+        raise HTTPException(404, "not_found")
+    return FileResponse(store.path(sha256), media_type="application/octet-stream")

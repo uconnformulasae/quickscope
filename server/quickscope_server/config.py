@@ -16,9 +16,10 @@ class ConfigError(RuntimeError):
 @dataclass(frozen=True)
 class Settings:
     database_url: str
-    s3_bucket: str
-    s3_access_key: str
-    s3_secret_key: str
+    s3_bucket: str = ""
+    s3_access_key: str = ""
+    s3_secret_key: str = ""
+    files_dir: Optional[str] = None        # set: keep files on this disk instead of S3
     s3_endpoint_url: Optional[str] = None
     s3_region: str = "auto"
     max_blob_bytes: int = 256 * 1024 * 1024
@@ -29,8 +30,7 @@ class Settings:
     cas_server_url: str = "https://login.uconn.edu/cas"
 
 
-_REQUIRED = {
-    "DATABASE_URL": "database_url",
+_S3_REQUIRED = {
     "S3_BUCKET": "s3_bucket",
     "S3_ACCESS_KEY": "s3_access_key",
     "S3_SECRET_KEY": "s3_secret_key",
@@ -58,14 +58,17 @@ def _https_url(env: Mapping[str, str], name: str, default: str) -> str:
 
 
 def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
+    files_dir = (env.get("FILES_DIR") or "").strip() or None
+    required = {"DATABASE_URL": "database_url", **({} if files_dir else _S3_REQUIRED)}
     values = {}
-    for var, field in _REQUIRED.items():
+    for var, field in required.items():
         raw = (env.get(var) or "").strip()
         if not raw:
             raise ConfigError(f"{var} is required")
         values[field] = raw
     return Settings(
         **values,
+        files_dir=files_dir,
         s3_endpoint_url=(env.get("S3_ENDPOINT_URL") or "").strip() or None,
         s3_region=(env.get("S3_REGION") or "").strip() or "auto",
         max_blob_bytes=_positive_int(env, "MAX_BLOB_BYTES", 256 * 1024 * 1024),

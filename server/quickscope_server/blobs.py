@@ -1,8 +1,15 @@
-"""Where session files live: an S3-compatible bucket (Cloudflare R2 in production)."""
+"""Where session files live: an S3-compatible bucket, or a folder on the server's own disk."""
 
 from __future__ import annotations
 
-from datetime import datetime
+import hashlib
+import hmac
+import os
+import secrets
+import shutil
+import tempfile
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator, Protocol
 
@@ -13,6 +20,10 @@ from botocore.exceptions import ClientError
 from quickscope_server.config import Settings
 
 PREFIX = "blobs/"
+
+
+def make_blob_store(settings: Settings) -> "BlobStore":
+    return DiskBlobStore(settings.files_dir) if settings.files_dir else S3BlobStore(settings)
 
 
 class BlobStore(Protocol):
@@ -65,3 +76,70 @@ class S3BlobStore:
         for page in self._s3.get_paginator("list_objects_v2").paginate(Bucket=self._bucket, Prefix=PREFIX):
             for obj in page.get("Contents", []):
                 yield obj["Key"][len(PREFIX):], obj["LastModified"]
+
+
+class DiskBlobStore:
+    """Immutable files at ``<root>/blobs/<sha256>``.
+
+    Downloads work like S3's: the link is good for a few minutes and needs no token,
+    because it carries an HMAC of the file and the expiry. The signing key is kept
+    next to the files, so links survive a restart.
+    """
+
+    def __init__(self, root: str | Path) -> None:
+        self._dir = Path(root) / "blobs"
+        self._dir.mkdir(parents=True, exist_ok=True)
+        self._key = self._load_key(Path(root) / ".signing-key")
+
+    @staticmethod
+    def _load_key(path: Path) -> bytes:
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            pass
+        else:
+            with os.fdopen(fd, "wb") as out:
+                out.write(secrets.token_bytes(32))
+        key = path.read_bytes()
+        if len(key) < 32:
+            raise RuntimeError(f"{path} is damaged; delete it and restart")
+        return key
+
+    def path(self, sha: str) -> Path:
+        return self._dir / sha
+
+    def exists(self, sha: str) -> bool:
+        return self.path(sha).is_file()
+
+    def put_file(self, sha: str, path: Path) -> None:
+        # Copy beside the final name, then rename: a file is either whole or absent.
+        fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=self._dir)
+        try:
+            with os.fdopen(fd, "wb") as out, open(path, "rb") as src:
+                shutil.copyfileobj(src, out)
+                out.flush()
+                os.fsync(out.fileno())
+            os.replace(tmp, self.path(sha))
+        finally:
+            Path(tmp).unlink(missing_ok=True)
+
+    def _sign(self, sha: str, expires: str) -> str:
+        return hmac.new(self._key, f"{sha}:{expires}".encode(), hashlib.sha256).hexdigest()
+
+    def presigned_get_url(self, sha: str, expires_s: int = 300) -> str:
+        """A path on this server; the route makes it a full address."""
+        expires = str(int(time.time()) + expires_s)
+        return f"/v1/files/{sha}?expires={expires}&sig={self._sign(sha, expires)}"
+
+    def link_is_good(self, sha: str, expires: str, sig: str) -> bool:
+        if not hmac.compare_digest(self._sign(sha, expires).encode(), sig.encode()):
+            return False
+        return time.time() <= int(expires)      # signed by us, so it is a number
+
+    def delete(self, sha: str) -> None:
+        self.path(sha).unlink(missing_ok=True)
+
+    def list_blobs(self) -> Iterator[tuple[str, datetime]]:
+        for path in self._dir.iterdir():
+            if not path.name.startswith("."):
+                yield path.name, datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)

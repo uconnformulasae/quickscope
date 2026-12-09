@@ -44,12 +44,12 @@ def run_gc(engine: Engine, blob_store: BlobStore, now: datetime) -> dict:
 
 
 def main() -> int:
-    from quickscope_server.blobs import S3BlobStore
+    from quickscope_server.blobs import make_blob_store
     from quickscope_server.config import load_settings
     from quickscope_server.db import make_engine
 
     settings = load_settings()
-    result = run_gc(make_engine(settings.database_url), S3BlobStore(settings), datetime.now(timezone.utc))
+    result = run_gc(make_engine(settings.database_url), make_blob_store(settings), datetime.now(timezone.utc))
     print(result)
     return 0
 

@@ -111,6 +111,21 @@ describe('SessionBrowser', () => {
     expect(screen.getByText('No sessions match your search')).toBeTruthy();
   });
 
+  it('filters by notes, including for a session the team has but this laptop does not', async () => {
+    routes['/api/sessions'] = () => [
+      session({ id: 'a', filename: 'a.xrk', notes: 'Brake fade on lap 4' }),
+      session({ id: 'b', filename: 'b.xrk', notes: 'Clean run', sync_state: 'on_server' }),
+      session({ id: 'c', filename: 'c.xrk', notes: 'brake bias test', sync_state: 'on_server' }),
+    ];
+    renderBrowser();
+    await screen.findByText('a.xrk');
+    fireEvent.change(screen.getByPlaceholderText('Search sessions...'), { target: { value: 'BRAKE' } });
+    expect(rows()).toHaveLength(2);
+    expect(screen.getByText('a.xrk')).toBeTruthy();
+    expect(screen.getByText('c.xrk')).toBeTruthy();
+    expect(screen.queryByText('b.xrk')).toBeNull();
+  });
+
   it('loads a session on click', async () => {
     const info = { durationMs: 1 };
     routes['/api/sessions/old/load'] = () => info;

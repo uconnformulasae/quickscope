@@ -431,7 +431,9 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
         s.filename.toLowerCase().includes(q) ||
         s.track_name?.toLowerCase().includes(q) ||
         s.driver_name?.toLowerCase().includes(q) ||
-        s.vehicle_name?.toLowerCase().includes(q)
+        s.vehicle_name?.toLowerCase().includes(q) ||
+        s.aim_session_id?.toLowerCase().includes(q) ||
+        s.notes?.toLowerCase().includes(q)
       );
     });
     return filtered.sort((a, b) => {

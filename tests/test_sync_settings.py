@@ -10,8 +10,19 @@ from services import settings_store
 client = TestClient(app)
 
 
-def test_sync_url_default_is_empty_so_sync_is_off():
-    assert settings_store.DEFAULTS["sync_server_url"] == ""
+TEAM = "http://137.99.8.39:8765"
+SHIPPED_DEFAULT = settings_store.DEFAULTS["sync_server_url"]    # read before conftest blanks it
+
+
+def test_the_app_ships_pointing_at_the_team_server(monkeypatch):
+    assert SHIPPED_DEFAULT == TEAM
+    monkeypatch.setitem(settings_store.DEFAULTS, "sync_server_url", SHIPPED_DEFAULT)
+    assert client.get("/api/settings").json()["sync_server_url"] == TEAM
+
+
+def test_a_cleared_address_stays_cleared(monkeypatch):
+    monkeypatch.setitem(settings_store.DEFAULTS, "sync_server_url", SHIPPED_DEFAULT)
+    client.put("/api/settings", json={"sync_server_url": ""})
     assert client.get("/api/settings").json()["sync_server_url"] == ""
 
 
@@ -25,13 +36,16 @@ def test_sync_url_default_is_empty_so_sync_is_off():
     ("http://127.0.0.1:8001/", "http://127.0.0.1:8001"),
     ("http://[::1]:8001", "http://[::1]:8001"),
     ("HTTPS://Sync.Example.ORG", "https://sync.example.org"),
+    ("http://137.99.8.39:8765/", "http://137.99.8.39:8765"),
 ])
 def test_validate_sync_url_accepts_and_normalises(raw, expected):
     assert validate_sync_url(raw) == expected
 
 
 @pytest.mark.parametrize("raw", [
-    "http://evil.example", "http://192.168.1.5:8000", "ftp://x.example", "javascript:alert(1)", "file:///etc/passwd",
+    "http://evil.example", "http://192.168.1.5:8000",
+    "http://137.99.8.39", "http://137.99.8.39:8000", "http://137.99.8.40:8765", "http://137.99.8.39.evil.example:8765",
+    "ftp://x.example", "javascript:alert(1)", "file:///etc/passwd",
     "https://", "https:///path", "https://user:pw@sync.example.org", "https://sync.example.org?x=1",
     "https://sync.example.org#frag", "sync.example.org", "https://" + "a" * 300 + ".org", "https://bad host.org",
     5, None, ["https://x.org"],

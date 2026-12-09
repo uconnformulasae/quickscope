@@ -123,11 +123,15 @@ def validate_device_ip(value: object) -> str:
 
 
 _LOCAL_SYNC_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+# The team's own server, which has no https yet: the one remote address allowed over plain
+# http, so the sign-in token crosses that network unencrypted. Make this https when it can be.
+TEAM_SERVER_URL = "http://137.99.8.39:8765"
 MAX_SYNC_URL_LEN = 200
 
 
 def validate_sync_url(value: object) -> str:
-    """The team server's address: empty (sync off), ``https://host``, or plain ``http`` only for this machine.
+    """The team server's address: empty (sync off), ``https://host``, or plain ``http`` only for
+    this machine and :data:`TEAM_SERVER_URL`.
 
     Anything else would send the sign-in token over the open network or to an arbitrary
     scheme. Credentials, queries and fragments are rejected; a trailing slash is dropped.
@@ -150,7 +154,8 @@ def validate_sync_url(value: object) -> str:
     scheme = parts.scheme.lower()
     if scheme not in ("https", "http") or not host:
         raise InvalidInput("Team server address must look like https://sync.example.org")
-    if scheme == "http" and host not in _LOCAL_SYNC_HOSTS:
+    team = urlsplit(TEAM_SERVER_URL)
+    if scheme == "http" and host not in _LOCAL_SYNC_HOSTS and (host, port) != (team.hostname, team.port):
         raise InvalidInput("Use https:// for a team server (plain http is only allowed for localhost)")
     if parts.username or parts.password or parts.query or parts.fragment:
         raise InvalidInput("Team server address can't include a login, query or fragment")

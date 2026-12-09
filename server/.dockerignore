@@ -1,0 +1,4 @@
+*
+!pyproject.toml
+!quickscope_server
+**/__pycache__

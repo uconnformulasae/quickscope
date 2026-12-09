@@ -53,6 +53,8 @@ def isolated_data_dir(tmp_path, monkeypatch):
         token_store,
     )
 
+    # No test may reach the real team server: sync starts unconfigured.
+    monkeypatch.setitem(settings_store.DEFAULTS, "sync_server_url", "")
     data_dir = tmp_path / "qs_data"
     sessions_dir = data_dir / "sessions"
     sessions_dir.mkdir(parents=True)

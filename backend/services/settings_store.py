@@ -8,7 +8,7 @@ from pathlib import Path
 from config import DATA_DIR
 from services.json_store import load_json, save_json
 from sanitize import (
-    InvalidInput, validate_device_ip, validate_device_port, validate_sync_url, validate_wifi_ssid,
+    TEAM_SERVER_URL, InvalidInput, validate_device_ip, validate_device_port, validate_sync_url, validate_wifi_ssid,
 )
 
 SETTINGS_FILE = DATA_DIR / "settings.json"
@@ -17,8 +17,8 @@ DEFAULTS = {
     "aim_wifi_ssid": "AiM-EVO5-00740-UConn-EV",
     "aim_device_ip": "10.0.0.1",
     "aim_device_port": 2000,
-    # Team sync is off until this is set (and the user signs in); there is no default server.
-    "sync_server_url": "",
+    # Nothing is sent there until the user signs in. Clearing the address turns sync off.
+    "sync_server_url": TEAM_SERVER_URL,
 }
 
 ALLOWED_KEYS = frozenset(DEFAULTS.keys())
