@@ -115,6 +115,10 @@ def _push_uploads(client: _Client, result: PassResult) -> None:
         if path is None:
             continue
         name = row["filename"]
+        missing = session_store.missing_details(row)
+        if missing:                          # queued by an older version, before details were required
+            _give_up_upload(row, f"{name} was not uploaded: add its {', '.join(missing).lower()} first, then upload it again.")
+            continue
         try:
             client.put_blob(row["sha256"], path)
             body = {"size_bytes": path.stat().st_size, **_wire(row, session_store.SYNCED_FIELDS)}
@@ -123,8 +127,11 @@ def _push_uploads(client: _Client, result: PassResult) -> None:
             if exc.status == 413:
                 _give_up_upload(row, f"{name} is too large for the team server, so it was not uploaded.")
                 continue
-            if exc.status == 422:
+            if exc.status == 422 and exc.detail in ("hash_mismatch", "empty"):
                 _give_up_upload(row, f"{name} changed after it was read, so it was not uploaded. Try again.")
+                continue
+            if exc.status == 422:
+                _give_up_upload(row, f"The team server refused the details of {name} ({exc.detail}), so it was not uploaded.")
                 continue
             if exc.status >= 500:
                 raise
@@ -165,6 +172,15 @@ def _push_edits(client: _Client, result: PassResult) -> None:
             server_row = client.patch_session(row["sha256"], sent)
         except SyncConflict:
             continue                         # deleted for the team meanwhile: the next pull removes the row
+        except SyncForbidden:
+            # Not this person's upload: the server keeps its values. Stop retrying, and pull
+            # everything again next pass so this row gets the server's values back.
+            session_store.update_session(row["id"], from_server=True, dirty=[])
+            state = sync_state.load()
+            state["cursor"] = 0
+            sync_state.save(state)
+            sync_state.add_notice(f"Only the uploader or an admin can change {row['filename']}, so your edits were not sent.")
+            continue
         except SyncRejected as exc:
             if exc.status == 404:
                 session_store.update_session(row["id"], remote_rev=None, dirty=[], upload_requested=False)
@@ -230,7 +246,7 @@ class SyncRunner:
         self,
         client_factory: Callable[[], Optional[_Client]],
         *,
-        interval: float = 60.0,
+        interval: float = 10.0,
         max_backoff: float = 300.0,
         is_blocked: Optional[Callable[[], bool]] = None,
         backfill_done: Optional[Callable[[], bool]] = None,

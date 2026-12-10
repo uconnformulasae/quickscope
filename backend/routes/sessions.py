@@ -30,7 +30,7 @@ from services.session_cache import session_cache
 from services import sync_files, sync_index, sync_runtime
 from services.sync_client import SyncError, SyncUnauthorized, SyncUnreachable
 from services.file_hash import sha256_file
-from sanitize import InvalidInput, clean_multiline, clean_text
+from sanitize import REQUIRED_DETAILS, InvalidInput, clean_multiline, clean_text, validate_event_type, validate_weather
 from state import (
     state, logger,
     parse_file, extract_session_info, sanitize_filename,
@@ -66,14 +66,31 @@ class MetadataPatch(BaseModel):
     vehicle_name: str = ""
     notes: str = ""
     recorded_at: str | None = None
+    event_type: str = ""
+    weather: str = ""
+
+
+def may_edit_team_details(entry: dict) -> bool:
+    """A session on the team server may be edited by its uploader or an admin (the server agrees)."""
+    if entry.get("remote_rev") is None:
+        return True                                  # not on the team server: it is only yours
+    user = sync_runtime.signed_in_user()
+    return user is not None and (user["role"] == "admin" or user["login"] == entry.get("uploaded_by"))
 
 
 @router.patch("/sessions/{session_id}/metadata")
 def patch_session_metadata(session_id: str, body: MetadataPatch):
-    if not session_store.get_session(session_id):
+    entry = session_store.get_session(session_id)
+    if not entry:
         raise HTTPException(404, "Session not found")
+    if not may_edit_team_details(entry):
+        raise HTTPException(403, "Only the person who uploaded this session, or a team admin, can change its details.")
     changes = body.model_dump(exclude_unset=True)
     try:
+        if "event_type" in changes:
+            changes["event_type"] = validate_event_type(changes["event_type"])
+        if "weather" in changes:
+            changes["weather"] = validate_weather(changes["weather"])
         for key in ("track_name", "driver_name", "vehicle_name"):
             if key in changes:
                 changes[key] = clean_text(changes[key], max_len=200, field=key.replace("_", " ").capitalize())
@@ -84,6 +101,10 @@ def patch_session_metadata(session_id: str, body: MetadataPatch):
                 changes["recorded_at"] = datetime.fromisoformat(changes["recorded_at"].strip()).replace(tzinfo=None).isoformat()
             except ValueError:
                 raise InvalidInput("recorded_at must be a date and time like 2026-10-09T20:17:51")
+        if entry.get("remote_rev") is not None:
+            for key, label in REQUIRED_DETAILS.items():
+                if key in changes and not changes[key]:
+                    raise InvalidInput(f"{label} is required for a session on the team server")
     except InvalidInput as exc:
         raise HTTPException(422, str(exc))
     updated = session_store.update_session(session_id, **changes)

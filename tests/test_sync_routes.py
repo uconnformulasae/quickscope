@@ -48,7 +48,8 @@ def local(name="run.xrk", data=b"bytes", file=True, **flags):
     path = session_store.session_file_path(name)
     if file:
         path.write_bytes(data)
-    entry = session_store.add_session(name, source="manual_upload", local_path=str(path) if file else None, sha256=sha(data))
+    entry = session_store.add_session(name, source="manual_upload", local_path=str(path) if file else None, sha256=sha(data),
+        event_type="Testing", track_name="Lot", driver_name="Pat")
     if flags:
         session_store.update_session(entry["id"], from_server=True, **flags)
     return session_store.get_session(entry["id"])

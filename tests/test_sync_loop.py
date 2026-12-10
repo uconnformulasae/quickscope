@@ -15,6 +15,7 @@ def local(name="run.xrk", data=b"local bytes", file=True, **flags):
         path.write_bytes(data)
     entry = session_store.add_session(
         name, source="manual_upload", local_path=str(path) if file else None, sha256=sha(data),
+        event_type="Testing", track_name="Lot", driver_name="Pat",
     )
     if flags:
         session_store.update_session(entry["id"], from_server=True, **flags)
@@ -305,12 +306,12 @@ def test_an_unreachable_upload_keeps_the_request(server):
 def test_edits_are_patched_and_dirty_cleared(server):
     entry = local(remote_rev=1)
     server.add_remote(b"local bytes")
-    session_store.update_session(entry["id"], notes="wet", driver_name="Pat")
+    session_store.update_session(entry["id"], notes="wet", driver_name="Sam")
     result = sync_loop.run_pass(server)
     assert result.patched == 1
     row = session_store.get_session(entry["id"])
     assert row["dirty"] == [] and row["remote_rev"] == 2
-    assert (server.rows[row["sha256"]]["notes"], server.rows[row["sha256"]]["driver_name"]) == ("wet", "Pat")
+    assert (server.rows[row["sha256"]]["notes"], server.rows[row["sha256"]]["driver_name"]) == ("wet", "Sam")
     assert state_of(row) == "synced"
 
 
@@ -503,18 +504,18 @@ def test_an_old_client_marks_the_runner_update_required(server, monkeypatch):
     assert r.status()["state"] == "update_required"
 
 
-def test_unreachable_backs_off_60_120_240_300_300_and_recovers(server):
+def test_unreachable_backs_off_from_10_s_to_300_and_recovers(server):
     r = runner(server)
-    assert r.delay == 60
+    assert r.delay == 10
     server.persistent_errors["meta"] = SyncUnreachable("down")
     seen = []
     for _ in range(5):
         r.run_once()
         seen.append(r.delay)
-    assert seen == [120, 240, 300, 300, 300] and r.status()["state"] == "offline"
+    assert seen == [20, 40, 80, 160, 300] and r.status()["state"] == "offline"
     server.persistent_errors.clear()
     r.run_once()
-    assert r.delay == 60 and r.status()["state"] == "idle"
+    assert r.delay == 10 and r.status()["state"] == "idle"
 
 
 def test_a_pass_is_skipped_during_a_logger_pull_or_live_view(server):

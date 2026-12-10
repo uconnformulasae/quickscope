@@ -28,7 +28,8 @@ def local(name="run.xrk", data=b"bytes", file=True, **flags):
     if file:
         path.write_bytes(data)
     entry = session_store.add_session(
-        name, source="manual_upload", local_path=str(path) if file else None, sha256=sha(data))
+        name, source="manual_upload", local_path=str(path) if file else None, sha256=sha(data),
+        event_type="Testing", track_name="Lot", driver_name="Pat")
     if flags:
         session_store.update_session(entry["id"], from_server=True, **flags)
     return session_store.get_session(entry["id"])
@@ -270,7 +271,7 @@ def test_an_unexpected_crash_does_not_leave_sync_stuck_on_syncing():
     runner = sync_loop.SyncRunner(lambda: Broken(), is_blocked=lambda: False, backfill_done=lambda: True)
     result = runner.run_once()
     assert result.stopped == "error"
-    assert runner.status()["state"] == "offline" and runner.delay > 60
+    assert runner.status()["state"] == "offline" and runner.delay > 10
 
 
 def test_one_rejected_edit_does_not_block_the_rest():

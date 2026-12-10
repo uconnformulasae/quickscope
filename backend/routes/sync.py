@@ -10,9 +10,10 @@ from html import escape
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
-from services import cas_sign_in, session_store, sync_runtime, sync_state, token_store
+from sanitize import REQUIRED_DETAILS, InvalidInput, clean_multiline, clean_text, validate_event_type, validate_weather
+from services import cas_sign_in, session_store, sync_files, sync_runtime, sync_state, token_store
 from services.sync_client import SyncError, SyncForbidden, SyncRejected, SyncUnauthorized, SyncUnreachable
 from services.sync_index import derive_sync_state
 
@@ -175,8 +176,40 @@ def sign_out() -> dict:
 # ─── Upload to team (manual) ─────────────────────────────────────────────────
 
 
+class UploadDetails(BaseModel):
+    """Details filled in on the upload form, applied to every session in the request."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    event_type: str = ""
+    track_name: str = ""
+    driver_name: str = ""
+    vehicle_name: str = ""
+    weather: str = ""
+    notes: str = ""
+
+
 class UploadRequest(BaseModel):
     ids: list[str]
+    details: UploadDetails | None = None
+
+
+def _clean_details(details: UploadDetails) -> dict:
+    sent = details.model_dump(exclude_unset=True)
+    try:
+        out = {}
+        for key, value in sent.items():
+            if key == "event_type":
+                out[key] = validate_event_type(value)
+            elif key == "weather":
+                out[key] = validate_weather(value)
+            elif key == "notes":
+                out[key] = clean_multiline(value, max_len=10_000, field="Notes")
+            else:
+                out[key] = clean_text(value, max_len=200, field=key.replace("_", " ").capitalize())
+        return out
+    except InvalidInput as exc:
+        raise HTTPException(422, str(exc))
 
 
 @router.post("/sync/upload")
@@ -186,19 +219,39 @@ def upload_to_team(body: UploadRequest) -> dict:
         raise HTTPException(400, _NEEDS_ADDRESS)
     if sync_runtime.signed_in_user() is None:
         raise HTTPException(400, _NEEDS_SIGN_IN)
+    details = _clean_details(body.details) if body.details else {}
     queued: list[str] = []
     skipped: list[str] = []
+    eligible = []
     for session_id in body.ids:
         row = session_store.get_session(session_id)
         has_file = row is not None and session_store.resolve_session_path(row) is not None
         if row is None or not has_file or not row.get("sha256") or row["remote_rev"] is not None:
             skipped.append(session_id)       # unknown, no file here, or already on the server
             continue
-        session_store.update_session(session_id, upload_requested=True)
+        missing = session_store.missing_details({**row, **details})
+        if missing:                          # checked for all before any is changed
+            raise HTTPException(422, f"{', '.join(missing)} {'is' if len(missing) == 1 else 'are'} required to upload {row['filename']}.")
+        eligible.append(session_id)
+    for session_id in eligible:
+        session_store.update_session(session_id, upload_requested=True, **details)
         queued.append(session_id)
     if queued:
         sync_runtime.request_pass()
     return {"queued": queued, "skipped": skipped}
+
+
+@router.post("/sync/download/{session_id}")
+async def add_to_this_computer(session_id: str) -> dict:
+    """Download a team session's file without opening it."""
+    from routes.sessions import _download_from_team, _with_sync_state
+
+    entry = session_store.get_session(session_id)
+    if entry is None:
+        raise HTTPException(404, "Session not found")
+    if session_store.resolve_session_path(entry) is None:
+        await _download_from_team(session_id, entry)
+    return _with_sync_state(session_store.get_session(session_id) or entry)
 
 
 # ─── Deleted sessions and restore (admins) ───────────────────────────────────

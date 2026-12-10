@@ -15,7 +15,10 @@ from services.sync_client import (
     SyncConflict, SyncForbidden, SyncRejected, SyncUnauthorized, SyncUnreachable,
 )
 
-FIELDS = ("filename", "track_name", "driver_name", "vehicle_name", "recorded_at", "duration_s", "lap_count", "notes")
+FIELDS = ("filename", "track_name", "driver_name", "vehicle_name", "recorded_at", "duration_s", "lap_count", "notes",
+          "event_type", "weather")
+TEXT_FIELDS = ("track_name", "driver_name", "vehicle_name", "notes", "event_type", "weather")
+REQUIRED = ("event_type", "track_name", "driver_name")
 
 
 def sha(data: bytes) -> str:
@@ -36,6 +39,7 @@ class FakeServer:
         self.on_patch: Optional[Callable[[str, dict], None]] = None
         self.reject_blob_with: Optional[int] = None
         self.cas_calls: list[tuple[str, str]] = []
+        self.caller = "me"           # the NetID this laptop is signed in as
 
     # ── helpers for tests ───────────────────────────────────────────────────────
 
@@ -46,7 +50,7 @@ class FakeServer:
         row = {
             "sha256": digest, "size_bytes": len(data), "filename": "remote.xrk", "track_name": "", "driver_name": "",
             "vehicle_name": "", "recorded_at": None, "duration_s": None, "lap_count": None, "notes": "",
-            "uploaded_by": "someone", "created_at": _now(), "updated_at": _now(), "deleted_at": None, "rev": self.rev,
+            "event_type": "", "weather": "", "uploaded_by": self.caller, "created_at": _now(), "updated_at": _now(), "deleted_at": None, "rev": self.rev,
         }
         row.update(fields)
         self.rows[digest] = row
@@ -108,11 +112,13 @@ class FakeServer:
             return dict(self.rows[digest])
         if digest not in self.blobs:
             raise SyncConflict("blob_missing")
+        if any(not str(body.get(k) or "").strip() for k in REQUIRED):
+            raise SyncRejected(422, "event_type, track_name and driver_name are required")
         self.rev += 1
-        row = {"sha256": digest, "uploaded_by": "me", "created_at": _now(), "updated_at": _now(),
+        row = {"sha256": digest, "uploaded_by": self.caller, "created_at": _now(), "updated_at": _now(),
                "deleted_at": None, "rev": self.rev, "size_bytes": body["size_bytes"]}
         for f in FIELDS:
-            row[f] = body.get(f, "" if f in ("track_name", "driver_name", "vehicle_name", "notes") else None)
+            row[f] = body.get(f, "" if f in TEXT_FIELDS else None)
         self.rows[digest] = row
         return dict(row)
 
@@ -122,6 +128,8 @@ class FakeServer:
             raise SyncRejected(404, "not_found")
         if self.rows[digest]["deleted_at"]:
             raise SyncConflict("deleted")
+        if self.rows[digest]["uploaded_by"] != self.caller and self.role != "admin":
+            raise SyncForbidden("not_owner")
         if self.on_patch:
             self.on_patch(digest, fields)
         changed = {k: v for k, v in fields.items() if self.rows[digest][k] != v}

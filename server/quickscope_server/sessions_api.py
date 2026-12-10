@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
@@ -21,8 +21,12 @@ router = APIRouter(prefix="/v1")
 
 METADATA_FIELDS = (
     "filename", "track_name", "driver_name", "vehicle_name",
-    "recorded_at", "duration_s", "lap_count", "notes",
+    "recorded_at", "duration_s", "lap_count", "notes", "event_type", "weather",
 )
+
+EventType = Literal["Endurance", "Autocross", "Acceleration", "Skidpad", "Testing", "Other"]
+Weather = Literal["Dry", "Damp", "Wet", ""]
+REQUIRED_DETAILS = ("event_type", "track_name", "driver_name")   # set on every upload; never cleared
 
 
 def _wall_clock(value: Optional[datetime]) -> Optional[datetime]:
@@ -45,6 +49,9 @@ class SessionPatch(BaseModel):
     duration_s: Optional[float] = Field(default=None, ge=0)
     lap_count: Optional[int] = Field(default=None, ge=0)
     notes: str = Field(default="", max_length=10_000)
+    # Blank is allowed in a PATCH body type only so the explicit check below can name the field.
+    event_type: EventType | Literal[""] = ""
+    weather: Weather = ""
 
     _strip_zone = field_validator("recorded_at")(_wall_clock)
 
@@ -54,6 +61,9 @@ class SessionPut(SessionPatch):
 
     size_bytes: int = Field(gt=0)
     filename: str = Field(min_length=1, max_length=255)
+    event_type: EventType
+    track_name: str = Field(max_length=200, pattern=r"\S")
+    driver_name: str = Field(max_length=200, pattern=r"\S")
 
 
 def _row_json(row: Any) -> dict:
@@ -71,6 +81,8 @@ def _row_json(row: Any) -> dict:
         "duration_s": row["duration_s"],
         "lap_count": row["lap_count"],
         "notes": row["notes"],
+        "event_type": row["event_type"],
+        "weather": row["weather"],
         "uploaded_by": row["uploaded_by_login"],
         "created_at": iso(row["created_at"]),
         "updated_at": iso(row["updated_at"]),
@@ -126,12 +138,16 @@ async def put_session(sha256: str, body: SessionPut, request: Request, user: Use
 
 
 @router.patch("/sessions/{sha256}")
-async def patch_session(sha256: str, body: SessionPatch, request: Request, _user: User = Depends(current_user)) -> dict:
+async def patch_session(sha256: str, body: SessionPatch, request: Request, user: User = Depends(current_user)) -> dict:
+    """Edit a session's details: its uploader or an admin only."""
     sha256 = checked_sha(sha256)
     changes = body.model_dump(exclude_unset=True)
-    for key in ("filename", "track_name", "driver_name", "vehicle_name", "notes"):
+    for key in ("filename", "track_name", "driver_name", "vehicle_name", "notes", "event_type", "weather"):
         if key in changes and changes[key] is None:
             raise HTTPException(422, f"{key} cannot be null")
+    for key in REQUIRED_DETAILS:
+        if key in changes and not changes[key].strip():
+            raise HTTPException(422, f"{key} is required")
     engine = request.app.state.engine
 
     def apply() -> dict:
@@ -141,6 +157,8 @@ async def patch_session(sha256: str, body: SessionPatch, request: Request, _user
                 raise HTTPException(404, "not_found")
             if row["deleted_at"] is not None:
                 raise HTTPException(409, "deleted")
+            if row["uploaded_by"] != user.id and user.role != "admin":
+                raise HTTPException(403, "not_owner")
             changed = {k: v for k, v in changes.items() if row[k] != v}
             if changed:
                 conn.execute(update(models.sessions).where(models.sessions.c.sha256 == sha256).values(

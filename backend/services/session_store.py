@@ -20,8 +20,15 @@ from services.json_store import load_json, save_json
 # these locally marks it "dirty" until the sync loop has pushed it.
 SYNCED_FIELDS = (
     "filename", "track_name", "driver_name", "vehicle_name",
-    "recorded_at", "duration_s", "lap_count", "notes",
+    "recorded_at", "duration_s", "lap_count", "notes", "event_type", "weather",
 )
+
+
+def missing_details(entry: dict) -> list[str]:
+    """Labels of the details an upload needs that this row lacks (see ``sanitize.REQUIRED_DETAILS``)."""
+    from sanitize import REQUIRED_DETAILS
+
+    return [label for key, label in REQUIRED_DETAILS.items() if not str(entry.get(key) or "").strip()]
 
 SESSIONS_FILE = DATA_DIR / "sessions.json"
 SESSIONS_DIR = DATA_DIR / "sessions"
@@ -43,6 +50,9 @@ def ensure_sync_keys(entry: dict) -> dict:
     entry.setdefault("upload_requested", False)
     entry.setdefault("pending_delete", False)
     entry.setdefault("notes", "")
+    entry.setdefault("event_type", "")
+    entry.setdefault("weather", "")
+    entry.setdefault("uploaded_by", None)       # NetID of the team uploader; None until on the server
     return entry
 
 
@@ -105,6 +115,8 @@ def _new_entry(
     index_status: Optional[str] = None,
     sha256: Optional[str] = None,
     notes: str = "",
+    event_type: str = "",
+    weather: str = "",
 ) -> dict:
     entry = {
         "id": str(uuid.uuid4()),
@@ -124,6 +136,8 @@ def _new_entry(
     ensure_sync_keys(entry)
     entry["sha256"] = sha256
     entry["notes"] = notes
+    entry["event_type"] = event_type
+    entry["weather"] = weather
     if index_status is not None:
         entry["index_status"] = index_status
     return entry
@@ -437,6 +451,7 @@ def _apply_server_fields(entry: dict, row: dict) -> None:
         else:
             entry[field] = value
     entry["remote_rev"] = row["rev"]
+    entry["uploaded_by"] = row.get("uploaded_by")
     entry["upload_requested"] = False
     entry["updated_at"] = datetime.now(timezone.utc).isoformat()
 
@@ -476,8 +491,10 @@ def apply_remote_changes(rows: list[dict]) -> dict:
                     vehicle_name=_server_value("vehicle_name", row), recorded_at=row.get("recorded_at"),
                     duration_s=_server_value("duration_s", row), lap_count=_server_value("lap_count", row),
                     sha256=digest, notes=_server_value("notes", row),
+                    event_type=_server_value("event_type", row), weather=_server_value("weather", row),
                 )
                 entry["remote_rev"] = row["rev"]
+                entry["uploaded_by"] = row.get("uploaded_by")
                 sessions.append(entry)
                 by_sha[digest] = entry
                 counts["added"] += 1
@@ -513,6 +530,7 @@ def adopt_server_row(session_id: str, row: dict) -> Optional[dict]:
                 else:
                     entry[field] = value
             entry["remote_rev"] = row["rev"]
+            entry["uploaded_by"] = row.get("uploaded_by")
             entry["upload_requested"] = False
             _save(sessions)
             return entry

@@ -2,10 +2,13 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
   listSessions, loadSession, deleteSession,
   renameSession, getAimStatus, uploadFile, fetchUploadLog, fetchAimPullLog,
-  fetchSessionFile, getSyncStatus, uploadToTeam, deleteForTeam,
+  fetchSessionFile, getSyncStatus, uploadToTeam, deleteForTeam, addToThisComputer, syncNow,
+  patchSessionMetadata,
   type LocalSession, type SessionInfo, type AimStatus, type UploadLogEntry,
-  type AimPullLogEntry, type SyncStatus,
+  type AimPullLogEntry, type SyncStatus, type SessionDetails,
 } from '../lib/api';
+import { TeamDatabase } from './TeamDatabase';
+import { UploadDetailsDialog, type DetailSuggestions } from './UploadDetailsDialog';
 import { saveBlob } from '../lib/saveBlob';
 import {
   pathStem,
@@ -97,6 +100,11 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
   const [search, setSearch] = useState('');
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [view, setView] = useState<'mine' | 'team'>('mine');
+  const [uploadIds, setUploadIds] = useState<string[] | null>(null);    // the upload form is open for these
+  const [editing, setEditing] = useState<LocalSession | null>(null);    // a team session's details being edited
+  const [adding, setAdding] = useState<Set<string>>(new Set());
+  const [refreshing, setRefreshing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const lastSyncRef = useRef<string | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
@@ -171,12 +179,18 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
 
   useEffect(() => {
     refreshSyncStatus();
-    const onFocus = () => { refreshSyncStatus(); };
+    const onFocus = () => {
+      // Back in QuickScope: look for teammates' uploads now rather than at the next check.
+      if (syncSignedInRef.current) syncNow().catch(() => {});
+      refreshSyncStatus();
+    };
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
   }, [refreshSyncStatus]);
 
   const syncConfigured = syncStatus?.configured === true;
+  const syncSignedInRef = useRef(false);
+  syncSignedInRef.current = syncConfigured && syncStatus?.signed_in === true;
   useEffect(() => {
     if (!syncConfigured) return;
     const interval = setInterval(refreshSyncStatus, SYNC_POLL_MS);
@@ -310,8 +324,8 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
   }, [refreshSessions]);
 
   // Deleting for the team (admins only) never deletes anybody's local file.
-  const handleDeleteForTeam = useCallback(async (e: React.MouseEvent, session: LocalSession) => {
-    e.stopPropagation();
+  const handleDeleteForTeam = useCallback(async (e: React.MouseEvent | undefined, session: LocalSession) => {
+    e?.stopPropagation();
     const name = session.aim_session_id || session.filename;
     if (!window.confirm(
       `Delete "${name}" for the whole team? It is removed from the team library. Laptops that have the file keep it, listed as Local only.`,
@@ -325,22 +339,69 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
     }
   }, [refreshSessions, refreshSyncStatus]);
 
-  const requestUpload = useCallback(async (ids: string[]) => {
+  // Uploading opens the details form first; the upload is queued when the form is sent.
+  const requestUpload = useCallback((ids: string[]) => {
     if (ids.length === 0) return;
     setError(null);
+    setUploadIds(ids);
+  }, []);
+
+  const submitUpload = useCallback(async (details: SessionDetails) => {
+    const ids = uploadIds ?? [];
+    const result = await uploadToTeam(ids, details);     // a refusal stays in the form
+    setUploadIds(null);
+    setSelected(new Set());
+    if (result.skipped.length > 0) {
+      const n = result.skipped.length;
+      setNotice(`${n} session${n === 1 ? '' : 's'} couldn't be queued for upload (the file may not be on this laptop).`);
+    }
+    await refreshSessions();
+    refreshSyncStatus();
+  }, [uploadIds, refreshSessions, refreshSyncStatus]);
+
+  const submitEdit = useCallback(async (details: SessionDetails) => {
+    if (!editing) return;
+    const changes = Object.fromEntries(
+      Object.entries(details).filter(([k, v]) => (editing as unknown as Record<string, unknown>)[k] !== v),
+    ) as Partial<SessionDetails>;
+    if (Object.keys(changes).length > 0) await patchSessionMetadata(editing.id, changes);
+    setEditing(null);
+    await refreshSessions();
+  }, [editing, refreshSessions]);
+
+  const refreshTeam = useCallback(async () => {
+    setRefreshing(true);
+    setError(null);
     try {
-      const result = await uploadToTeam(ids);
-      setSelected(new Set());
-      if (result.skipped.length > 0) {
-        const n = result.skipped.length;
-        setNotice(`${n} session${n === 1 ? '' : 's'} couldn't be queued for upload (the file may not be on this laptop).`);
-      }
+      await syncNow();
+      await new Promise(r => setTimeout(r, 1500));      // a pass usually takes well under this
       await refreshSessions();
-      refreshSyncStatus();
+      await refreshSyncStatus();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not queue the upload');
+      setError(err instanceof Error ? err.message : 'Could not check the team server');
+    } finally {
+      setRefreshing(false);
     }
   }, [refreshSessions, refreshSyncStatus]);
+
+  const addHere = useCallback(async (id: string) => {
+    setAdding(prev => new Set(prev).add(id));
+    setError(null);
+    try {
+      await addToThisComputer(id);
+      await refreshSessions();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not download the session');
+    } finally {
+      setAdding(prev => { const next = new Set(prev); next.delete(id); return next; });
+    }
+  }, [refreshSessions]);
+
+  const suggestions = useMemo<DetailSuggestions>(() => {
+    const unique = (pick: (s: LocalSession) => string | undefined) =>
+      [...new Set(sessions.map(s => (pick(s) || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    return { tracks: unique(s => s.track_name), drivers: unique(s => s.driver_name), cars: unique(s => s.vehicle_name) };
+  }, [sessions]);
 
   const toggleSelected = useCallback((sessionId: string) => {
     setSelected((prev) => {
@@ -423,8 +484,11 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
     if (file) handleFileUpload(file);
   }, [handleFileUpload]);
 
+  // My sessions: what is on this computer. Team sessions not added here live in the Team database tab.
+  const localSessions = useMemo(() => sessions.filter(s => s.sync_state !== 'on_server'), [sessions]);
+
   const sortedSessions = useMemo(() => {
-    const filtered = sessions.filter(s => {
+    const filtered = localSessions.filter(s => {
       if (!search) return true;
       const q = search.toLowerCase();
       return (
@@ -441,7 +505,7 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
       const db = b.recorded_at || b.created_at;
       return db.localeCompare(da);
     });
-  }, [sessions, search]);
+  }, [localSessions, search]);
 
   // Month groups ("October 2026") so a long history reads like a calendar,
   // not one undifferentiated list. Order within and across groups is unchanged.
@@ -769,7 +833,39 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
         </div>
       )}
 
-      {/* Session list */}
+      {syncConfigured && (
+        <div role="tablist" className="flex gap-1 px-4 pt-2 border-b border-border flex-shrink-0">
+          {([['mine', 'My sessions'], ['team', 'Team database']] as const).map(([key, text]) => (
+            <button
+              key={key}
+              role="tab"
+              aria-selected={view === key}
+              onClick={() => setView(key)}
+              className={`px-3 py-1.5 -mb-px text-[13px] font-medium border-b-2 transition-colors ${
+                view === key ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              {text}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {syncConfigured && view === 'team' ? (
+        <TeamDatabase
+          sessions={sessions}
+          user={syncStatus?.signed_in ? syncStatus.user : null}
+          refreshing={refreshing}
+          lastSync={syncStatus?.last_sync ?? null}
+          adding={adding}
+          onAdd={addHere}
+          onOpen={id => { const s = sessions.find(x => x.id === id); if (s) handleSessionClick(s); }}
+          onEdit={setEditing}
+          onRefresh={refreshTeam}
+          onDeleteForTeam={s => handleDeleteForTeam(undefined, s)}
+        />
+      ) : (
+      /* Session list */
       <div id="session-list-scroll" className="flex-1 overflow-y-auto px-4 py-3">
         {sessionsLoading ? (
           <div className="flex flex-col items-center justify-center h-full gap-3 text-muted-foreground">
@@ -778,7 +874,7 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
           </div>
         ) : sortedSessions.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full gap-3 text-muted-foreground">
-            {sessions.length === 0 ? (
+            {localSessions.length === 0 ? (
               <>
                 <div className="w-16 h-16 rounded-full bg-muted/20 border border-border/50 flex items-center justify-center">
                   <Upload className="w-7 h-7" />
@@ -1001,6 +1097,28 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
           </div>
         )}
       </div>
+      )}
+
+      {uploadIds && (
+        <UploadDetailsDialog
+          mode="upload"
+          count={uploadIds.length}
+          initial={uploadIds.length === 1 ? (sessions.find(s => s.id === uploadIds[0]) ?? {}) as Partial<SessionDetails> : {}}
+          suggestions={suggestions}
+          onSubmit={submitUpload}
+          onClose={() => setUploadIds(null)}
+        />
+      )}
+      {editing && (
+        <UploadDetailsDialog
+          mode="edit"
+          count={1}
+          initial={editing as Partial<SessionDetails>}
+          suggestions={suggestions}
+          onSubmit={submitEdit}
+          onClose={() => setEditing(null)}
+        />
+      )}
 
       {/* Drag overlay */}
       {isDragOver && (
@@ -1037,7 +1155,7 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
       <div className="px-4 py-2 border-t border-border/50 bg-card/30 text-xs text-muted-foreground">
         {sessionsLoading
           ? 'Loading sessions…'
-          : `${sessions.length} session${sessions.length !== 1 ? 's' : ''}`}
+          : `${localSessions.length} session${localSessions.length !== 1 ? 's' : ''}`}
       </div>
     </div>
   );

@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import text
 
 META = dict(size_bytes=10, filename="run.xrk", track_name="Lime Rock", driver_name="Pat",
-            vehicle_name="CT17", recorded_at="2026-10-09T20:17:51", duration_s=61.5, lap_count=3, notes="hello")
+            vehicle_name="CT17", event_type="Endurance", weather="Dry", recorded_at="2026-10-09T20:17:51", duration_s=61.5, lap_count=3, notes="hello")
 
 
 def sha(data: bytes) -> str:
@@ -93,9 +93,9 @@ def test_recorded_at_keeps_its_wall_clock_and_drops_any_zone(client, member):
     assert row["recorded_at"] == "2026-10-09T20:17:51"
 
 
-def test_patch_sets_fields_and_bumps_rev(client, member, other):
+def test_patch_sets_fields_and_bumps_rev(client, member, admin):
     digest, row = create(client, member)
-    res = client.patch(f"/v1/sessions/{digest}", json={"notes": "wet", "driver_name": "Sam"}, headers=other)
+    res = client.patch(f"/v1/sessions/{digest}", json={"notes": "wet", "driver_name": "Sam"}, headers=admin)
     assert res.status_code == 200
     body = res.json()
     assert (body["notes"], body["driver_name"], body["rev"]) == ("wet", "Sam", 2)
@@ -250,10 +250,10 @@ def test_two_uploaders_of_the_same_file_get_one_row(client, member, other):
     assert len(changes(client, member)["changes"]) == 1
 
 
-def test_concurrent_patches_to_one_session_never_lose_the_rev_order(client, member, other):
+def test_concurrent_patches_to_one_session_never_lose_the_rev_order(client, member, admin):
     digest, _ = create(client, member)
     threads = [threading.Thread(target=lambda i=i: client.patch(
-        f"/v1/sessions/{digest}", json={"notes": f"n{i}"}, headers=member if i % 2 else other)) for i in range(8)]
+        f"/v1/sessions/{digest}", json={"notes": f"n{i}"}, headers=member if i % 2 else admin)) for i in range(8)]
     [t.start() for t in threads]
     [t.join() for t in threads]
     body = changes(client, member)

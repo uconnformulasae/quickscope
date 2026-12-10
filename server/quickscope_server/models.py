@@ -45,6 +45,8 @@ sessions = Table(
     Column("duration_s", Float, nullable=True),
     Column("lap_count", Integer, nullable=True),
     Column("notes", Text, nullable=False, server_default=""),
+    Column("event_type", Text, nullable=False, server_default=""),
+    Column("weather", Text, nullable=False, server_default=""),
     Column("uploaded_by", UUID(as_uuid=True), ForeignKey("users.id"), nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
     Column("updated_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),

@@ -109,7 +109,8 @@ def add_local(name: str, data: bytes, **fields) -> dict:
     path = session_store.session_file_path(name)
     path.write_bytes(data)
     entry = session_store.add_session(name, source="manual_upload", local_path=str(path),
-                                      sha256=hashlib.sha256(data).hexdigest(), **fields)
+                                      sha256=hashlib.sha256(data).hexdigest(),
+                                      **{"event_type": "Testing", "track_name": "Lot", "driver_name": "Pat", **fields})
     return entry
 
 

@@ -20,7 +20,8 @@ def uploader(client, cas, engine):
 def make_session(client, headers, data: bytes):
     digest = sha(data)
     client.put(f"/v1/blobs/{digest}", content=data, headers=headers)
-    client.put(f"/v1/sessions/{digest}", json={"filename": "run.xrk", "size_bytes": len(data)}, headers=headers)
+    client.put(f"/v1/sessions/{digest}", json={"filename": "run.xrk", "size_bytes": len(data),
+                                                  "event_type": "Testing", "track_name": "Lot", "driver_name": "Pat"}, headers=headers)
     return digest
 
 

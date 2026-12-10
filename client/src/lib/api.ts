@@ -114,6 +114,28 @@ export interface LocalSession {
   /** Derived by the backend: local_only, queued, synced, edited, on_server, missing, deleting. */
   sync_state?: string;
   notes?: string;
+  /** One of EVENT_TYPES, or '' when not set. */
+  event_type?: EventType | '';
+  /** One of WEATHER, or '' when not set. */
+  weather?: Weather | '';
+  /** NetID of whoever uploaded it to the team server; null until it is there. */
+  uploaded_by?: string | null;
+}
+
+/** The same lists as the backend (sanitize.py) and the team server. */
+export const EVENT_TYPES = ['Endurance', 'Autocross', 'Acceleration', 'Skidpad', 'Testing', 'Other'] as const;
+export type EventType = (typeof EVENT_TYPES)[number];
+export const WEATHER = ['Dry', 'Damp', 'Wet'] as const;
+export type Weather = (typeof WEATHER)[number];
+
+/** What the upload form asks for. Event type, track and driver are required. */
+export interface SessionDetails {
+  event_type: EventType | '';
+  track_name: string;
+  driver_name: string;
+  vehicle_name: string;
+  weather: Weather | '';
+  notes: string;
 }
 
 export interface AimStatus {
@@ -268,8 +290,15 @@ export async function clearSyncNotices(): Promise<void> {
 }
 
 /** Ask for these sessions to be uploaded. Nothing leaves the laptop unless it is asked for here. */
-export function uploadToTeam(ids: string[]): Promise<{ queued: string[]; skipped: string[] }> {
-  return postJson('/api/sync/upload', { ids }, 'Could not queue the upload');
+export function uploadToTeam(
+  ids: string[], details?: Partial<SessionDetails>,
+): Promise<{ queued: string[]; skipped: string[] }> {
+  return postJson('/api/sync/upload', details ? { ids, details } : { ids }, 'Could not queue the upload');
+}
+
+/** Download a team session's file to this computer without opening it. */
+export function addToThisComputer(sessionId: string): Promise<LocalSession> {
+  return postJson(`/api/sync/download/${encodeURIComponent(sessionId)}`, undefined, 'Could not download the session');
 }
 
 /** Delete for the whole team (admins only). Nobody's local file is touched. */
@@ -285,6 +314,8 @@ export async function patchSessionMetadata(
     driver_name?: string;
     vehicle_name?: string;
     notes?: string;
+    event_type?: EventType | '';
+    weather?: Weather | '';
     /** Naive wall-clock ISO, or null to clear. */
     recorded_at?: string | null;
   },

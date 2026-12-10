@@ -43,6 +43,9 @@ const api = vi.hoisted(() => ({
   fetchUploadLog: vi.fn(),
   fetchAimPullLog: vi.fn(),
   fetchGPSPreview: vi.fn(),
+  addToThisComputer: vi.fn(),
+  syncNow: vi.fn(),
+  patchSessionMetadata: vi.fn(),
 }));
 vi.mock('../lib/api', async (importOriginal) => ({ ...(await importOriginal<object>()), ...api }));
 
@@ -62,6 +65,9 @@ beforeEach(() => {
   api.deleteSession.mockResolvedValue(undefined);
   api.deleteForTeam.mockResolvedValue({});
   api.loadSession.mockResolvedValue({ metadata: {}, channels: [] });
+  api.addToThisComputer.mockResolvedValue({});
+  api.syncNow.mockResolvedValue(undefined);
+  api.patchSessionMetadata.mockResolvedValue({});
   confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
 });
 
@@ -79,16 +85,55 @@ function renderBrowser(onSessionLoaded = vi.fn()) {
 
 const rowOf = async (name: string) => (await screen.findByText(name)).closest('[role="button"]') as HTMLElement;
 
+const DETAILS = { event_type: 'Endurance', track_name: 'Lot', driver_name: 'Pat', vehicle_name: '', weather: '', notes: '' };
+
+/** The upload form: fill the required details and send it. */
+async function fillAndUpload() {
+  const dialog = await screen.findByText(/to the team$/);
+  const form = dialog.closest('.qs-dialog') as HTMLElement;
+  fireEvent.change(within(form).getByLabelText('Event type'), { target: { value: 'Endurance' } });
+  fireEvent.change(within(form).getByLabelText('Track'), { target: { value: 'Lot' } });
+  fireEvent.change(within(form).getByLabelText('Driver'), { target: { value: 'Pat' } });
+  fireEvent.click(within(form).getByRole('button', { name: 'Upload' }));
+}
+
+async function fillAndSave() {
+  const form = (await screen.findByText('Edit session details')).closest('.qs-dialog') as HTMLElement;
+  fireEvent.change(within(form).getByLabelText('Event type'), { target: { value: 'Testing' } });
+  fireEvent.change(within(form).getByLabelText('Track'), { target: { value: 'Lot' } });
+  fireEvent.change(within(form).getByLabelText('Driver'), { target: { value: 'Pat' } });
+  fireEvent.change(within(form).getByLabelText('Weather'), { target: { value: 'Wet' } });
+  fireEvent.click(within(form).getByRole('button', { name: 'Save' }));
+}
+
+const openTeamTab = async () => fireEvent.click(await screen.findByRole('tab', { name: 'Team database' }));
+
 describe('SessionBrowser sync badges', () => {
   it('shows a badge for each sync state', async () => {
     renderBrowser();
     const expected: Record<string, string> = {
       'Local one': 'Local only', 'Queued one': 'Queued to upload', 'Synced one': 'Synced', 'Edited one': 'Edited',
-      'Remote one': 'On server', 'Missing one': 'Missing file', 'Deleting one': 'Deleting',
+      'Missing one': 'Missing file', 'Deleting one': 'Deleting',
     };
     for (const [name, badge] of Object.entries(expected)) {
       expect(within(await rowOf(name)).getByText(badge)).toBeTruthy();
     }
+  });
+
+  it('lists only sessions on this computer; team-only ones are in the Team database tab', async () => {
+    renderBrowser();
+    await screen.findByText('Local one');
+    expect(screen.queryByText('Remote one')).toBeNull();
+    await openTeamTab();
+    expect(screen.getByRole('table')).toBeTruthy();
+    expect(screen.getAllByRole('row').slice(1).map(r => r.getAttribute('data-file')).length).toBe(4); // on the server
+  });
+
+  it('has no tabs when sync is not set up', async () => {
+    api.getSyncStatus.mockResolvedValue(status({ configured: false, signed_in: false, user: null, state: 'off' }));
+    renderBrowser();
+    await screen.findByText('Local one');
+    expect(screen.queryByRole('tab')).toBeNull();
   });
 
   it('shows no badges or sync controls when sync is not set up', async () => {
@@ -115,8 +160,11 @@ describe('SessionBrowser upload to team', () => {
     fireEvent.click(await screen.findByLabelText('Select Local one'));
     fireEvent.click(screen.getByLabelText('Select Synced one'));        // already on the server: not sent
     fireEvent.click(screen.getByText('Upload to team'));
-    await waitFor(() => expect(api.uploadToTeam).toHaveBeenCalledWith(['local']));
+    expect(api.uploadToTeam).not.toHaveBeenCalled();                   // the details form comes first
+    await fillAndUpload();
+    await waitFor(() => expect(api.uploadToTeam).toHaveBeenCalledWith(['local'], DETAILS));
     await waitFor(() => expect((screen.getByLabelText('Select Local one') as HTMLInputElement).checked).toBe(false));
+    expect(screen.queryByText(/to the team$/)).toBeNull();              // the form closed
     expect(api.listSessions.mock.calls.length).toBeGreaterThan(1);       // the list refreshes
   });
 
@@ -144,16 +192,19 @@ describe('SessionBrowser upload to team', () => {
     renderBrowser();
     const row = await rowOf('Local one');
     fireEvent.click(within(row).getByTitle('Upload to team'));
-    await waitFor(() => expect(api.uploadToTeam).toHaveBeenCalledWith(['local']));
+    await fillAndUpload();
+    await waitFor(() => expect(api.uploadToTeam).toHaveBeenCalledWith(['local'], DETAILS));
     expect(within(await rowOf('Synced one')).queryByTitle('Upload to team')).toBeNull();
   });
 
-  it('shows the reason when the upload request is refused', async () => {
+  it('shows the reason when the upload request is refused, in the form', async () => {
     api.uploadToTeam.mockRejectedValue(new Error('Sign in to the team server first.'));
     renderBrowser();
     fireEvent.click(await screen.findByLabelText('Select Local one'));
     fireEvent.click(screen.getByText('Upload to team'));
+    await fillAndUpload();
     expect(await screen.findByText('Sign in to the team server first.')).toBeTruthy();
+    expect(screen.getByText(/to the team$/)).toBeTruthy();
   });
 
   it('mentions sessions that were skipped', async () => {
@@ -161,6 +212,7 @@ describe('SessionBrowser upload to team', () => {
     renderBrowser();
     fireEvent.click(await screen.findByLabelText('Select Local one'));
     fireEvent.click(screen.getByText('Upload to team'));
+    await fillAndUpload();
     expect(await screen.findByText(/1 session couldn't be queued/i)).toBeTruthy();
   });
 });
@@ -198,7 +250,6 @@ describe('SessionBrowser the two deletes', () => {
     api.getSyncStatus.mockResolvedValue(status({ user: { login: 'ada', role: 'admin' } }));
     renderBrowser();
     expect(within(await rowOf('Synced one')).getByTitle('Delete for team')).toBeTruthy();
-    expect(within(await rowOf('Remote one')).getByTitle('Delete for team')).toBeTruthy();
     expect(within(await rowOf('Local one')).queryByTitle('Delete for team')).toBeNull();
     expect(within(await rowOf('Queued one')).queryByTitle('Delete for team')).toBeNull();
   });
@@ -222,18 +273,55 @@ describe('SessionBrowser the two deletes', () => {
 });
 
 describe('SessionBrowser opening and polling', () => {
-  it('opens an on-server session through the normal load (the backend downloads it first)', async () => {
-    const onLoaded = renderBrowser();
-    fireEvent.click(await screen.findByText('Remote one'));
-    await waitFor(() => expect(api.loadSession).toHaveBeenCalledWith('remote'));
-    await waitFor(() => expect(onLoaded).toHaveBeenCalled());
+  it('adds a team session to this computer from the Team database tab', async () => {
+    renderBrowser();
+    await openTeamTab();
+    const remote = screen.getAllByRole('row').find(r => r.getAttribute('data-file') === 'run.xrk' && within(r).queryByText('Add to this computer'))!;
+    const lists = api.listSessions.mock.calls.length;
+    fireEvent.click(within(remote).getByRole('button', { name: /add to this computer/i }));
+    await waitFor(() => expect(api.addToThisComputer).toHaveBeenCalledWith('remote'));
+    await waitFor(() => expect(api.listSessions.mock.calls.length).toBeGreaterThan(lists));
+    expect(api.loadSession).not.toHaveBeenCalled();
   });
 
-  it('shows why an on-server session could not be opened', async () => {
-    api.loadSession.mockRejectedValue(new Error("Can't reach the team server to download this session. Connect to the internet and try again."));
+  it('shows why a team session could not be added', async () => {
+    api.addToThisComputer.mockRejectedValue(new Error("Can't reach the team server to download this session. Connect to the internet and try again."));
     renderBrowser();
-    fireEvent.click(await screen.findByText('Remote one'));
+    await openTeamTab();
+    fireEvent.click(screen.getAllByRole('button', { name: /add to this computer/i })[0]);
     expect(await screen.findByText(/Connect to the internet and try again/)).toBeTruthy();
+  });
+
+  it('edits a team session’s details through the form', async () => {
+    api.listSessions.mockResolvedValue([{ ...STATES.synced, uploaded_by: 'pat' }]);
+    renderBrowser();
+    await openTeamTab();
+    fireEvent.click(screen.getByRole('button', { name: /edit details/i }));
+    await fillAndSave();
+    await waitFor(() => expect(api.patchSessionMetadata).toHaveBeenCalledWith('synced', expect.objectContaining({ weather: 'Wet' })));
+  });
+
+  it('refresh asks the backend to check the team server', async () => {
+    renderBrowser();
+    await openTeamTab();
+    fireEvent.click(screen.getByRole('button', { name: /refresh/i }));
+    await waitFor(() => expect(api.syncNow).toHaveBeenCalled());
+  });
+
+  it('checks the team server as soon as the window regains focus', async () => {
+    renderBrowser();
+    await screen.findByText('Local one');
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Team database' })).toBeTruthy());
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(api.syncNow).toHaveBeenCalled();
+  });
+
+  it('does not ask for a check on focus when signed out', async () => {
+    api.getSyncStatus.mockResolvedValue(status({ signed_in: false, user: null, state: 'signed_out' }));
+    renderBrowser();
+    await screen.findByText('Local one');
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(api.syncNow).not.toHaveBeenCalled();
   });
 
   it('does not poll for sync status when sync is not set up', async () => {

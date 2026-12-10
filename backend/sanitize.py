@@ -122,6 +122,30 @@ def validate_device_ip(value: object) -> str:
         raise InvalidInput("Device IP must be an IP address like 10.0.0.1") from None
 
 
+# Session details the team filters on. Same lists as the server (sessions_api.py).
+EVENT_TYPES = ("Endurance", "Autocross", "Acceleration", "Skidpad", "Testing", "Other")
+WEATHER = ("Dry", "Damp", "Wet")
+REQUIRED_DETAILS = {"event_type": "Event type", "track_name": "Track", "driver_name": "Driver"}
+
+
+def validate_event_type(value: object) -> str:
+    """One of :data:`EVENT_TYPES`, or blank (not set yet)."""
+    if isinstance(value, str) and not value.strip():
+        return ""
+    if value in EVENT_TYPES:
+        return value
+    raise InvalidInput(f"Event type must be one of {', '.join(EVENT_TYPES)}")
+
+
+def validate_weather(value: object) -> str:
+    """One of :data:`WEATHER`, or blank."""
+    if isinstance(value, str) and not value.strip():
+        return ""
+    if value in WEATHER:
+        return value
+    raise InvalidInput(f"Weather must be one of {', '.join(WEATHER)}")
+
+
 _LOCAL_SYNC_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 # The team's own server, which has no https yet: the one remote address allowed over plain
 # http, so the sign-in token crosses that network unencrypted. Make this https when it can be.
