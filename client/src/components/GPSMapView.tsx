@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MapPin, Loader2 } from 'lucide-react';
-import { fetchGPS } from '../lib/api';
+import { fetchChannelData, fetchGPS } from '../lib/api';
 import type { GPSData } from '../lib/api';
 // Bundled rather than loaded from a CDN so the track map works trackside with
 // no internet (only the background tiles need a connection).
@@ -9,9 +9,12 @@ import 'leaflet/dist/leaflet.css';
 import { usePreferences } from '../lib/usePreferences';
 import { getConverter, resolveDisplayUnit } from '../lib/units';
 import { fixedRangeIn, gradientStops, sampleGradient, speedToT } from '../lib/gradients';
-import type { LapMarker } from '../lib/xrk-parser';
+import type { ChannelSample, LapMarker, XRKSession } from '../lib/xrk-parser';
+import type { DerivedChannel } from '../lib/useXRKStore';
 import { buildLapWindows, lapColor, segmentInLaps, selectedWindows, toSessionMs } from '../lib/lap-compare';
 import { nearestIndex } from '../lib/binary-search';
+import { useDisplaySamples } from '../lib/useDisplaySamples';
+import { colorChannelOptions, formatLegendValue, valuesAtTimes } from '../lib/gps-color';
 
 /** Min/max without spreading — large GPS traces exceed the argument stack limit. */
 function rangeOf(values: number[]): [number, number] {
@@ -25,7 +28,7 @@ function rangeOf(values: number[]): [number, number] {
   return Number.isFinite(min) ? [min, max] : [0, 0];
 }
 
-const NO_SPEED_COLOR = '#4361ee';
+const NO_DATA_COLOR = '#4361ee';
 /**
  * Own pane for cursor markers: the trail is redrawn after the cursor exists, and
  * vectors in one pane stack in insertion order. 450 sits above overlayPane (400)
@@ -45,12 +48,29 @@ interface GPSMapViewProps {
   cursorTime?: number | null; // seconds (lap-relative in lap compare mode)
   lapMarkers?: LapMarker[];
   selectedLaps?: number[];
+  /** Source of the channels the trail can be coloured by; without it the trail shows speed only. */
+  session?: XRKSession;
+  derivedChannels?: DerivedChannel[];
+  derivedSamplesMap?: Map<number, ChannelSample[]>;
+}
+
+/** Samples fetched for the colour channel when the session hadn't loaded it yet. */
+interface FetchedColorChannel {
+  sessionKey: object;
+  name: string;
+  samples?: ChannelSample[];
+  error?: string;
 }
 
 const NO_LAPS: LapMarker[] = [];
 const NO_SELECTION: number[] = [];
+const NO_DERIVED: DerivedChannel[] = [];
+const NO_DERIVED_SAMPLES = new Map<number, ChannelSample[]>();
 
-export function GPSMapView({ sessionKey, cursorTime, lapMarkers = NO_LAPS, selectedLaps = NO_SELECTION }: GPSMapViewProps) {
+export function GPSMapView({
+  sessionKey, cursorTime, lapMarkers = NO_LAPS, selectedLaps = NO_SELECTION,
+  session, derivedChannels = NO_DERIVED, derivedSamplesMap = NO_DERIVED_SAMPLES,
+}: GPSMapViewProps) {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markerRef = useRef<L.CircleMarker | null>(null);
@@ -58,7 +78,7 @@ export function GPSMapView({ sessionKey, cursorTime, lapMarkers = NO_LAPS, selec
   // Filtered track points and their times, for placing the cursor marker
   const trackRef = useRef<TrackData | null>(null);
   const [track, setTrack] = useState<TrackData | null>(null);
-  const { prefs } = usePreferences();
+  const { prefs, update } = usePreferences();
   const lapMarkersRef = useRef<L.CircleMarker[]>([]);
   const lapSel = useMemo(
     () => selectedWindows(buildLapWindows(lapMarkers), selectedLaps),
@@ -177,19 +197,73 @@ export function GPSMapView({ sessionKey, cursorTime, lapMarkers = NO_LAPS, selec
     };
   }, [gpsData]);
 
-  // Speed-coloured trail. Rebuilt when colours/units change without
+  // Channel chosen to colour the trail (null = GPS speed). A saved choice the
+  // current session doesn't have falls back to speed without being forgotten.
+  const display = useDisplaySamples();
+  const colorOptions = useMemo(
+    () => (session ? colorChannelOptions(session, derivedChannels, derivedSamplesMap) : []),
+    [session, derivedChannels, derivedSamplesMap],
+  );
+  const colorChannel = colorOptions.find(o => o.name === prefs.gpsColorChannel) ?? null;
+  const loadedColorSamples = colorChannel && session
+    ? (colorChannel.isDerived ? derivedSamplesMap.get(colorChannel.id) : session.samples.get(colorChannel.id))
+    : undefined;
+  const colorChannelName = colorChannel?.name ?? null;
+  const needsColorFetch = colorChannel != null && !colorChannel.isDerived && !loadedColorSamples?.length;
+
+  const [fetchedColor, setFetchedColor] = useState<FetchedColorChannel | null>(null);
+  useEffect(() => {
+    if (!needsColorFetch || !colorChannelName) return;
+    let cancelled = false;
+    setFetchedColor({ sessionKey, name: colorChannelName });
+    fetchChannelData([colorChannelName])
+      .then(dataMap => {
+        if (cancelled) return;
+        const data = dataMap.get(colorChannelName);
+        const samples = data ? data.timestamps.map((t, i) => ({ timestamp: t, value: data.values[i] })) : [];
+        setFetchedColor({ sessionKey, name: colorChannelName, samples });
+      })
+      .catch(err => {
+        console.error(`Failed to load ${colorChannelName} for the GPS trail:`, err);
+        if (!cancelled) setFetchedColor({ sessionKey, name: colorChannelName, error: err.message || 'Failed to load' });
+      });
+    return () => { cancelled = true; };
+  }, [sessionKey, colorChannelName, needsColorFetch]);
+
+  const fetchedForSelection = fetchedColor?.sessionKey === sessionKey && fetchedColor.name === colorChannelName
+    ? fetchedColor : null;
+  const colorSamples = loadedColorSamples?.length ? loadedColorSamples : fetchedForSelection?.samples;
+
+  // Coloured trail. Rebuilt when colours/units change without
   // re-creating the map (keeps the user's zoom and pan).
   const speedUnits = gpsData?.speedUnits ?? '';
   const { unitSystem, unitOverrides, gpsGradient } = prefs;
   const legend = useMemo(() => {
-    if (!track?.speeds) return null;
+    if (!track) return null;
+    const g = gpsGradient;
+    const stops = gradientStops(g);
+    if (colorChannel) {
+      if (!colorSamples) return null;
+      const converted = display(colorChannel.id, colorChannel.name, colorChannel.units, colorSamples);
+      const values = valuesAtTimes(converted.samples, track.times);
+      if (!values.some(Number.isFinite)) return null;
+      const [lo, hi] = rangeOf(values);
+      return { values, lo, hi, unit: converted.unit, stops };
+    }
+    if (!track.speeds) return null;
     const target = resolveDisplayUnit('GPS Speed', speedUnits, { unitSystem, unitOverrides });
     const conv = getConverter(speedUnits, target);
-    const speeds = conv.identity ? track.speeds : track.speeds.map(conv.fn);
-    const g = gpsGradient;
-    const [lo, hi] = g.rangeMode === 'fixed' ? fixedRangeIn(g.fixedMin, g.fixedMax, conv.unit) : rangeOf(speeds);
-    return { speeds, lo, hi, unit: conv.unit, stops: gradientStops(g) };
-  }, [track, speedUnits, unitSystem, unitOverrides, gpsGradient]);
+    const values = conv.identity ? track.speeds : track.speeds.map(conv.fn);
+    const [lo, hi] = g.rangeMode === 'fixed' ? fixedRangeIn(g.fixedMin, g.fixedMax, conv.unit) : rangeOf(values);
+    return { values, lo, hi, unit: conv.unit, stops };
+  }, [track, speedUnits, unitSystem, unitOverrides, gpsGradient, colorChannel, colorSamples, display]);
+
+  let noColorMessage = 'No speed data';
+  if (colorChannel) {
+    if (fetchedForSelection?.error) noColorMessage = `Couldn't load ${colorChannel.name}`;
+    else if (!colorSamples) noColorMessage = `Loading ${colorChannel.name}…`;
+    else noColorMessage = `No ${colorChannel.name} data on the track`;
+  }
 
   useEffect(() => {
     const trail = trailRef.current;
@@ -199,11 +273,11 @@ export function GPSMapView({ sessionKey, cursorTime, lapMarkers = NO_LAPS, selec
     const stride = Math.max(3, Math.ceil(coords.length / 3000));
     for (let i = 0; i < coords.length - 1; i += stride) {
       const end = Math.min(i + stride + 1, coords.length);
-      let color = NO_SPEED_COLOR;
+      let color = NO_DATA_COLOR;
       if (legend) {
         let sum = 0, n = 0;
         for (let k = i; k < end; k++) {
-          const v = legend.speeds[k];
+          const v = legend.values[k];
           if (Number.isFinite(v)) { sum += v; n++; }
         }
         if (n > 0) color = sampleGradient(legend.stops, speedToT(sum / n, legend.lo, legend.hi));
@@ -282,6 +356,22 @@ export function GPSMapView({ sessionKey, cursorTime, lapMarkers = NO_LAPS, selec
         style={{ minHeight: '200px' }}
         data-testid="gps-map"
       />
+      {track && colorOptions.length > 0 && (
+        <select
+          aria-label="Colour trail by"
+          title="Colour the trail by"
+          value={colorChannel?.name ?? ''}
+          onChange={e => update({ gpsColorChannel: e.target.value })}
+          className="absolute top-2 right-2 z-[400] max-w-[60%] rounded-md border border-border bg-card/90 px-2 py-1 text-xs text-foreground shadow-sm focus:outline-none focus:ring-1 focus:ring-ring"
+        >
+          <option value="">GPS speed</option>
+          {colorOptions.map(o => (
+            <option key={`${o.isDerived ? 'd' : 's'}${o.id}`} value={o.name}>
+              {o.name}{o.units ? ` (${display.unitOf(o.name, o.units)})` : ''}
+            </option>
+          ))}
+        </select>
+      )}
       {track && (
         <div
           className="absolute bottom-6 left-2 z-[400] rounded-md border border-border bg-card/90 px-2 py-1.5 text-xs shadow-sm pointer-events-none"
@@ -294,11 +384,12 @@ export function GPSMapView({ sessionKey, cursorTime, lapMarkers = NO_LAPS, selec
                 style={{ background: `linear-gradient(to right, ${legend.stops.join(', ')})` }}
               />
               <div className="mt-0.5 tabular text-muted-foreground">
-                {legend.lo.toFixed(0)} – {legend.hi.toFixed(0)}{legend.unit ? ` ${legend.unit}` : ''}
+                {formatLegendValue(legend.lo, legend.lo, legend.hi)} – {formatLegendValue(legend.hi, legend.lo, legend.hi)}
+                {legend.unit ? ` ${legend.unit}` : ''}
               </div>
             </>
           ) : (
-            <span className="text-muted-foreground">No speed data</span>
+            <span className="text-muted-foreground">{noColorMessage}</span>
           )}
         </div>
       )}

@@ -86,6 +86,15 @@ export function AnalysisPanel({
     return () => ro.disconnect();
   }, [analysisTab]);
 
+  const gpsProps = {
+    sessionKey: session.metadata,
+    lapMarkers: session.lapMarkers,
+    selectedLaps,
+    session,
+    derivedChannels,
+    derivedSamplesMap,
+  };
+
   return (
     <div className="flex flex-col h-full bg-card border-l border-border overflow-hidden">
       {/* Tab bar */}
@@ -120,8 +129,8 @@ export function AnalysisPanel({
       </div>
 
       {/* Tab content */}
-      <div className="flex-1 overflow-y-auto overscroll-contain">
-        <div key={analysisTab} className="qs-fade-in h-full">
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
+        <div key={analysisTab} className="qs-fade-in h-full min-h-0">
         {analysisTab === 'stats' && (
           <StatsTab session={session} activeChannels={activeChannels} viewRange={viewRange} derivedChannels={derivedChannels} derivedSamplesMap={derivedSamplesMap} onNavigateToTime={onNavigateToTime} />
         )}
@@ -161,9 +170,9 @@ export function AnalysisPanel({
         )}
         {analysisTab === 'gps' && (
           cursorStore ? (
-            <LiveCursorGPSMap cursorStore={cursorStore} sessionKey={session.metadata} lapMarkers={session.lapMarkers} selectedLaps={selectedLaps} />
+            <LiveCursorGPSMap cursorStore={cursorStore} {...gpsProps} />
           ) : (
-            <GPSMapView sessionKey={session.metadata} cursorTime={cursorTime} lapMarkers={session.lapMarkers} selectedLaps={selectedLaps} />
+            <GPSMapView {...gpsProps} cursorTime={cursorTime} />
           )
         )}
         </div>

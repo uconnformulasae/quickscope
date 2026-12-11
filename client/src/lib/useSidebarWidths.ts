@@ -7,19 +7,18 @@ import { useCallback, useState } from 'react';
 
 const STORAGE_KEY = 'quickscope-sidebar-widths';
 
-export const LEFT_SIDEBAR = { default: 192, min: 140, max: 480 } as const;  // 192 = the old w-48
-export const RIGHT_SIDEBAR = { default: 288, min: 220, max: 640 } as const; // 288 = the old w-72
-
-/** Chart area never shrinks below this, however small the window gets. */
-export const MIN_CHART_WIDTH = 320;
+export const LEFT_SIDEBAR = { default: 192, min: 140 } as const;  // 192 = the old w-48
+export const RIGHT_SIDEBAR = { default: 288, min: 220 } as const; // 288 = the old w-72
 
 export interface SidebarWidths {
   left: number;
   right: number;
 }
 
-export function clampWidth(width: number, bounds: { min: number; max: number }): number {
-  return Math.min(bounds.max, Math.max(bounds.min, Math.round(width)));
+/** `max` is optional: sidebars have a floor, and no fixed ceiling. */
+export function clampWidth(width: number, bounds: { min: number; max?: number }): number {
+  const withMin = Math.max(bounds.min, Math.round(width));
+  return bounds.max == null ? withMin : Math.min(bounds.max, withMin);
 }
 
 function getInitialWidths(): SidebarWidths {

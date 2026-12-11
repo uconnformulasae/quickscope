@@ -80,11 +80,11 @@ jobs:
         if: failure() && matrix.id == 'windows'
         run: python scripts/validate_dll.py tests/fixtures -v
 
-      - name: Set up Node 20
+      - name: Set up Node 22
         if: matrix.id == 'ubuntu'
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: npm
 
       - name: Install Node deps

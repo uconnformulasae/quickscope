@@ -1,5 +1,5 @@
 import { useCallback, useRef } from 'react';
-import { MIN_CHART_WIDTH, clampWidth } from '../lib/useSidebarWidths';
+import { clampWidth } from '../lib/useSidebarWidths';
 
 interface ResizeHandleProps {
   /** Which edge of the layout this handle sits on. Left handles grow to the
@@ -8,7 +8,8 @@ interface ResizeHandleProps {
   /** The panel element being resized. */
   panelRef: React.RefObject<HTMLDivElement | null>;
   width: number;
-  bounds: { default: number; min: number; max: number };
+  /** No `max`: the panel can grow until it meets the other side of the row. */
+  bounds: { default: number; min: number; max?: number };
   onCommit: (width: number) => void;
   label: string;
 }
@@ -25,13 +26,14 @@ const KEYBOARD_STEP = 16;
 export function ResizeHandle({ side, panelRef, width, bounds, onCommit, label }: ResizeHandleProps) {
   const dragRef = useRef<{ startX: number; startWidth: number; current: number } | null>(null);
 
-  /** Upper bound for this drag: never squeeze the chart area below MIN_CHART_WIDTH.
-   *  row = this panel + the other sidebar and handles + the chart area. */
+  /** Upper bound for this drag: the rest of the row. There is no fixed cap,
+   *  so a sidebar can take the whole window minus the other fixed children. */
   const maxForViewport = useCallback(() => {
     const panel = panelRef.current;
     if (!panel?.parentElement) return bounds.max;
-    const available = panel.parentElement.clientWidth - otherChildrenWidth(panel) - MIN_CHART_WIDTH;
-    return Math.min(bounds.max, Math.max(bounds.min, available));
+    const available = panel.parentElement.clientWidth - otherChildrenWidth(panel);
+    const capped = bounds.max == null ? available : Math.min(bounds.max, available);
+    return Math.max(bounds.min, capped);
   }, [panelRef, bounds.max, bounds.min]);
 
   const applyWidth = useCallback((next: number) => {
@@ -91,7 +93,7 @@ export function ResizeHandle({ side, panelRef, width, bounds, onCommit, label }:
       aria-label={label}
       aria-valuenow={width}
       aria-valuemin={bounds.min}
-      aria-valuemax={bounds.max}
+      aria-valuemax={maxForViewport()}
       tabIndex={0}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
