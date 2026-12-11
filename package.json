@@ -1,6 +1,6 @@
 {
   "name": "quickscope",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "license": "MIT",
   "description": "Racing telemetry analysis tool for AiM data logger files",
   "author": "UConn Formula SAE Electric",
@@ -61,13 +61,10 @@
     "@electron/universal": {
       "minimatch": "11.0.10"
     },
-    "@electron/asar": {
-      "minimatch": "3.1.5"
-    },
+    "@electron/asar": "4.3.4",
+    "glob": "14.0.9",
+    "rimraf": "6.1.4",
     "dir-compare": {
-      "minimatch": "3.1.5"
-    },
-    "glob": {
       "minimatch": "3.1.5"
     },
     "filelist": {
