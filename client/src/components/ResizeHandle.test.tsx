@@ -7,7 +7,7 @@ import { RIGHT_SIDEBAR } from '../lib/useSidebarWidths';
 
 function Row() {
   const panelRef = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(RIGHT_SIDEBAR.default);
+  const [width, setWidth] = useState<number>(RIGHT_SIDEBAR.default);
   return (
     <div data-row>
       <div ref={panelRef} data-panel style={{ width }} />
