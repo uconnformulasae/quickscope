@@ -104,6 +104,8 @@ export interface LocalSession {
   updated_at: string;
   /** Absolute path of a video lined up with this log, when one is linked. */
   video_path?: string | null;
+  /** Name of the linked video. A browser attach has a name but no path. */
+  video_name?: string | null;
   /** videoTime = sessionTime + video_offset_s. Negative if the camera started first. */
   video_offset_s?: number;
 }
@@ -583,7 +585,7 @@ export function sessionVideoUrl(sessionId: string): string {
 
 export async function updateSessionVideo(
   sessionId: string,
-  body: { path?: string | null; offset_s?: number },
+  body: { path?: string | null; name?: string | null; offset_s?: number },
 ): Promise<LocalSession> {
   const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/video`, {
     method: 'PUT',
@@ -593,7 +595,6 @@ export async function updateSessionVideo(
   if (!res.ok) throw await detailError(res, 'Failed to update video');
   return res.json();
 }
-
 export async function fetchSessionFile(sessionId: string): Promise<SessionFileDownload> {
   const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/file`);
   if (!res.ok) {

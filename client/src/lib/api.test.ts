@@ -17,6 +17,7 @@ import {
   pullFromAim,
   renameSession,
   setDataSession,
+  updateSessionVideo,
   updateSettings,
 } from './api';
 
@@ -218,6 +219,15 @@ describe('analysis endpoints', () => {
     expect(blob).toBeInstanceOf(Blob);
     expect(filename).toBe('run.xrk');
     expect(fetchMock).toHaveBeenCalledWith(`${BASE}/api/sessions/sid-2/file`);
+  });
+
+  it('saves only the video name for a browser attach, never the file', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ video_name: 'lap.mp4' }));
+    await updateSessionVideo('sid', { name: 'lap.mp4', offset_s: 0 });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`${BASE}/api/sessions/sid/video`);
+    expect(init.method).toBe('PUT');
+    expect(JSON.parse(init.body)).toEqual({ name: 'lap.mp4', offset_s: 0 });
   });
 });
 

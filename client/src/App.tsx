@@ -3,8 +3,13 @@ import { buildLapWindows } from './lib/lap-compare';
 import { useSessionViewPersistence } from './lib/useSessionViewPersistence';
 import { applyChannelColors } from './lib/channelColors';
 import { usePreferences } from './lib/usePreferences';
-import { uploadFile, fetchChannelData, fetchLaps, listSessions, setDataSession, updateSessionVideo, type SessionInfo, type AimStatus, type LocalSession } from './lib/api';
-import { isVideoFileName, pathForVideoFile } from './lib/video-sync';
+import { uploadFile, fetchChannelData, fetchLaps, setDataSession, type SessionInfo, type AimStatus, type LocalSession } from './lib/api';
+import { isVideoFileName } from './lib/video-sync';
+import { useSessionVideo } from './lib/useSessionVideo';
+import { handleFromDropItem } from './lib/videoHandleStore';
+import { useDisplaySamples } from './lib/useDisplaySamples';
+import { buildOverlayChannels } from './lib/videoOverlay';
+import type { SeekVideo } from './lib/video-sync';
 import { pathStem, quickscopeSessionExportBaseName, sanitizeExportFilePart } from './lib/sessionDisplayName';
 import { useAppState } from './lib/useXRKStore';
 import { useTheme } from './lib/useTheme';
@@ -108,47 +113,11 @@ export default function App() {
   const [loadedSessionId, setLoadedSessionId] = useState<string | null>(null);
   const [loadedSessionSource, setLoadedSessionSource] = useState<LocalSession['source']>('manual_upload');
   const [loadedSessionExportBase, setLoadedSessionExportBase] = useState<string | null>(null);
-  const [videoLink, setVideoLink] = useState<{
-    path: string | null;
-    offsetSec: number;
-    objectUrl: string | null;
-  }>({ path: null, offsetSec: 0, objectUrl: null });
-  const seekVideoRef = useRef<(sessionTimeSec: number) => void>(() => {});
-  const videoRequestRef = useRef(0);
-  const [videoFile, setVideoFile] = useState<File | null>(null);
+  const seekVideoRef = useRef<SeekVideo>(() => {});
+  const sessionVideo = useSessionVideo(loadedSessionId, setError);
 
   // Drag over state for chart area
   const [isDragOver, setIsDragOver] = useState(false);
-
-  // The linked video is stored on the session. A blob URL is only for a browser
-  // that cannot see the real file path, and it does not survive a reload.
-  useEffect(() => {
-    const request = ++videoRequestRef.current;
-    setVideoFile(null);
-    if (!loadedSessionId) {
-      setVideoLink((prev) => {
-        if (prev.objectUrl) URL.revokeObjectURL(prev.objectUrl);
-        return { path: null, offsetSec: 0, objectUrl: null };
-      });
-      return;
-    }
-    let cancelled = false;
-    listSessions()
-      .then((sessions) => {
-        if (cancelled || videoRequestRef.current !== request) return;
-        const found = sessions.find((item) => item.id === loadedSessionId);
-        setVideoLink((prev) => {
-          if (prev.objectUrl) URL.revokeObjectURL(prev.objectUrl);
-          return {
-            path: found?.video_path ?? null,
-            offsetSec: found?.video_offset_s ?? 0,
-            objectUrl: null,
-          };
-        });
-      })
-      .catch((err) => console.error('Failed to load linked video:', err));
-    return () => { cancelled = true; };
-  }, [loadedSessionId]);
 
   /** Build XRKSession from backend SessionInfo and switch to analysis view.
    *  `generation` comes from beginSessionChange(); if another load starts
@@ -462,71 +431,23 @@ export default function App() {
     setIsDragOver(false);
   }, []);
 
-  const saveVideoOffset = useCallback((offsetSec: number) => {
-    setVideoLink((prev) => ({ ...prev, offsetSec }));
-    if (!loadedSessionId) return;
-    void updateSessionVideo(loadedSessionId, { offset_s: offsetSec }).catch((err) => {
-      setError(err instanceof Error ? err.message : 'Failed to save video offset');
-    });
-  }, [loadedSessionId, setError]);
-
-  const attachVideoFile = useCallback((file: File) => {
-    if (!isVideoFileName(file.name) || !loadedSessionId) return;
-    videoRequestRef.current += 1;
-    setVideoFile(file);
-    const diskPath = pathForVideoFile(file);
-    const offsetSec = videoLink.offsetSec;
-    if (diskPath) {
-      void updateSessionVideo(loadedSessionId, { path: diskPath, offset_s: offsetSec })
-        .then((updated) => {
-          setVideoLink((prev) => {
-            if (prev.objectUrl) URL.revokeObjectURL(prev.objectUrl);
-            return {
-              path: updated.video_path ?? diskPath,
-              offsetSec: updated.video_offset_s ?? prev.offsetSec,
-              objectUrl: null,
-            };
-          });
-        })
-        .catch((err) => {
-          setError(err instanceof Error ? err.message : 'Failed to attach video');
-        });
-      return;
-    }
-    const objectUrl = URL.createObjectURL(file);
-    void updateSessionVideo(loadedSessionId, { offset_s: offsetSec }).catch((err) => {
-      setError(err instanceof Error ? err.message : 'Failed to save video offset');
-    });
-    setVideoLink((prev) => {
-      if (prev.objectUrl) URL.revokeObjectURL(prev.objectUrl);
-      return { ...prev, objectUrl };
-    });
-  }, [loadedSessionId, videoLink.offsetSec, setError]);
-
-  const removeVideo = useCallback(() => {
-    if (!loadedSessionId) return;
-    videoRequestRef.current += 1;
-    setVideoFile(null);
-    void updateSessionVideo(loadedSessionId, { path: null, offset_s: 0 })
-      .then(() => {
-        setVideoLink((prev) => {
-          if (prev.objectUrl) URL.revokeObjectURL(prev.objectUrl);
-          return { path: null, offsetSec: 0, objectUrl: null };
-        });
-      })
-      .catch((err) => {
-        setError(err instanceof Error ? err.message : 'Failed to remove video');
-      });
-  }, [loadedSessionId, setError]);
-
+  const { attach: attachVideoFile } = sessionVideo;
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
     setIsDragOver(false);
-    for (const file of Array.from(e.dataTransfer.files ?? [])) {
-      if (isVideoFileName(file.name)) attachVideoFile(file);
-      else handleFileSelected(file);
-    }
+    // Handles must be requested before this handler returns; the browser
+    // empties the drop items afterwards.
+    const fileItems = Array.from(e.dataTransfer.items ?? []).filter((item) => item.kind === 'file');
+    Array.from(e.dataTransfer.files ?? []).forEach((file, index) => {
+      if (!isVideoFileName(file.name)) {
+        handleFileSelected(file);
+        return;
+      }
+      const item = fileItems[index];
+      const pendingHandle = item ? handleFromDropItem(item) : Promise.resolve(null);
+      void pendingHandle.then((handle) => attachVideoFile(file, handle));
+    });
   }, [handleFileSelected, attachVideoFile]);
 
   const { session, activeChannels: rawActiveChannels, leftSidebarOpen, rightSidebarOpen } = state;
@@ -538,6 +459,13 @@ export default function App() {
       ? applyChannelColors(rawActiveChannels, session, state.derivedChannels, theme, prefs.channelColors)
       : rawActiveChannels.map(ac => ({ ...ac, color: resolveChartColor(ac.color, theme) })),
     [rawActiveChannels, session, state.derivedChannels, theme, prefs.channelColors],
+  );
+  const displaySamples = useDisplaySamples();
+  const overlayChannels = useMemo(
+    () => (session
+      ? buildOverlayChannels(activeChannels, session, state.derivedChannels, derivedSamplesMap, displaySamples)
+      : []),
+    [activeChannels, session, state.derivedChannels, derivedSamplesMap, displaySamples],
   );
 
   // ─── Session Browser View ──────────────────────────────────────────────────
@@ -650,15 +578,20 @@ export default function App() {
               sessionId={loadedSessionId}
               sessionDurationSec={session.durationMs / 1000}
               cursorStore={cursorStore}
-              videoPath={videoLink.path}
-              objectUrl={videoLink.objectUrl}
-              offsetSec={videoLink.offsetSec}
+              videoPath={sessionVideo.link.path}
+              videoName={sessionVideo.link.name}
+              objectUrl={sessionVideo.link.objectUrl}
+              offsetSec={sessionVideo.link.offsetSec}
               linkPaused={state.selectedLaps.length >= 2}
               seekVideoRef={seekVideoRef}
-              sourceFile={videoFile}
+              sourceFile={sessionVideo.file}
+              needsReconnect={sessionVideo.needsReconnect}
               onAttach={attachVideoFile}
-              onOffsetChange={saveVideoOffset}
-              onRemove={removeVideo}
+              onReconnect={sessionVideo.reconnect}
+              overlayChannels={overlayChannels}
+              logStartMs={session.logStartMs}
+              onOffsetChange={sessionVideo.saveOffset}
+              onRemove={sessionVideo.remove}
             />
           )}
           {session ? (
@@ -681,7 +614,7 @@ export default function App() {
                 onCursorTimeChange={setCursorTime}
                 onCursorSeek={(t) => {
                   if (state.selectedLaps.length >= 2) return;
-                  seekVideoRef.current(t);
+                  seekVideoRef.current(t, 'chart-click');
                 }}
                 chartMode={state.chartMode}
                 fileName={state.fileName}

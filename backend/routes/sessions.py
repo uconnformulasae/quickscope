@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
+from sanitize import clean_text
 from services.csv_export import parse_export_query, streaming_csv_response
 from services.xrk_export import content_disposition, read_xrk_export_bytes
 
@@ -143,7 +144,24 @@ VIDEO_MEDIA_TYPES = {
 
 class VideoLinkRequest(BaseModel):
     path: str | None = None
+    # A browser cannot give the path, only the name. The file itself stays
+    # with the browser; the name is what the panel asks the user to reconnect.
+    name: str | None = None
     offset_s: float | None = None
+
+
+_MAX_VIDEO_NAME_LEN = 255
+
+
+def _checked_video_name(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    name = clean_text(Path(raw).name, max_len=_MAX_VIDEO_NAME_LEN, truncate=True).strip()
+    if not name:
+        return None
+    if Path(name).suffix.lower() not in VIDEO_MEDIA_TYPES:
+        raise HTTPException(400, "Unsupported video type")
+    return name
 
 
 def _checked_video_path(raw: str) -> str:
@@ -161,6 +179,12 @@ def _checked_video_path(raw: str) -> str:
     return str(path)
 
 
+def _checked_offset(offset_s: float | None) -> float:
+    if offset_s is None or not math.isfinite(offset_s):
+        raise HTTPException(400, "Offset must be a finite number")
+    return offset_s
+
+
 @router.put("/sessions/{session_id}/video")
 def set_session_video(session_id: str, body: VideoLinkRequest):
     """Remember a local video path and the manual sync offset for this log."""
@@ -171,11 +195,13 @@ def set_session_video(session_id: str, body: VideoLinkRequest):
         raise HTTPException(400, "Nothing to update")
     fields: dict = {}
     if "path" in provided:
-        fields["video_path"] = None if body.path is None else _checked_video_path(body.path)
+        new_path = None if body.path is None else _checked_video_path(body.path)
+        fields["video_path"] = new_path
+        fields["video_name"] = None if new_path is None else Path(new_path).name
+    if "name" in provided:
+        fields["video_name"] = _checked_video_name(body.name)
     if "offset_s" in provided:
-        if body.offset_s is None or not math.isfinite(body.offset_s):
-            raise HTTPException(400, "Offset must be a finite number")
-        fields["video_offset_s"] = body.offset_s
+        fields["video_offset_s"] = _checked_offset(body.offset_s)
     updated = session_store.update_session(session_id, **fields)
     if updated is None:
         raise HTTPException(404, "Session not found")
@@ -330,7 +356,6 @@ def delete_session(session_id: str):
     local_path = session_store.resolve_session_path(entry)
     if local_path:
         local_path.unlink(missing_ok=True)
-
     if state.session_id == session_id:
         state.clear()
     session_cache.evict(session_id)

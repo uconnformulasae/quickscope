@@ -40,6 +40,7 @@ def test_video_link_round_trips_offset_and_serves_a_byte_range(client_with_synth
     assert saved.status_code == 200
     body = saved.json()
     assert body["video_path"] == str(video)
+    assert body["video_name"] == "clip.mp4"
     assert body["video_offset_s"] == -1.5
 
     listed = client.get("/api/sessions").json()[0]
@@ -74,5 +75,34 @@ def test_video_link_clear_keeps_the_file_off_the_session(client_with_synthetic_l
     )
     assert cleared.status_code == 200
     assert cleared.json()["video_path"] is None
+    assert cleared.json()["video_name"] is None
     assert cleared.json()["video_offset_s"] == 0
+    assert video.read_bytes() == b"webm"
     assert client.get(f"/api/sessions/{session_id}/video").status_code == 404
+
+
+def test_browser_attach_remembers_only_the_name_and_offset(client_with_synthetic_log):
+    """A browser has no path to give. The file stays where it is; nothing is uploaded."""
+    client = client_with_synthetic_log
+    session_id = _upload(client)
+    saved = client.put(
+        f"/api/sessions/{session_id}/video",
+        json={"name": "C:\\fakepath\\onboard.mp4", "offset_s": 2.5},
+    )
+    assert saved.status_code == 200
+    listed = client.get("/api/sessions").json()[0]
+    assert listed["video_name"] == "onboard.mp4"
+    assert listed["video_offset_s"] == 2.5
+    assert listed.get("video_path") is None
+    assert client.get(f"/api/sessions/{session_id}/video").status_code == 404
+
+    cleared = client.put(f"/api/sessions/{session_id}/video", json={"name": None, "offset_s": 0})
+    assert cleared.status_code == 200
+    assert cleared.json()["video_name"] is None
+
+
+def test_browser_attach_rejects_a_non_video_name(client_with_synthetic_log):
+    client = client_with_synthetic_log
+    session_id = _upload(client)
+    res = client.put(f"/api/sessions/{session_id}/video", json={"name": "notes.txt"})
+    assert res.status_code == 400

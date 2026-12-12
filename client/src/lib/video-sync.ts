@@ -2,8 +2,12 @@
 
 const VIDEO_EXTENSIONS = ['.mp4', '.m4v', '.mov', '.webm', '.mkv'];
 
-/** Rates a phone or onboard camera is likely to have recorded. */
-export const FRAME_RATES = [24, 25, 30, 60] as const;
+/** A chart click can pick the matching moment while aligning; other jumps (lap table, etc.) cannot. */
+export type VideoSeekSource = 'chart-click' | 'navigation';
+
+export type SeekVideo = (sessionTimeSec: number, source?: VideoSeekSource) => void;
+
+/** Used when the file does not report a frame rate. The viewer cannot override it. */
 export const DEFAULT_FRAME_RATE = 30;
 
 declare global {
@@ -44,6 +48,46 @@ export function frameStepSec(framesPerSecond: number): number {
 /** How far the video is ahead of the session cursor. Negative if the camera started first. */
 export function alignOffsetSec(videoTimeSec: number, sessionTimeSec: number): number {
   return videoTimeSec - sessionTimeSec;
+}
+
+/**
+ * Log time shown at video 0:00. This is how people read a sync ("the video
+ * starts 3 minutes into the log"), so the panel edits this instead of the offset.
+ */
+export function logTimeAtVideoStart(offsetSec: number): number {
+  return -offsetSec;
+}
+
+export function offsetForLogTimeAtVideoStart(logTimeSec: number): number {
+  return -logTimeSec;
+}
+
+/** `m:ss.s` (or `h:mm:ss.s`), with a leading minus when the camera started first. */
+export function formatLogTime(seconds: number): string {
+  const sign = seconds < 0 ? '-' : '';
+  const tenths = Math.round(Math.abs(seconds) * 10);
+  const totalSec = Math.floor(tenths / 10);
+  const fraction = tenths % 10;
+  const hours = Math.floor(totalSec / 3600);
+  const minutes = Math.floor((totalSec % 3600) / 60);
+  const secs = String(totalSec % 60).padStart(2, '0');
+  const tail = fraction ? `${secs}.${fraction}` : secs;
+  return hours
+    ? `${sign}${hours}:${String(minutes).padStart(2, '0')}:${tail}`
+    : `${sign}${minutes}:${tail}`;
+}
+
+/** Reads `3:00`, `1:02:03.5`, `-0:05` or plain seconds like `180`. Null if it isn't a time. */
+export function parseLogTime(text: string): number | null {
+  const trimmed = text.trim();
+  const match = /^(-)?(\d+(?:\.\d+)?)(?::(\d+(?:\.\d+)?))?(?::(\d+(?:\.\d+)?))?$/.exec(trimmed);
+  if (!match) return null;
+  const [, minus, first, second, third] = match;
+  const parts = [first, second, third].filter((part): part is string => part != null).map(Number);
+  // Only the first field may exceed 59 ("90" or "90:00" are fine, "1:75" is a typo).
+  if (parts.slice(1).some((part) => part >= 60)) return null;
+  const seconds = parts.reduce((total, part) => total * 60 + part, 0);
+  return minus ? -seconds : seconds;
 }
 
 /** Video playhead for a session time, clamped to the video. */

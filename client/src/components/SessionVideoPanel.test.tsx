@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionVideoPanel } from './SessionVideoPanel';
 import { createCursorStore } from '../lib/cursorStore';
+import type { SeekVideo } from '../lib/video-sync';
 
 function stubVideoClock(video: HTMLVideoElement) {
   let current = 0;
@@ -54,10 +55,10 @@ function mp4At60Fps(): Uint8Array {
   return concat(box('ftyp', new TextEncoder().encode('isom')), box('moov', box('trak', mdia)));
 }
 
-function renderPanel(offsetSec = 5, sourceFile: File | null = null) {
+function renderPanel(offsetSec = 5, sourceFile: File | null = null, logStartMs: number | null = null) {
   const cursorStore = createCursorStore();
   cursorStore.set(0);
-  const seekVideoRef = { current: (_sessionTimeSec: number) => {} };
+  const seekVideoRef: { current: SeekVideo } = { current: () => {} };
   const onOffsetChange = vi.fn();
   render(
     <SessionVideoPanel
@@ -70,6 +71,7 @@ function renderPanel(offsetSec = 5, sourceFile: File | null = null) {
       linkPaused={false}
       seekVideoRef={seekVideoRef}
       sourceFile={sourceFile}
+      logStartMs={logStartMs}
       onAttach={() => {}}
       onOffsetChange={onOffsetChange}
       onRemove={() => {}}
@@ -92,29 +94,117 @@ describe('SessionVideoPanel', () => {
   it('reads the frame rate from the video and steps one frame at that rate', async () => {
     const file = new File([mp4At60Fps()], 'lap.mp4');
     const { onOffsetChange } = renderPanel(5, file);
-    await waitFor(() => expect(screen.getByText(/From file/)).toBeTruthy());
-    expect((screen.getByLabelText('Frames per second') as HTMLSelectElement).value).toBe('60');
+    await waitFor(() => expect(screen.getByText(/From file · 60 fps/)).toBeTruthy());
+    expect(screen.queryByRole('combobox')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '+1 frame' }));
-    expect(onOffsetChange).toHaveBeenCalledWith(5 + 1 / 60);
+    expect(onOffsetChange).toHaveBeenCalledWith(5 - 1 / 60);
   });
 
-  it('nudges the offset by one frame at the selected rate', () => {
+  it('steps one frame at 30 fps when the file does not say, with no rate control', async () => {
     const { onOffsetChange } = renderPanel(5);
+    await waitFor(() => expect(screen.getByText('30 fps · 1 frame = 33 ms')).toBeTruthy());
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.queryByText(/From file/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '+1 frame' }));
-    expect(onOffsetChange).toHaveBeenCalledWith(5 + 1 / 30);
-
-    fireEvent.change(screen.getByLabelText('Frames per second'), { target: { value: '60' } });
-    fireEvent.click(screen.getByRole('button', { name: '-1 frame' }));
-    expect(onOffsetChange).toHaveBeenLastCalledWith(5 - 1 / 60);
-    expect(screen.getByText('1 frame = 17 ms')).toBeTruthy();
+    expect(onOffsetChange).toHaveBeenCalledWith(5 - 1 / 30);
   });
 
-  it('aligns the offset from the video frame and the chart cursor', () => {
-    const { clock, cursorStore, onOffsetChange } = renderPanel(0);
-    cursorStore.set(10);
-    clock.set(12.5);
-    fireEvent.click(screen.getByRole('button', { name: 'Align this frame' }));
-    expect(onOffsetChange).toHaveBeenCalledWith(2.5);
+  it('shows where the video starts in the log, as a log time', () => {
+    renderPanel(-180);
+    const input = screen.getByLabelText('Log time at video start') as HTMLInputElement;
+    expect(input.value).toBe('3:00');
+  });
+
+  it('syncs from the log time typed for video 0:00', () => {
+    const { onOffsetChange } = renderPanel(0);
+    const input = screen.getByLabelText('Log time at video start');
+    fireEvent.change(input, { target: { value: '3:00' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onOffsetChange).toHaveBeenCalledWith(-180);
+  });
+
+  it('moves the log time at video 0:00 later with +1 s', () => {
+    const { onOffsetChange } = renderPanel(-180);
+    fireEvent.click(screen.getByRole('button', { name: '+1 s' }));
+    // Video 0:00 is now log 3:01.
+    expect(onOffsetChange).toHaveBeenCalledWith(-181);
+  });
+
+  it('syncs from the real clock time of video 0:00 when the log start is known', () => {
+    const logStart = new Date(2026, 11, 5, 17, 59, 52).getTime();
+    const { onOffsetChange } = renderPanel(-113, null, logStart);
+    const input = screen.getByLabelText('Clock time at video start') as HTMLInputElement;
+    expect(input.value).toBe('6:01:45 PM');
+    fireEvent.change(input, { target: { value: '6:03:04' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onOffsetChange).toHaveBeenCalledWith(-192);
+  });
+
+  it('keeps a sub-second sync when the box loses focus unchanged', () => {
+    const logStart = new Date(2026, 11, 5, 17, 59, 52).getTime();
+    const { onOffsetChange } = renderPanel(-113.04, null, logStart);
+    fireEvent.blur(screen.getByLabelText('Clock time at video start'));
+    expect(onOffsetChange).not.toHaveBeenCalled();
+  });
+
+  it('puts the saved time back when the typed text is not a time', () => {
+    const { onOffsetChange } = renderPanel(-180);
+    const input = screen.getByLabelText('Log time at video start') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '3 min' } });
+    fireEvent.blur(input);
+    expect(onOffsetChange).not.toHaveBeenCalled();
+    expect(input.value).toBe('3:00');
+  });
+
+  describe('align this frame', () => {
+    function startAligning(offsetSec = 0) {
+      const panel = renderPanel(offsetSec);
+      const pause = vi.fn();
+      panel.video.pause = pause;
+      panel.clock.set(12.5);
+      fireEvent.click(screen.getByRole('button', { name: 'Align this frame' }));
+      return { ...panel, pause };
+    }
+
+    it('pauses the video and asks for the matching point on the graph', () => {
+      const { pause, onOffsetChange } = startAligning();
+      expect(pause).toHaveBeenCalled();
+      expect(screen.getByRole('status').textContent).toMatch(/Click the point on the graph/);
+      expect(onOffsetChange).not.toHaveBeenCalled();
+    });
+
+    it('syncs the held frame to the clicked graph time without moving the video', () => {
+      const { clock, seekVideoRef, onOffsetChange } = startAligning();
+      act(() => seekVideoRef.current(10, 'chart-click'));
+      expect(onOffsetChange).toHaveBeenCalledWith(2.5);
+      expect(clock.get()).toBe(12.5);
+      expect(screen.queryByRole('status')).toBeNull();
+      expect(screen.getByRole('button', { name: 'Align this frame' })).toBeTruthy();
+    });
+
+    it('ignores jumps that are not graph clicks, like the lap table', () => {
+      const { clock, seekVideoRef, onOffsetChange } = startAligning();
+      act(() => seekVideoRef.current(40));
+      expect(onOffsetChange).not.toHaveBeenCalled();
+      expect(clock.get()).toBe(12.5);
+    });
+
+    it('does not move the chart cursor while the frame is being picked', () => {
+      const { video, clock, cursorStore } = startAligning();
+      clock.set(20);
+      fireEvent.timeUpdate(video);
+      expect(cursorStore.get()).toBe(0);
+    });
+
+    it('cancels with Escape or the button, leaving the sync alone', () => {
+      const { seekVideoRef, onOffsetChange } = startAligning(5);
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(screen.queryByRole('status')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Align this frame' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel align' }));
+      act(() => seekVideoRef.current(10, 'chart-click'));
+      expect(onOffsetChange).not.toHaveBeenCalled();
+    });
   });
 
   it('moves the cursor from a video time update without seeking the video back', () => {

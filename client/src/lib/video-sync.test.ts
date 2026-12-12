@@ -1,8 +1,56 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import {
-  alignOffsetSec, frameStepSec, isVideoFileName, pathForVideoFile, sessionTimeForVideo, videoTimeForSession,
+  alignOffsetSec, formatLogTime, frameStepSec, isVideoFileName, logTimeAtVideoStart,
+  offsetForLogTimeAtVideoStart, parseLogTime, pathForVideoFile, sessionTimeForVideo, videoTimeForSession,
 } from './video-sync';
+
+describe('log time at video start', () => {
+  it('is the session time shown at video 0:00', () => {
+    // Video 0:00 is 3 minutes into the log.
+    const offset = offsetForLogTimeAtVideoStart(180);
+    expect(sessionTimeForVideo(0, offset, 1000)).toBe(180);
+    expect(logTimeAtVideoStart(offset)).toBe(180);
+  });
+
+  it('is negative when the camera started before the log', () => {
+    const offset = offsetForLogTimeAtVideoStart(-5);
+    expect(videoTimeForSession(0, offset, 60)).toBe(5);
+  });
+});
+
+describe('formatLogTime', () => {
+  it('writes minutes and seconds, with tenths only when needed', () => {
+    expect(formatLogTime(180)).toBe('3:00');
+    expect(formatLogTime(113.25)).toBe('1:53.3');
+    expect(formatLogTime(0)).toBe('0:00');
+    expect(formatLogTime(-5)).toBe('-0:05');
+    expect(formatLogTime(3723)).toBe('1:02:03');
+  });
+});
+
+describe('parseLogTime', () => {
+  it('reads minutes:seconds, hours, and plain seconds', () => {
+    expect(parseLogTime('3:00')).toBe(180);
+    expect(parseLogTime(' 1:53.5 ')).toBe(113.5);
+    expect(parseLogTime('1:02:03')).toBe(3723);
+    expect(parseLogTime('180')).toBe(180);
+    expect(parseLogTime('-0:05')).toBe(-5);
+  });
+
+  it('round-trips what formatLogTime writes', () => {
+    for (const seconds of [0, 59.9, 180, -5, 3723.4]) {
+      expect(parseLogTime(formatLogTime(seconds))).toBeCloseTo(seconds, 5);
+    }
+  });
+
+  it('rejects text that is not a time', () => {
+    expect(parseLogTime('')).toBeNull();
+    expect(parseLogTime('3 min')).toBeNull();
+    expect(parseLogTime('1:75')).toBeNull();
+    expect(parseLogTime('1::00')).toBeNull();
+  });
+});
 
 describe('frameStepSec', () => {
   it('is one frame at the chosen rate', () => {

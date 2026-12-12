@@ -3,32 +3,61 @@ import { ChevronDown, ChevronRight, Video } from 'lucide-react';
 import type { CursorStore } from '../lib/cursorStore';
 import { sessionVideoUrl } from '../lib/api';
 import { frameRateFromFile, frameRateFromUrl } from '../lib/video-frame-rate';
+import { canKeepVideoHandles, pickVideoWithHandle, type VideoFileHandle } from '../lib/videoHandleStore';
+import { MIN_CHART_HEIGHT, VIDEO_HEIGHT, useVideoHeight } from '../lib/useVideoHeight';
+import { HeightResizeHandle } from './HeightResizeHandle';
+import { VideoTelemetryOverlay } from './VideoTelemetryOverlay';
+import { useOverlayEnabled } from '../lib/useOverlayEnabled';
+import type { OverlayChannel } from '../lib/videoOverlay';
+import { formatClockAtVideoStart, offsetForClockAtVideoStart } from '../lib/videoClock';
 import {
-  alignOffsetSec, DEFAULT_FRAME_RATE, FRAME_RATES, frameStepSec, sessionTimeForVideo, videoTimeForSession,
+  alignOffsetSec, DEFAULT_FRAME_RATE, formatLogTime, frameStepSec, logTimeAtVideoStart,
+  offsetForLogTimeAtVideoStart, parseLogTime, sessionTimeForVideo, videoTimeForSession, type SeekVideo,
 } from '../lib/video-sync';
+
+const NO_OVERLAY_CHANNELS: OverlayChannel[] = [];
 
 interface SessionVideoPanelProps {
   sessionId: string | null;
   sessionDurationSec: number;
   cursorStore: CursorStore;
   videoPath: string | null;
+  /** Name the user picked. The stored copy's path is an internal file name. */
+  videoName?: string | null;
   objectUrl: string | null;
   offsetSec: number;
   /** Lap compare uses a different clock, so playback stays unlinked. */
   linkPaused: boolean;
-  seekVideoRef: MutableRefObject<(sessionTimeSec: number) => void>;
+  seekVideoRef: MutableRefObject<SeekVideo>;
   /** The picked file, when it is still in memory. Used to read the frame rate without a download. */
   sourceFile?: File | null;
-  onAttach: (file: File) => void;
+  /** A saved file handle needs one click before the browser reopens it. */
+  needsReconnect?: boolean;
+  onAttach: (file: File, handle?: VideoFileHandle | null) => void;
+  onReconnect?: () => void | Promise<void>;
+  /** Open chart channels, in display units, drawn live over the video. */
+  overlayChannels?: OverlayChannel[];
+  /** Wall clock at log start, for the real time of each frame. */
+  logStartMs?: number | null;
   onOffsetChange: (offsetSec: number) => void;
   onRemove: () => void;
 }
 
-function formatOffset(seconds: number): string {
-  return String(Math.round(seconds * 1000) / 1000);
+/** Video 0:00 as a clock time when the log's start is known, else as log time. */
+function formatStartDraft(offsetSec: number, logStartMs: number | null): string {
+  return logStartMs == null
+    ? formatLogTime(logTimeAtVideoStart(offsetSec))
+    : formatClockAtVideoStart(offsetSec, logStartMs);
 }
 
-function fileLabel(videoPath: string | null, objectUrl: string | null): string {
+function parseStartDraft(text: string, logStartMs: number | null): number | null {
+  if (logStartMs != null) return offsetForClockAtVideoStart(text, logStartMs);
+  const logTime = parseLogTime(text);
+  return logTime == null ? null : offsetForLogTimeAtVideoStart(logTime);
+}
+
+function fileLabel(videoName: string | null, videoPath: string | null, objectUrl: string | null): string {
+  if (videoName) return videoName;
   if (videoPath) {
     const parts = videoPath.split(/[/\\]/);
     return parts[parts.length - 1] || videoPath;
@@ -42,71 +71,84 @@ export function SessionVideoPanel({
   sessionDurationSec,
   cursorStore,
   videoPath,
+  videoName = null,
   objectUrl,
   offsetSec,
   linkPaused,
   seekVideoRef,
   sourceFile = null,
+  needsReconnect = false,
   onAttach,
+  onReconnect,
+  overlayChannels = NO_OVERLAY_CHANNELS,
+  logStartMs = null,
   onOffsetChange,
   onRemove,
 }: SessionVideoPanelProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const { height: videoHeight, commitHeight } = useVideoHeight();
+  const [overlayOn, setOverlayOn] = useOverlayEnabled();
   // True while a chart click is seeking the video, so that seek doesn't move the cursor again.
   const seekingFromChartRef = useRef(false);
   const [expanded, setExpanded] = useState(true);
   const [missing, setMissing] = useState(false);
-  const [offsetDraft, setOffsetDraft] = useState(formatOffset(offsetSec));
-  const [alignHint, setAlignHint] = useState<string | null>(null);
+  const savedStart = formatStartDraft(offsetSec, logStartMs);
+  const [startDraft, setStartDraft] = useState(savedStart);
+  // While aligning, the video holds its frame and the next chart click is its match.
+  const [aligning, setAligning] = useState(false);
   const [framesPerSecond, setFramesPerSecond] = useState<number>(DEFAULT_FRAME_RATE);
-  const [frameRateSource, setFrameRateSource] = useState<'pending' | 'file' | 'manual'>('pending');
-  const frameRatePickedRef = useRef(false);
+  const [frameRateSource, setFrameRateSource] = useState<'pending' | 'file' | 'fallback'>('pending');
   const frameSec = frameStepSec(framesPerSecond);
-  const frameRateChoices = FRAME_RATES.some((rate) => Math.abs(rate - framesPerSecond) < 0.001)
-    ? [...FRAME_RATES]
-    : [...FRAME_RATES, framesPerSecond];
 
   const src = objectUrl ?? (videoPath && sessionId ? sessionVideoUrl(sessionId) : null);
 
   useEffect(() => {
-    setOffsetDraft(formatOffset(offsetSec));
-  }, [offsetSec]);
+    setStartDraft(savedStart);
+  }, [savedStart]);
 
   useEffect(() => {
     setMissing(false);
   }, [src]);
 
-  // The file's sample timing is the frame step. A manual pick still overrides it.
+  // The file's sample timing is the frame step. It is not editable.
   useEffect(() => {
     if (!sourceFile && !src) {
       setFramesPerSecond(DEFAULT_FRAME_RATE);
-      setFrameRateSource('manual');
+      setFrameRateSource('fallback');
       return;
     }
-    frameRatePickedRef.current = false;
     setFrameRateSource('pending');
     let cancelled = false;
     const detected = sourceFile ? frameRateFromFile(sourceFile) : frameRateFromUrl(src!);
     void detected.then((fps) => {
-      if (cancelled || frameRatePickedRef.current) return;
+      if (cancelled) return;
       if (fps == null) {
         setFramesPerSecond(DEFAULT_FRAME_RATE);
-        setFrameRateSource('manual');
+        setFrameRateSource('fallback');
         return;
       }
       setFramesPerSecond(fps);
       setFrameRateSource('file');
     }).catch(() => {
-      if (!cancelled && !frameRatePickedRef.current) setFrameRateSource('manual');
+      if (cancelled) return;
+      setFramesPerSecond(DEFAULT_FRAME_RATE);
+      setFrameRateSource('fallback');
     });
     return () => { cancelled = true; };
   }, [src, sourceFile]);
 
   useEffect(() => {
-    seekVideoRef.current = (sessionTimeSec: number) => {
+    seekVideoRef.current = (sessionTimeSec, source = 'navigation') => {
       const video = videoRef.current;
       if (!video) return;
+      if (aligning) {
+        if (source !== 'chart-click') return;
+        setAligning(false);
+        onOffsetChange(alignOffsetSec(video.currentTime, sessionTimeSec));
+        return;
+      }
       // Before metadata, currentTime changes are ignored and would leave the
       // echo guard stuck. loadedmetadata seeks again once the duration is real.
       const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : null;
@@ -119,7 +161,21 @@ export function SessionVideoPanel({
     return () => {
       seekVideoRef.current = () => {};
     };
-  }, [seekVideoRef, offsetSec]);
+  }, [seekVideoRef, offsetSec, aligning, onOffsetChange]);
+
+  // Lap compare and a missing video leave nothing to align against.
+  useEffect(() => {
+    if (linkPaused || !src) setAligning(false);
+  }, [linkPaused, src]);
+
+  useEffect(() => {
+    if (!aligning) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAligning(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [aligning]);
 
   // Keep the frame on the cursor when the offset changes. Playback itself
   // does not come through here, so a video tick cannot seek the video.
@@ -131,34 +187,64 @@ export function SessionVideoPanel({
   }, [offsetSec, linkPaused, cursorStore, seekVideoRef]);
 
   const publishFromVideo = () => {
-    if (seekingFromChartRef.current || linkPaused) return;
+    if (seekingFromChartRef.current || linkPaused || aligning) return;
     const video = videoRef.current;
     if (!video) return;
     cursorStore.set(sessionTimeForVideo(video.currentTime, offsetSec, sessionDurationSec));
   };
 
-  const commitOffset = () => {
-    const value = Number(offsetDraft);
-    if (!Number.isFinite(value)) {
-      setOffsetDraft(formatOffset(offsetSec));
+  const commitStart = () => {
+    // The shown text is rounded, so re-reading it unchanged would drop sub-second nudges.
+    if (startDraft === savedStart) return;
+    const next = parseStartDraft(startDraft, logStartMs);
+    if (next == null) {
+      setStartDraft(savedStart);
       return;
     }
-    onOffsetChange(value);
+    onOffsetChange(next);
   };
 
-  const align = () => {
+  // Nudges move the time at video 0:00 later or earlier, matching the box next to them.
+  const shiftStart = (deltaSec: number) => onOffsetChange(offsetSec - deltaSec);
+
+  // Tallest the video can get while the chart below keeps MIN_CHART_HEIGHT.
+  const maxVideoHeight = () => {
+    const root = rootRef.current;
     const video = videoRef.current;
-    const cursor = cursorStore.get();
-    if (!video || cursor == null) {
-      setAlignHint('Click the chart at the matching moment first.');
+    const column = root?.parentElement;
+    if (!root || !video || !column) return VIDEO_HEIGHT.max;
+    const rest = root.offsetHeight - video.offsetHeight;
+    return column.clientHeight - rest - MIN_CHART_HEIGHT;
+  };
+
+  // The system picker returns a handle the browser lets us keep across a
+  // reload. The plain file input is the fallback where that API is missing.
+  const openPicker = () => {
+    if (!canKeepVideoHandles()) {
+      fileInputRef.current?.click();
       return;
     }
-    setAlignHint(null);
-    onOffsetChange(alignOffsetSec(video.currentTime, cursor));
+    pickVideoWithHandle()
+      .then((picked) => {
+        if (picked) onAttach(picked.file, picked.handle);
+      })
+      .catch((err) => {
+        console.error('Video picker failed, using the file input:', err);
+        fileInputRef.current?.click();
+      });
+  };
+
+  const toggleAlign = () => {
+    if (aligning) {
+      setAligning(false);
+      return;
+    }
+    videoRef.current?.pause();
+    setAligning(true);
   };
 
   return (
-    <div className="border-b border-border bg-card/40 flex-shrink-0">
+    <div ref={rootRef} className="border-b border-border bg-card/40 flex-shrink-0">
       <div className="flex items-center gap-2 px-3 h-8">
         <button
           type="button"
@@ -171,16 +257,27 @@ export function SessionVideoPanel({
           Video
         </button>
         <span className="text-xs text-muted-foreground truncate flex-1" title={videoPath ?? undefined}>
-          {fileLabel(videoPath, objectUrl)}
+          {fileLabel(videoName, videoPath, objectUrl)}
         </span>
+        {src && (
+          <button
+            type="button"
+            onClick={() => setOverlayOn(!overlayOn)}
+            aria-pressed={overlayOn}
+            title="Show the open channels on the video"
+            className={`text-xs ${overlayOn ? 'text-primary-text' : 'text-foreground/80 hover:text-foreground'}`}
+          >
+            Overlay
+          </button>
+        )}
         <button
           type="button"
-          onClick={() => fileInputRef.current?.click()}
+          onClick={openPicker}
           className="text-xs text-foreground/80 hover:text-foreground"
         >
           Attach
         </button>
-        {src && (
+        {(src || videoName) && (
           <button
             type="button"
             onClick={onRemove}
@@ -204,31 +301,73 @@ export function SessionVideoPanel({
 
       {expanded && (
         <div className="px-3 pb-2 space-y-2">
-          {!src && (
+          {!src && !videoName && (
             <p className="text-xs text-muted-foreground">Attach a video to line it up with this log.</p>
           )}
+          {!src && videoName && needsReconnect && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => { void onReconnect?.(); }}
+                className="h-7 px-2 rounded-md text-xs font-medium bg-primary/15 text-primary-text hover:bg-primary/25"
+              >
+                Reconnect video
+              </button>
+              <span className="text-xs text-muted-foreground">The browser asks once before reopening {videoName}.</span>
+            </div>
+          )}
+          {!src && videoName && !needsReconnect && (
+            <p className="text-xs text-muted-foreground">
+              Attach {videoName} again to play it. The sync offset is kept.
+            </p>
+          )}
           {src && (
-            <video
-              ref={videoRef}
-              src={src}
-              controls
-              playsInline
-              className="w-full max-h-56 bg-black rounded"
-              onLoadedMetadata={() => {
-                seekingFromChartRef.current = false;
-                if (linkPaused) return;
-                const cursor = cursorStore.get();
-                if (cursor != null) seekVideoRef.current(cursor);
-              }}
-              onTimeUpdate={publishFromVideo}
-              onSeeked={() => {
-                if (seekingFromChartRef.current) {
+            <div className="relative">
+              <video
+                ref={videoRef}
+                src={src}
+                controls
+                playsInline
+                style={{ height: videoHeight }}
+                className="w-full object-contain bg-black rounded"
+                onLoadedMetadata={() => {
                   seekingFromChartRef.current = false;
-                  return;
-                }
-                publishFromVideo();
-              }}
-              onError={() => setMissing(true)}
+                  if (linkPaused) return;
+                  const cursor = cursorStore.get();
+                  if (cursor != null) seekVideoRef.current(cursor);
+                }}
+                onTimeUpdate={publishFromVideo}
+                onSeeked={() => {
+                  if (seekingFromChartRef.current) {
+                    seekingFromChartRef.current = false;
+                    return;
+                  }
+                  publishFromVideo();
+                }}
+                onError={() => setMissing(true)}
+              />
+              {overlayOn && overlayChannels.length > 0 && (
+                <VideoTelemetryOverlay
+                  videoRef={videoRef}
+                  channels={overlayChannels}
+                  offsetSec={offsetSec}
+                  sessionDurationSec={sessionDurationSec}
+                  logStartMs={logStartMs}
+                />
+              )}
+            </div>
+          )}
+          {src && overlayOn && overlayChannels.length === 0 && (
+            <p className="text-xs text-muted-foreground">Turn on channels in the chart to show them on the video.</p>
+          )}
+          {src && (
+            <HeightResizeHandle
+              targetRef={videoRef}
+              height={videoHeight}
+              bounds={VIDEO_HEIGHT}
+              maxForLayout={maxVideoHeight}
+              onCommit={commitHeight}
+              label="Resize video"
             />
           )}
           {missing && (
@@ -243,52 +382,51 @@ export function SessionVideoPanel({
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                onClick={align}
-                className="h-7 px-2 rounded-md text-xs font-medium bg-primary/15 text-primary-text hover:bg-primary/25"
+                onClick={toggleAlign}
+                disabled={linkPaused}
+                aria-pressed={aligning}
+                className={`h-7 px-2 rounded-md text-xs font-medium disabled:opacity-50 ${
+                  aligning
+                    ? 'bg-primary text-primary-foreground'
+                    : 'bg-primary/15 text-primary-text hover:bg-primary/25'
+                }`}
               >
-                Align this frame
+                {aligning ? 'Cancel align' : 'Align this frame'}
               </button>
-              <Nudge label="-1 s" onClick={() => onOffsetChange(offsetSec - 1)} />
-              <Nudge label="-0.1 s" onClick={() => onOffsetChange(offsetSec - 0.1)} />
-              <Nudge label="-1 frame" onClick={() => onOffsetChange(offsetSec - frameSec)} />
-              <label className="flex items-center gap-1 text-xs text-muted-foreground">
-                Offset
+              <Nudge label="-1 s" onClick={() => shiftStart(-1)} />
+              <Nudge label="-0.1 s" onClick={() => shiftStart(-0.1)} />
+              <Nudge label="-1 frame" onClick={() => shiftStart(-frameSec)} />
+              <label
+                className="flex items-center gap-1 text-xs text-muted-foreground"
+                title={logStartMs == null
+                  ? "Where in the log the video's first frame is. Type 3:00 or 180. Negative if the camera started first."
+                  : "Real time of the video's first frame, as read off the video or the camera. Type 6:03:04 or 6:03:04 PM."}
+              >
+                {logStartMs == null ? 'Video 0:00 is log' : 'Video 0:00 is at'}
                 <input
-                  aria-label="Video offset in seconds"
-                  value={offsetDraft}
-                  onChange={(e) => setOffsetDraft(e.target.value)}
-                  onBlur={commitOffset}
+                  aria-label={logStartMs == null ? 'Log time at video start' : 'Clock time at video start'}
+                  value={startDraft}
+                  onChange={(e) => setStartDraft(e.target.value)}
+                  onBlur={commitStart}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') commitOffset();
+                    if (e.key === 'Enter') commitStart();
                   }}
-                  className="w-20 h-7 px-1.5 rounded-md bg-background border border-border text-foreground tabular"
+                  className={`${logStartMs == null ? 'w-20' : 'w-28'} h-7 px-1.5 rounded-md bg-background border border-border text-foreground tabular`}
                 />
-                s
               </label>
-              <Nudge label="+1 frame" onClick={() => onOffsetChange(offsetSec + frameSec)} />
-              <Nudge label="+0.1 s" onClick={() => onOffsetChange(offsetSec + 0.1)} />
-              <Nudge label="+1 s" onClick={() => onOffsetChange(offsetSec + 1)} />
-              <label className="flex items-center gap-1 text-xs text-muted-foreground">
-                <select
-                  aria-label="Frames per second"
-                  value={String(framesPerSecond)}
-                  onChange={(e) => {
-                    frameRatePickedRef.current = true;
-                    setFrameRateSource('manual');
-                    setFramesPerSecond(Number(e.target.value));
-                  }}
-                  className="h-7 px-1 rounded-md bg-background border border-border text-foreground"
-                >
-                  {frameRateChoices.map((rate) => (
-                    <option key={rate} value={String(rate)}>{formatFps(rate)} fps</option>
-                  ))}
-                </select>
-                {frameRateSource === 'pending' ? 'Checking frame rate…' : frameRateSource === 'file' ? 'From file · ' : ''}
-                {frameRateSource !== 'pending' && `1 frame = ${Math.round(frameSec * 1000)} ms`}
-              </label>
+              <Nudge label="+1 frame" onClick={() => shiftStart(frameSec)} />
+              <Nudge label="+0.1 s" onClick={() => shiftStart(0.1)} />
+              <Nudge label="+1 s" onClick={() => shiftStart(1)} />
+              <span className="text-xs text-muted-foreground tabular">
+                {frameRateLabel(frameRateSource, framesPerSecond, frameSec)}
+              </span>
             </div>
           )}
-          {alignHint && <p className="text-xs text-muted-foreground">{alignHint}</p>}
+          {aligning && (
+            <p className="text-xs text-primary-text" role="status">
+              Click the point on the graph where this frame happens. You can still scrub the video to pick a better frame. Esc cancels.
+            </p>
+          )}
         </div>
       )}
     </div>
@@ -298,6 +436,17 @@ export function SessionVideoPanel({
 function formatFps(fps: number): string {
   const rounded = Math.round(fps * 100) / 100;
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2);
+}
+
+function frameRateLabel(
+  source: 'pending' | 'file' | 'fallback',
+  framesPerSecond: number,
+  frameSec: number,
+): string {
+  if (source === 'pending') return 'Checking frame rate…';
+  const step = `1 frame = ${Math.round(frameSec * 1000)} ms`;
+  const rate = `${formatFps(framesPerSecond)} fps · ${step}`;
+  return source === 'file' ? `From file · ${rate}` : rate;
 }
 
 function Nudge({ label, onClick }: { label: string; onClick: () => void }) {
