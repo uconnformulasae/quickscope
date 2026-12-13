@@ -77,7 +77,7 @@ def test_details_already_on_the_session_are_enough(team):
     assert client.post("/api/sync/upload", json={"ids": [a["id"]]}).json()["queued"] == [a["id"]]
 
 
-@pytest.mark.parametrize("field,bad", [("event_type", "Drag race"), ("weather", "Sunny")])
+@pytest.mark.parametrize("field,bad", [("event_type", "=cmd"), ("weather", "<b>")])
 def test_upload_refuses_unknown_event_types_and_weather(team, field, bad):
     sign_in_as()
     a = local()
@@ -105,7 +105,7 @@ def test_metadata_route_accepts_the_new_fields(field, value):
     assert res.status_code == 200 and res.json()[field] == value
 
 
-@pytest.mark.parametrize("field,bad", [("event_type", "drag"), ("weather", "Sunny")])
+@pytest.mark.parametrize("field,bad", [("event_type", "x" * 41), ("weather", "<script>")])
 def test_metadata_route_refuses_unknown_values(field, bad):
     a = local()
     assert client.patch(f"/api/sessions/{a['id']}/metadata", json={field: bad}).status_code == 422
@@ -191,3 +191,16 @@ def test_add_to_this_computer_unknown_session_is_404(team):
 def test_the_app_checks_the_team_server_every_ten_seconds():
     runner = sync_loop.SyncRunner(lambda: None)
     assert runner.delay == 10.0
+
+
+# ─── Your own event type and weather ─────────────────────────────────────────
+
+
+@pytest.mark.parametrize("field,typed,saved", [
+    ("event_type", "  Drag\t  race\u200b ", "Drag race"), ("weather", "Sunny", "Sunny"),
+    ("event_type", "endurance", "Endurance"), ("weather", "WET", "Wet"),
+])
+def test_your_own_values_are_cleaned_and_saved(field, typed, saved):
+    a = local()
+    res = client.patch(f"/api/sessions/{a['id']}/metadata", json={field: typed})
+    assert res.status_code == 200 and res.json()[field] == saved

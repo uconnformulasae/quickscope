@@ -331,3 +331,30 @@ def test_restore_refuses_a_malformed_id_without_calling_the_server(team, bad):
     sign_in_as(role="admin")
     assert client.post(f"/api/sync/deleted/{bad}/restore").status_code == 400
     assert "restore_session" not in team.calls
+
+
+# ─── The team log ────────────────────────────────────────────────────────────
+
+
+def test_an_admin_reads_the_team_log_page_by_page(team):
+    team.role = "admin"
+    team.log = [{"id": 7, "action": "uploaded"}]
+    sign_in_as("ada", "admin")
+    res = client.get("/api/sync/activity", params={"before": 5})
+    assert res.status_code == 200 and res.json() == {"entries": team.log, "more": False}
+    assert team.activity_before == 5
+
+
+def test_a_member_cannot_read_the_team_log(team):
+    sign_in_as()
+    res = client.get("/api/sync/activity")
+    assert res.status_code == 403 and res.json()["detail"] == "Only team admins can see the team log."
+    assert "activity" not in team.calls
+
+
+def test_an_older_server_without_the_log_is_explained(team):
+    team.role = "admin"
+    sign_in_as("ada", "admin")
+    team.errors["activity"] = SyncRejected(404, "Not Found")
+    res = client.get("/api/sync/activity")
+    assert res.status_code == 404 and res.json()["detail"] == "Update the team server to see the log."

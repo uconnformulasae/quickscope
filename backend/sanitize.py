@@ -122,28 +122,41 @@ def validate_device_ip(value: object) -> str:
         raise InvalidInput("Device IP must be an IP address like 10.0.0.1") from None
 
 
-# Session details the team filters on. Same lists as the server (sessions_api.py).
+# Session details the team filters on. Same fixed choices as the server (sessions_api.py).
 EVENT_TYPES = ("Endurance", "Autocross", "Acceleration", "Skidpad", "Testing", "Other")
 WEATHER = ("Dry", "Damp", "Wet")
 REQUIRED_DETAILS = {"event_type": "Event type", "track_name": "Track", "driver_name": "Driver"}
 
 
-def validate_event_type(value: object) -> str:
-    """One of :data:`EVENT_TYPES`, or blank (not set yet)."""
-    if isinstance(value, str) and not value.strip():
+MAX_CHOICE_LEN = 40
+# A value someone typed themselves. Same rule as the client (detailValue.ts) and the server.
+_CHOICE_RE = re.compile(r"[^\W_][\w \-./&()+']*")
+
+
+def _validate_choice(value: object, fixed: tuple[str, ...], field: str) -> str:
+    """One of ``fixed`` (in its listed spelling), a clean value of your own, or blank."""
+    if not isinstance(value, str):
+        raise InvalidInput(f"{field} must be text")
+    text = " ".join(strip_invisible(" ".join(value.split())).split())
+    if not text:
         return ""
-    if value in EVENT_TYPES:
-        return value
-    raise InvalidInput(f"Event type must be one of {', '.join(EVENT_TYPES)}")
+    for choice in fixed:
+        if text.casefold() == choice.casefold():
+            return choice
+    if len(text) > MAX_CHOICE_LEN or not _CHOICE_RE.fullmatch(text):
+        raise InvalidInput(
+            f"{field} must start with a letter or number and use only letters, numbers, spaces "
+            f"and - _ . / & ( ) + ' (up to {MAX_CHOICE_LEN} characters)"
+        )
+    return text
+
+
+def validate_event_type(value: object) -> str:
+    return _validate_choice(value, EVENT_TYPES, "Event type")
 
 
 def validate_weather(value: object) -> str:
-    """One of :data:`WEATHER`, or blank."""
-    if isinstance(value, str) and not value.strip():
-        return ""
-    if value in WEATHER:
-        return value
-    raise InvalidInput(f"Weather must be one of {', '.join(WEATHER)}")
+    return _validate_choice(value, WEATHER, "Weather")
 
 
 _LOCAL_SYNC_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})

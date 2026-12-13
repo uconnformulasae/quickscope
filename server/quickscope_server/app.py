@@ -10,7 +10,7 @@ from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import Engine, func, insert, select
 
-from quickscope_server import blob_routes, models, sessions_api, tokens
+from quickscope_server import activity, blob_routes, models, sessions_api, tokens
 from quickscope_server.blobs import BlobStore
 from quickscope_server.config import Settings
 from quickscope_server.cas import CasClient, CasUnavailable, valid_service, valid_ticket
@@ -80,4 +80,5 @@ def create_app(
 
     app.include_router(blob_routes.router)
     app.include_router(sessions_api.router)
+    app.include_router(activity.router)
     return app

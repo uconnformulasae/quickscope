@@ -26,7 +26,7 @@ def test_car_weather_date_and_notes_are_optional(client, member):
 
 
 @pytest.mark.parametrize("field,bad", [
-    ("event_type", "endurance"), ("event_type", "Drag race"), ("weather", "Sunny"), ("weather", "wet"),
+    ("event_type", "=1+1"), ("event_type", "x" * 41), ("weather", "<b>"), ("weather", "_hidden"),
 ])
 def test_only_the_listed_event_types_and_weather_are_accepted(client, member, field, bad):
     digest = upload(client, member)
@@ -70,3 +70,10 @@ def test_an_old_session_without_details_can_still_be_completed(client, member, e
     assert res.status_code == 200
     res = client.patch(f"/v1/sessions/{digest}", json={"event_type": "Skidpad", "driver_name": "Pat"}, headers=member)
     assert res.status_code == 200 and res.json()["event_type"] == "Skidpad"
+
+
+def test_your_own_values_are_cleaned_and_stored(client, member):
+    _, row = create(client, member, event_type="  Drag   race ", weather="sunny")
+    assert (row["event_type"], row["weather"]) == ("Drag race", "sunny")
+    _, row = create(client, member, b"other", event_type="skidpad", weather="DRY")
+    assert (row["event_type"], row["weather"]) == ("Skidpad", "Dry")

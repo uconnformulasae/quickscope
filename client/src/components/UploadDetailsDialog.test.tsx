@@ -46,12 +46,50 @@ describe('UploadDetailsDialog', () => {
     }));
   });
 
-  it('offers only the listed event types and weather', () => {
+  it('offers the listed event types and weather, and your own', () => {
     open();
     const events = Array.from((field('Event type') as HTMLSelectElement).options).map(o => o.value);
-    expect(events).toEqual(['', 'Endurance', 'Autocross', 'Acceleration', 'Skidpad', 'Testing', 'Other']);
+    expect(events).toEqual(['', 'Endurance', 'Autocross', 'Acceleration', 'Skidpad', 'Testing', 'Other', '__own__']);
     const weather = Array.from((field('Weather') as HTMLSelectElement).options).map(o => o.value);
-    expect(weather).toEqual(['', 'Dry', 'Damp', 'Wet']);
+    expect(weather).toEqual(['', 'Dry', 'Damp', 'Wet', '__own__']);
+  });
+
+  const REQUIRED = { track_name: 'Lot', driver_name: 'Pat' };
+  const pickOwn = (label: string) => fireEvent.change(field(label), { target: { value: '__own__' } });
+
+  it('lets you type your own event type and cleans it', async () => {
+    const { onSubmit } = open({ initial: REQUIRED });
+    pickOwn('Event type');
+    const own = screen.getByLabelText('Your own event type') as HTMLInputElement;
+    expect((screen.getByRole('button', { name: /upload/i }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(own, { target: { value: '  Drag\u200b   race ' } });
+    expect(own.value).toBe('Drag race ');
+    fireEvent.click(screen.getByRole('button', { name: /upload/i }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ event_type: 'Drag race' })));
+  });
+
+  it('refuses characters that are not allowed and says why', () => {
+    open({ initial: { ...REQUIRED, event_type: 'Testing' } });
+    pickOwn('Weather');
+    fireEvent.change(screen.getByLabelText('Your own weather'), { target: { value: '<b>' } });
+    expect(screen.getByText(/start with a letter or number/i)).toBeTruthy();
+    expect((screen.getByRole('button', { name: /upload/i }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('uses the listed spelling when you type a value that exists', async () => {
+    const { onSubmit } = open({ initial: REQUIRED });
+    pickOwn('Event type');
+    fireEvent.change(screen.getByLabelText('Your own event type'), { target: { value: 'skidpad' } });
+    fireEvent.click(screen.getByRole('button', { name: /upload/i }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ event_type: 'Skidpad' })));
+  });
+
+  it('lists values the team added before, including this session’s', () => {
+    open({ initial: { event_type: 'Brake test' }, suggestions: { ...suggestions, eventTypes: ['Drag race'], weathers: ['Snow'] } });
+    const values = (label: string) => Array.from((field(label) as HTMLSelectElement).options).map(o => o.value);
+    expect(values('Event type')).toEqual(expect.arrayContaining(['Drag race', 'Brake test']));
+    expect(values('Weather')).toContain('Snow');
+    expect(field('Event type').value).toBe('Brake test');
   });
 
   it('suggests names already used by the team', () => {

@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from html import escape
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict
 
@@ -260,12 +260,12 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 _ADMINS_RESTORE = "Only team admins can see and restore deleted sessions. Sign in as an admin first."
 
 
-def _ask_as_admin(call):  # noqa: ANN001, ANN202
+def _ask_as_admin(call, refusal: str = _ADMINS_RESTORE):  # noqa: ANN001, ANN202
     """Run ``call(client)`` against the team server for a signed-in admin, explaining failures."""
     user = sync_runtime.signed_in_user()
     client = sync_runtime.current_client()
     if user is None or user["role"] != "admin" or client is None:
-        raise HTTPException(403, _ADMINS_RESTORE)
+        raise HTTPException(403, refusal)
     try:
         return call(client)
     except SyncUnreachable:
@@ -273,7 +273,7 @@ def _ask_as_admin(call):  # noqa: ANN001, ANN202
     except SyncUnauthorized:
         raise HTTPException(401, "Your sign-in has expired. Please sign in to the team server again.")
     except SyncForbidden:
-        raise HTTPException(403, _ADMINS_RESTORE)
+        raise HTTPException(403, refusal)
     except SyncRejected as exc:
         if exc.status == 410:
             raise HTTPException(410, "Its file is no longer on the team server, so it can't be restored.")
@@ -297,6 +297,24 @@ def restore_deleted(sha256: str) -> dict:
     _ask_as_admin(lambda client: client.restore_session(sha256))
     sync_runtime.request_pass()
     return {"ok": True}
+
+
+# ─── Team log (admins) ───────────────────────────────────────────────────────
+
+
+@router.get("/sync/activity")
+def team_activity(before: int | None = Query(None, ge=1)) -> dict:
+    """Who did what to the team library, as the server recorded it."""
+
+    def ask(client):  # noqa: ANN001, ANN202
+        try:
+            return client.activity(before)
+        except SyncRejected as exc:
+            if exc.status == 404:            # a server from before the log has no such address
+                raise HTTPException(404, "Update the team server to see the log.")
+            raise
+
+    return _ask_as_admin(ask, "Only team admins can see the team log.")
 
 
 # ─── Delete for team ─────────────────────────────────────────────────────────

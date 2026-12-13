@@ -173,3 +173,15 @@ def test_a_deleted_list_without_a_list_is_rejected():
     c, _ = client_with(ok({"hello": "world"}))
     with pytest.raises(SyncRejected):
         c.deleted_sessions()
+
+
+def test_activity_asks_for_the_page_before_an_id():
+    c, seen = client_with(ok({"entries": [], "more": False}))
+    assert c.activity(before=9) == {"entries": [], "more": False}
+    assert (seen[0].method, seen[0].url.path, seen[0].url.params["before"]) == ("GET", "/v1/activity", "9")
+
+
+def test_an_activity_answer_without_entries_is_rejected():
+    c, _ = client_with(ok({"hello": "world"}))
+    with pytest.raises(SyncRejected):
+        c.activity()

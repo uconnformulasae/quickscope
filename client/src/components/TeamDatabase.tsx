@@ -1,6 +1,9 @@
 import { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, Download, FolderOpen, Loader2, Pencil, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Download, FolderOpen, Loader2, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { EVENT_TYPES, WEATHER, type LocalSession, type TeamUser } from '../lib/api';
+import { withOwnValues } from '../lib/detailValue';
+import { matchesSearch, searchWords } from '../lib/teamSearch';
+import { TeamSearchBox } from './TeamSearchBox';
 
 interface TeamDatabaseProps {
   /** Every row the laptop knows; only those on the team server are shown. */
@@ -10,7 +13,7 @@ interface TeamDatabaseProps {
   lastSync: string | null;
   /** Ids being downloaded right now. */
   adding?: Set<string>;
-  onAdd: (id: string) => void;
+  onAdd: (ids: string[]) => void;
   onOpen: (id: string) => void;
   onEdit: (session: LocalSession) => void;
   onRefresh: () => void;
@@ -18,9 +21,10 @@ interface TeamDatabaseProps {
   onDeleteForTeam?: (session: LocalSession) => void;
 }
 
-type SortKey = 'date' | 'event' | 'track' | 'driver' | 'car' | 'weather' | 'uploader';
+type SortKey = 'file' | 'date' | 'event' | 'track' | 'driver' | 'car' | 'weather' | 'uploader';
 
 const SORT_VALUE: Record<SortKey, (s: LocalSession) => string> = {
+  file: s => s.filename,
   date: s => s.recorded_at || s.created_at || '',
   event: s => s.event_type || '',
   track: s => s.track_name || '',
@@ -31,6 +35,9 @@ const SORT_VALUE: Record<SortKey, (s: LocalSession) => string> = {
 };
 
 export const missingInfo = (s: LocalSession) => !s.event_type || !s.track_name?.trim() || !s.driver_name?.trim();
+
+/** On this computer: the same rule My sessions lists by. */
+const haveIt = (s: LocalSession) => s.sync_state !== 'on_server';
 
 export const mayEditTeamDetails = (s: LocalSession, user: TeamUser | null) =>
   user !== null && (user.role === 'admin' || (!!s.uploaded_by && s.uploaded_by === user.login));
@@ -54,27 +61,53 @@ export function TeamDatabase({
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [sort, setSort] = useState<{ key: SortKey; asc: boolean }>({ key: 'date', asc: false });
+  const [showMine, setShowMine] = useState(false);
+  const [onlyMissing, setOnlyMissing] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
 
   const team = useMemo(() => sessions.filter(s => s.remote_rev != null), [sessions]);
 
+  const eventTypes = withOwnValues(EVENT_TYPES, team.map(s => s.event_type));
+  const weathers = withOwnValues(WEATHER, team.map(s => s.weather));
+  const mineCount = useMemo(() => team.filter(haveIt).length, [team]);
+  const offered = useMemo(() => (showMine ? team : team.filter(s => !haveIt(s))), [team, showMine]);
+
   const rows = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const filtered = team.filter(s => {
+    const words = searchWords(search);
+    const filtered = offered.filter(s => {
       if (eventType && s.event_type !== eventType) return false;
       if (weather && s.weather !== weather) return false;
+      if (onlyMissing && !missingInfo(s)) return false;
       const day = (s.recorded_at || '').slice(0, 10);
       if (from && (!day || day < from)) return false;
       if (to && (!day || day > to)) return false;
-      if (!q) return true;
-      return [s.filename, s.track_name, s.driver_name, s.vehicle_name, s.notes, s.uploaded_by, s.aim_session_id]
-        .some(v => (v || '').toLowerCase().includes(q));
+      return matchesSearch(s, words);
     });
     const value = SORT_VALUE[sort.key];
     return filtered.sort((a, b) => {
-      const cmp = value(a).localeCompare(value(b), undefined, { sensitivity: 'base' });
+      const cmp = value(a).localeCompare(value(b), undefined, { sensitivity: 'base', numeric: true });
       return sort.asc ? cmp : -cmp;
     });
-  }, [team, search, eventType, weather, from, to, sort]);
+  }, [offered, search, eventType, weather, onlyMissing, from, to, sort]);
+
+  const filtering = !!(search || eventType || weather || from || to || onlyMissing);
+  const clearFilters = () => {
+    setSearch('');
+    setEventType('');
+    setWeather('');
+    setFrom('');
+    setTo('');
+    setOnlyMissing(false);
+  };
+
+  // Only rows that can be seen are added, whatever was ticked before the filters changed.
+  const addable = rows.filter(s => !haveIt(s) && !adding?.has(s.id)).map(s => s.id);
+  const picked = addable.filter(id => selected.has(id));
+  const toggle = (id: string) => setSelected(prev => {
+    const next = new Set(prev);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  });
 
   const header = (key: SortKey, text: string) => (
     <th className="text-left font-medium px-3 py-2">
@@ -99,30 +132,43 @@ export function TeamDatabase({
   return (
     <div className="flex-1 flex flex-col min-h-0">
       <div className="flex flex-wrap items-center gap-2 px-6 py-3 border-b border-border">
-        <div className="relative">
-          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
-          <input
-            aria-label="Search the team database"
-            placeholder="Track, driver, car, notes…"
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            className="pl-8 pr-3 h-8 w-60 rounded-lg text-[13px] bg-muted/60 border border-transparent text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary/50"
-          />
-        </div>
+        <TeamSearchBox value={search} onChange={setSearch} sessions={offered} />
         <select aria-label="Event type filter" className={selectCls} value={eventType} onChange={e => setEventType(e.target.value)}>
           <option value="">All events</option>
-          {EVENT_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+          {eventTypes.map(t => <option key={t} value={t}>{t}</option>)}
         </select>
         <select aria-label="Weather filter" className={selectCls} value={weather} onChange={e => setWeather(e.target.value)}>
           <option value="">Any weather</option>
-          {WEATHER.map(w => <option key={w} value={w}>{w}</option>)}
+          {weathers.map(w => <option key={w} value={w}>{w}</option>)}
         </select>
         <input type="date" aria-label="From date" className={selectCls} value={from} onChange={e => setFrom(e.target.value)} />
         <span className="text-xs text-muted-foreground">to</span>
         <input type="date" aria-label="To date" className={selectCls} value={to} onChange={e => setTo(e.target.value)} />
+        <label className="flex items-center gap-1.5 text-xs text-foreground/85">
+          <input type="checkbox" checked={onlyMissing} onChange={e => setOnlyMissing(e.target.checked)} />
+          Missing info
+        </label>
+        {filtering && (
+          <button onClick={clearFilters} className="h-8 px-2.5 rounded-lg text-xs font-medium text-primary-text hover:bg-muted">
+            Clear filters
+          </button>
+        )}
         <div className="flex-1" />
+        <label className="flex items-center gap-1.5 text-xs text-foreground/85">
+          <input type="checkbox" checked={showMine} onChange={e => setShowMine(e.target.checked)} />
+          Show logs I already have ({mineCount})
+        </label>
+        {picked.length > 0 && (
+          <button
+            onClick={() => { onAdd(picked); setSelected(new Set()); }}
+            className="flex items-center gap-1.5 h-8 px-3 rounded-lg text-[13px] font-semibold bg-primary/15 text-primary-text hover:bg-primary/25"
+          >
+            <Download className="w-4 h-4" />
+            Add selected ({picked.length})
+          </button>
+        )}
         <span className="text-xs text-muted-foreground">
-          {rows.length} of {team.length}
+          {rows.length} of {offered.length}
           {lastSync && ` · checked ${new Date(lastSync).toLocaleTimeString()}`}
         </span>
         <button
@@ -137,13 +183,22 @@ export function TeamDatabase({
 
       <div className="flex-1 overflow-auto">
         {rows.length === 0 ? (
-          <p className="text-sm text-muted-foreground text-center py-12">
-            {team.length === 0 ? 'Nothing has been uploaded to the team yet.' : 'No team sessions match these filters.'}
-          </p>
+          <div className="text-sm text-muted-foreground text-center py-12 space-y-2">
+            <p>
+              {team.length === 0 ? 'Nothing has been uploaded to the team yet.'
+                : offered.length === 0 ? 'You already have every log in the team database.'
+                : 'No team sessions match these filters.'}
+            </p>
+            {filtering && offered.length > 0 && (
+              <button onClick={clearFilters} className="text-xs font-medium text-primary-text underline">Clear filters</button>
+            )}
+          </div>
         ) : (
           <table className="w-full text-[13px]">
             <thead className="sticky top-0 bg-background text-xs text-muted-foreground border-b border-border">
               <tr>
+                <th className="w-8 px-3 py-2" />
+                {header('file', 'File name')}
                 {header('date', 'Date')}
                 {header('event', 'Event')}
                 {header('track', 'Track')}
@@ -156,11 +211,17 @@ export function TeamDatabase({
             </thead>
             <tbody>
               {rows.map(s => {
-                const here = s.sync_state === 'synced' || s.sync_state === 'edited';
+                const here = haveIt(s) && !!s.local_path;
                 const busy = adding?.has(s.id) ?? false;
                 return (
                   <tr key={s.id} data-file={s.filename} className="border-b border-border/60 hover:bg-muted/40">
-                    <td className="px-3 py-2 whitespace-nowrap" title={s.filename}>{shortDate(s.recorded_at)}</td>
+                    <td className="px-3 py-2">
+                      {!haveIt(s) && (
+                        <input type="checkbox" aria-label={`Select ${s.filename}`} checked={selected.has(s.id)} onChange={() => toggle(s.id)} />
+                      )}
+                    </td>
+                    <td className="px-3 py-2 font-medium max-w-[260px] truncate" title={s.filename}>{s.filename}</td>
+                    <td className="px-3 py-2 whitespace-nowrap">{shortDate(s.recorded_at)}</td>
                     <td className="px-3 py-2">
                       {s.event_type || <span className="text-muted-foreground">—</span>}
                       {missingInfo(s) && (
@@ -208,7 +269,7 @@ export function TeamDatabase({
                           </>
                         ) : (
                           <button
-                            onClick={() => onAdd(s.id)}
+                            onClick={() => onAdd([s.id])}
                             disabled={busy}
                             className="flex items-center gap-1 h-7 px-2.5 rounded-md text-xs font-medium bg-primary/10 text-primary-text hover:bg-primary/20 disabled:opacity-50"
                           >

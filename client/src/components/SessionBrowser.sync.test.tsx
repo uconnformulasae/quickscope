@@ -46,6 +46,7 @@ const api = vi.hoisted(() => ({
   addToThisComputer: vi.fn(),
   syncNow: vi.fn(),
   patchSessionMetadata: vi.fn(),
+  getTeamLog: vi.fn(),
 }));
 vi.mock('../lib/api', async (importOriginal) => ({ ...(await importOriginal<object>()), ...api }));
 
@@ -68,6 +69,7 @@ beforeEach(() => {
   api.addToThisComputer.mockResolvedValue({});
   api.syncNow.mockResolvedValue(undefined);
   api.patchSessionMetadata.mockResolvedValue({});
+  api.getTeamLog.mockResolvedValue({ entries: [], more: false });
   confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
 });
 
@@ -126,7 +128,9 @@ describe('SessionBrowser sync badges', () => {
     expect(screen.queryByText('Remote one')).toBeNull();
     await openTeamTab();
     expect(screen.getByRole('table')).toBeTruthy();
-    expect(screen.getAllByRole('row').slice(1).map(r => r.getAttribute('data-file')).length).toBe(4); // on the server
+    expect(screen.getAllByRole('row').slice(1)).toHaveLength(1);        // the one not on this computer
+    fireEvent.click(screen.getByLabelText(/show logs i already have/i));
+    expect(screen.getAllByRole('row').slice(1)).toHaveLength(4);        // everything on the server
   });
 
   it('has no tabs when sync is not set up', async () => {
@@ -272,6 +276,34 @@ describe('SessionBrowser the two deletes', () => {
   });
 });
 
+describe('SessionBrowser team log tab', () => {
+  it('is not offered to members', async () => {
+    renderBrowser();
+    await screen.findByRole('tab', { name: 'Team database' });
+    expect(screen.queryByRole('tab', { name: 'Team log' })).toBeNull();
+  });
+
+  it('is offered to admins, and left when the admin role goes away', async () => {
+    api.getSyncStatus.mockResolvedValue(status({ user: { login: 'ada', role: 'admin' } }));
+    renderBrowser();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Team log' }));
+    expect(await screen.findByText('No activity yet.')).toBeTruthy();
+    api.getSyncStatus.mockResolvedValue(status());
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'My sessions' }).getAttribute('aria-selected')).toBe('true'));
+    expect(screen.queryByText('No activity yet.')).toBeNull();
+  });
+
+  it('keeps an admin on the log when one status check fails', async () => {
+    api.getSyncStatus.mockResolvedValue(status({ user: { login: 'ada', role: 'admin' } }));
+    renderBrowser();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Team log' }));
+    api.getSyncStatus.mockRejectedValue(new Error('timeout'));
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(screen.getByRole('tab', { name: 'Team log' }).getAttribute('aria-selected')).toBe('true');
+  });
+});
+
 describe('SessionBrowser opening and polling', () => {
   it('adds a team session to this computer from the Team database tab', async () => {
     renderBrowser();
@@ -292,10 +324,29 @@ describe('SessionBrowser opening and polling', () => {
     expect(await screen.findByText(/Connect to the internet and try again/)).toBeTruthy();
   });
 
+  it('adds selected logs one at a time, reports failures and offers My sessions', async () => {
+    api.listSessions.mockResolvedValue([
+      make({ id: 'r1', filename: 'one.xrk', sync_state: 'on_server', remote_rev: 1, local_path: null }),
+      make({ id: 'r2', filename: 'two.xrk', sync_state: 'on_server', remote_rev: 2, local_path: null }),
+    ]);
+    api.addToThisComputer.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('two.xrk failed'));
+    renderBrowser();
+    await openTeamTab();
+    fireEvent.click(await screen.findByLabelText('Select one.xrk'));
+    fireEvent.click(screen.getByLabelText('Select two.xrk'));
+    fireEvent.click(screen.getByRole('button', { name: /add selected/i }));
+    expect(await screen.findByText('Added to My sessions')).toBeTruthy();
+    expect(api.addToThisComputer.mock.calls.map(c => c[0]).sort()).toEqual(['r1', 'r2']);
+    expect(screen.getByText(/two\.xrk failed/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'View' }));
+    expect(screen.getByRole('tab', { name: 'My sessions' }).getAttribute('aria-selected')).toBe('true');
+  });
+
   it('edits a team session’s details through the form', async () => {
     api.listSessions.mockResolvedValue([{ ...STATES.synced, uploaded_by: 'pat' }]);
     renderBrowser();
     await openTeamTab();
+    fireEvent.click(screen.getByLabelText(/show logs i already have/i));
     fireEvent.click(screen.getByRole('button', { name: /edit details/i }));
     await fillAndSave();
     await waitFor(() => expect(api.patchSessionMetadata).toHaveBeenCalledWith('synced', expect.objectContaining({ weather: 'Wet' })));

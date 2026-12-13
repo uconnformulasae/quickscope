@@ -2,11 +2,16 @@ import { useId, useState } from 'react';
 import { X } from 'lucide-react';
 import { Modal } from './Modal';
 import { EVENT_TYPES, WEATHER, type SessionDetails } from '../lib/api';
+import { choiceError, withOwnValues } from '../lib/detailValue';
+import { ChoiceField } from './ChoiceField';
 
 export interface DetailSuggestions {
   tracks: string[];
   drivers: string[];
   cars: string[];
+  /** Event types and weather the team added to the fixed lists. */
+  eventTypes?: string[];
+  weathers?: string[];
 }
 
 interface UploadDetailsDialogProps {
@@ -41,15 +46,24 @@ export function UploadDetailsDialog({ mode, count, initial, suggestions, onSubmi
 
   const set = <K extends keyof SessionDetails>(key: K, value: SessionDetails[K]) =>
     setDraft(d => ({ ...d, [key]: value }));
-  const complete = draft.event_type !== '' && draft.track_name.trim() !== '' && draft.driver_name.trim() !== '';
+  const eventTypes = withOwnValues(EVENT_TYPES, [...(suggestions.eventTypes ?? []), initial.event_type]);
+  const weathers = withOwnValues(WEATHER, [...(suggestions.weathers ?? []), initial.weather]);
+  const complete = draft.event_type.trim() !== '' && draft.track_name.trim() !== '' && draft.driver_name.trim() !== '';
+  const valid = !choiceError(draft.event_type) && !choiceError(draft.weather);
+
+  /** Typed in other capitals, a listed value keeps its listed spelling. */
+  const listed = (value: string, options: string[]) =>
+    options.find(o => o.toLowerCase() === value.trim().toLowerCase()) ?? value.trim();
 
   const submit = async () => {
-    if (!complete || busy) return;
+    if (!complete || !valid || busy) return;
     setBusy(true);
     setError(null);
     try {
       await onSubmit({
         ...draft,
+        event_type: listed(draft.event_type, eventTypes),
+        weather: listed(draft.weather, weathers),
         track_name: draft.track_name.trim(),
         driver_name: draft.driver_name.trim(),
         vehicle_name: draft.vehicle_name.trim(),
@@ -105,30 +119,20 @@ export function UploadDetailsDialog({ mode, count, initial, suggestions, onSubmi
             These details go on all {count} sessions. Each keeps its own date from the logger.
           </p>
         )}
-        <label className="block">
+        <div>
           {label('Event type', true)}
-          <select
-            aria-label="Event type"
-            className={inputCls}
-            value={draft.event_type}
-            onChange={e => set('event_type', e.target.value as SessionDetails['event_type'])}
-          >
-            <option value="">Choose…</option>
-            {EVENT_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
-          </select>
-        </label>
-        <label className="block">
+          <ChoiceField
+            label="Event type" blank="Choose…" className={inputCls} options={eventTypes}
+            value={draft.event_type} onChange={v => set('event_type', v)}
+          />
+        </div>
+        <div>
           {label('Weather')}
-          <select
-            aria-label="Weather"
-            className={inputCls}
-            value={draft.weather}
-            onChange={e => set('weather', e.target.value as SessionDetails['weather'])}
-          >
-            <option value="">Not set</option>
-            {WEATHER.map(w => <option key={w} value={w}>{w}</option>)}
-          </select>
-        </label>
+          <ChoiceField
+            label="Weather" blank="Not set" className={inputCls} options={weathers}
+            value={draft.weather} onChange={v => set('weather', v)}
+          />
+        </div>
         {textField('track_name', 'Track', suggestions.tracks, true)}
         {textField('driver_name', 'Driver', suggestions.drivers, true)}
         <div className="col-span-2">{textField('vehicle_name', 'Car', suggestions.cars, false)}</div>
@@ -160,7 +164,7 @@ export function UploadDetailsDialog({ mode, count, initial, suggestions, onSubmi
           </button>
           <button
             type="submit"
-            disabled={!complete || busy}
+            disabled={!complete || !valid || busy}
             className="px-3.5 py-1.5 rounded-md text-xs font-medium bg-primary text-white hover:bg-primary/90 disabled:opacity-50"
           >
             {mode === 'upload' ? (busy ? 'Uploading…' : 'Upload') : (busy ? 'Saving…' : 'Save')}

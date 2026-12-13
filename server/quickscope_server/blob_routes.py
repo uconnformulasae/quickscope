@@ -11,7 +11,9 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, RedirectResponse
+from sqlalchemy import select
 
+from quickscope_server import activity, models
 from quickscope_server.auth import current_user
 from quickscope_server.blobs import DiskBlobStore
 
@@ -69,12 +71,21 @@ async def put_blob(sha256: str, request: Request, _user=Depends(current_user)) -
 
 
 @router.get("/blobs/{sha256}")
-async def get_blob(sha256: str, request: Request, _user=Depends(current_user)) -> RedirectResponse:
+async def get_blob(sha256: str, request: Request, user=Depends(current_user)) -> RedirectResponse:
     """302 to a presigned URL, valid for 5 minutes, so the download skips this server."""
     sha256 = checked_sha(sha256)
     store = request.app.state.blob_store
     if not await run_in_threadpool(store.exists, sha256):
         raise HTTPException(404, "not_found")
+
+    def note_download() -> None:
+        with request.app.state.engine.begin() as conn:
+            name = conn.execute(
+                select(models.sessions.c.filename).where(models.sessions.c.sha256 == sha256)
+            ).scalar_one_or_none()
+            activity.record(conn, user, "downloaded", sha256, name or "")
+
+    await run_in_threadpool(note_download)
     url = store.presigned_get_url(sha256, 300)
     if url.startswith("/"):                       # disk storage: the file is served from here
         url = str(request.base_url).rstrip("/") + url

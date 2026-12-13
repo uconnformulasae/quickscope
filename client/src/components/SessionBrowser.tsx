@@ -8,6 +8,7 @@ import {
   type AimPullLogEntry, type SyncStatus, type SessionDetails,
 } from '../lib/api';
 import { TeamDatabase } from './TeamDatabase';
+import { TeamLog } from './TeamLog';
 import { UploadDetailsDialog, type DetailSuggestions } from './UploadDetailsDialog';
 import { saveBlob } from '../lib/saveBlob';
 import {
@@ -100,10 +101,11 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
   const [search, setSearch] = useState('');
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [view, setView] = useState<'mine' | 'team'>('mine');
+  const [view, setView] = useState<'mine' | 'team' | 'log'>('mine');
   const [uploadIds, setUploadIds] = useState<string[] | null>(null);    // the upload form is open for these
   const [editing, setEditing] = useState<LocalSession | null>(null);    // a team session's details being edited
   const [adding, setAdding] = useState<Set<string>>(new Set());
+  const [added, setAdded] = useState(0);                                 // logs just added from the team database
   const [refreshing, setRefreshing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const lastSyncRef = useRef<string | null | undefined>(undefined);
@@ -173,7 +175,8 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
       if (lastSyncRef.current !== undefined && next.last_sync !== lastSyncRef.current) refreshSessions();
       lastSyncRef.current = next.last_sync;
     } catch {
-      setSyncStatus(null);          // an older backend, or nothing to show
+      // One failed check changes nothing: the last answer stands, so nobody is thrown out of a
+      // team tab. With no answer yet (an older backend) there is still nothing to show.
     }
   }, [refreshSessions]);
 
@@ -196,6 +199,12 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
     const interval = setInterval(refreshSyncStatus, SYNC_POLL_MS);
     return () => clearInterval(interval);
   }, [syncConfigured, refreshSyncStatus]);
+
+  // The team log is for admins: leave it if that stops being true.
+  const isAdmin = syncStatus?.signed_in === true && syncStatus.user?.role === 'admin';
+  useEffect(() => {
+    if (view === 'log' && !isAdmin) setView('mine');
+  }, [view, isAdmin]);
 
   const hasIndexingSessions = sessions.some(s => s.index_status === 'pending');
   useEffect(() => {
@@ -384,23 +393,32 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
     }
   }, [refreshSessions, refreshSyncStatus]);
 
-  const addHere = useCallback(async (id: string) => {
-    setAdding(prev => new Set(prev).add(id));
+  // One at a time; a failure is reported and the rest still download.
+  const addHere = useCallback(async (ids: string[]) => {
+    setAdding(prev => new Set([...prev, ...ids]));
     setError(null);
-    try {
-      await addToThisComputer(id);
+    setAdded(0);
+    let done = 0;
+    for (const id of ids) {
+      try {
+        await addToThisComputer(id);
+        done += 1;
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not download the session');
+      }
       await refreshSessions();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not download the session');
-    } finally {
       setAdding(prev => { const next = new Set(prev); next.delete(id); return next; });
     }
+    setAdded(done);
   }, [refreshSessions]);
 
   const suggestions = useMemo<DetailSuggestions>(() => {
     const unique = (pick: (s: LocalSession) => string | undefined) =>
       [...new Set(sessions.map(s => (pick(s) || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-    return { tracks: unique(s => s.track_name), drivers: unique(s => s.driver_name), cars: unique(s => s.vehicle_name) };
+    return {
+      tracks: unique(s => s.track_name), drivers: unique(s => s.driver_name), cars: unique(s => s.vehicle_name),
+      eventTypes: unique(s => s.event_type), weathers: unique(s => s.weather),
+    };
   }, [sessions]);
 
   const toggleSelected = useCallback((sessionId: string) => {
@@ -686,6 +704,14 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
         </div>
       )}
 
+      {added > 0 && (
+        <div role="status" className="mx-4 mt-2 px-3 py-2 rounded-md text-xs bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20">
+          <span>Added to My sessions{added > 1 ? ` (${added})` : ''}</span>
+          <button onClick={() => { setView('mine'); setSearch(''); setAdded(0); }} className="ml-3 font-semibold underline">View</button>
+          <button onClick={() => setAdded(0)} className="ml-2 underline">dismiss</button>
+        </div>
+      )}
+
       {/* Upload progress banner */}
       {uploadProgress && (
         <div className="mx-4 mt-2 px-3 py-2 rounded-md text-xs bg-primary/10 border border-primary/20">
@@ -835,7 +861,7 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
 
       {syncConfigured && (
         <div role="tablist" className="flex gap-1 px-4 pt-2 border-b border-border flex-shrink-0">
-          {([['mine', 'My sessions'], ['team', 'Team database']] as const).map(([key, text]) => (
+          {([['mine', 'My sessions'], ['team', 'Team database'], ...(isAdmin ? [['log', 'Team log'] as const] : [])] as const).map(([key, text]) => (
             <button
               key={key}
               role="tab"
@@ -851,7 +877,9 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
         </div>
       )}
 
-      {syncConfigured && view === 'team' ? (
+      {syncConfigured && view === 'log' && isAdmin ? (
+        <TeamLog />
+      ) : syncConfigured && view === 'team' ? (
         <TeamDatabase
           sessions={sessions}
           user={syncStatus?.signed_in ? syncStatus.user : null}

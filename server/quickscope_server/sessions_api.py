@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
-from typing import Any, Literal, Optional
+from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
@@ -11,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import Connection, func, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
-from quickscope_server import models
+from quickscope_server import activity, models
 from quickscope_server.auth import current_user, require_admin
 from quickscope_server.blob_routes import checked_sha
 from quickscope_server.db import next_rev
@@ -24,8 +25,25 @@ METADATA_FIELDS = (
     "recorded_at", "duration_s", "lap_count", "notes", "event_type", "weather",
 )
 
-EventType = Literal["Endurance", "Autocross", "Acceleration", "Skidpad", "Testing", "Other"]
-Weather = Literal["Dry", "Damp", "Wet", ""]
+# The fixed choices. People may also type their own, under the rule below (same as the laptop's).
+EVENT_TYPES = ("Endurance", "Autocross", "Acceleration", "Skidpad", "Testing", "Other")
+WEATHER = ("Dry", "Damp", "Wet")
+MAX_CHOICE_LEN = 40
+_CHOICE_RE = re.compile(r"[^\W_][\w \-./&()+']*")
+_INVISIBLE_RE = re.compile("[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
+
+
+def _choice(value: Any, fixed: tuple[str, ...]) -> Any:
+    """Clean a typed value; a fixed choice gets its listed spelling. Non-text is left for the type check."""
+    if not isinstance(value, str):
+        return value
+    text = " ".join(_INVISIBLE_RE.sub("", " ".join(value.split())).split())
+    for choice in fixed:
+        if text.casefold() == choice.casefold():
+            return choice
+    if text and (len(text) > MAX_CHOICE_LEN or not _CHOICE_RE.fullmatch(text)):
+        raise ValueError("not an allowed value")
+    return text
 REQUIRED_DETAILS = ("event_type", "track_name", "driver_name")   # set on every upload; never cleared
 
 
@@ -50,8 +68,18 @@ class SessionPatch(BaseModel):
     lap_count: Optional[int] = Field(default=None, ge=0)
     notes: str = Field(default="", max_length=10_000)
     # Blank is allowed in a PATCH body type only so the explicit check below can name the field.
-    event_type: EventType | Literal[""] = ""
-    weather: Weather = ""
+    event_type: str = ""
+    weather: str = ""
+
+    @field_validator("event_type", mode="before")
+    @classmethod
+    def _clean_event_type(cls, value: Any) -> Any:
+        return _choice(value, EVENT_TYPES)
+
+    @field_validator("weather", mode="before")
+    @classmethod
+    def _clean_weather(cls, value: Any) -> Any:
+        return _choice(value, WEATHER)
 
     _strip_zone = field_validator("recorded_at")(_wall_clock)
 
@@ -61,7 +89,7 @@ class SessionPut(SessionPatch):
 
     size_bytes: int = Field(gt=0)
     filename: str = Field(min_length=1, max_length=255)
-    event_type: EventType
+    event_type: str = Field(min_length=1)
     track_name: str = Field(max_length=200, pattern=r"\S")
     driver_name: str = Field(max_length=200, pattern=r"\S")
 
@@ -129,6 +157,7 @@ async def put_session(sha256: str, body: SessionPut, request: Request, user: Use
                     sha256=sha256, uploaded_by=user.id, rev=rev,
                     size_bytes=body.size_bytes, **body.model_dump(include=set(METADATA_FIELDS)),
                 ))
+                activity.record(conn, user, "uploaded", sha256, body.filename)
         except IntegrityError:
             pass  # another laptop created it first: adopt their row
         with engine.connect() as conn:
@@ -163,6 +192,8 @@ async def patch_session(sha256: str, body: SessionPatch, request: Request, user:
             if changed:
                 conn.execute(update(models.sessions).where(models.sessions.c.sha256 == sha256).values(
                     **changed, updated_at=func.now(), rev=next_rev(conn)))
+                activity.record(conn, user, "edited", sha256, changed.get("filename", row["filename"]),
+                                {k: [row[k], v] for k, v in changed.items()})
                 row = _get(conn, sha256)
             return _row_json(row)
 
@@ -170,7 +201,7 @@ async def patch_session(sha256: str, body: SessionPatch, request: Request, user:
 
 
 @router.delete("/sessions/{sha256}")
-async def delete_session(sha256: str, request: Request, _admin: User = Depends(require_admin)) -> dict:
+async def delete_session(sha256: str, request: Request, admin: User = Depends(require_admin)) -> dict:
     """Soft delete for the whole team (admins only). Laptops keep their own files."""
     sha256 = checked_sha(sha256)
     engine = request.app.state.engine
@@ -183,6 +214,7 @@ async def delete_session(sha256: str, request: Request, _admin: User = Depends(r
             if row["deleted_at"] is None:
                 conn.execute(update(models.sessions).where(models.sessions.c.sha256 == sha256).values(
                     deleted_at=func.now(), updated_at=func.now(), rev=next_rev(conn)))
+                activity.record(conn, admin, "deleted", sha256, row["filename"])
                 row = _get(conn, sha256)
             return _row_json(row)
 
@@ -190,7 +222,7 @@ async def delete_session(sha256: str, request: Request, _admin: User = Depends(r
 
 
 @router.post("/sessions/{sha256}/restore")
-async def restore_session(sha256: str, request: Request, _admin: User = Depends(require_admin)) -> dict:
+async def restore_session(sha256: str, request: Request, admin: User = Depends(require_admin)) -> dict:
     sha256 = checked_sha(sha256)
     engine = request.app.state.engine
     store = request.app.state.blob_store
@@ -206,6 +238,7 @@ async def restore_session(sha256: str, request: Request, _admin: User = Depends(
                 raise HTTPException(410, "blob_gone")
             conn.execute(update(models.sessions).where(models.sessions.c.sha256 == sha256).values(
                 deleted_at=None, updated_at=func.now(), rev=next_rev(conn)))
+            activity.record(conn, admin, "restored", sha256, row["filename"])
             return _row_json(_get(conn, sha256))
 
     return await run_in_threadpool(apply)

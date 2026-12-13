@@ -39,6 +39,8 @@ class FakeServer:
         self.on_patch: Optional[Callable[[str, dict], None]] = None
         self.reject_blob_with: Optional[int] = None
         self.cas_calls: list[tuple[str, str]] = []
+        self.log: list[dict] = []    # the team log
+        self.activity_before = None
         self.caller = "me"           # the NetID this laptop is signed in as
 
     # ── helpers for tests ───────────────────────────────────────────────────────
@@ -153,6 +155,13 @@ class FakeServer:
             raise SyncForbidden("admin_only")
         gone = sorted((r for r in self.rows.values() if r["deleted_at"]), key=lambda r: r["rev"], reverse=True)
         return [{**r, "restorable": r["sha256"] in self.blobs} for r in gone]
+
+    def activity(self, before=None) -> dict:
+        self._maybe_fail("activity")
+        if self.role != "admin":
+            raise SyncForbidden("admin_only")
+        self.activity_before = before
+        return {"entries": self.log, "more": False}
 
     def restore_session(self, digest: str) -> dict:
         self._maybe_fail("restore_session")

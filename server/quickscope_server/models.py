@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from sqlalchemy import (
-    BigInteger, CheckConstraint, Column, DateTime, Float, ForeignKey, Index, Integer,
+    BigInteger, CheckConstraint, Column, DateTime, Float, ForeignKey, Identity, Index, Integer,
     LargeBinary, MetaData, String, Table, Text, text,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 
 metadata = MetaData()
 
@@ -54,6 +54,21 @@ sessions = Table(
     Column("rev", BigInteger, nullable=False),
 )
 Index("sessions_rev", sessions.c.rev)
+
+# The team log. No link to ``sessions``: it keeps the file name as it was at the time.
+activity = Table(
+    "activity",
+    metadata,
+    Column("id", BigInteger, Identity(), primary_key=True),
+    Column("at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
+    Column("user_id", UUID(as_uuid=True), ForeignKey("users.id"), nullable=False),
+    Column("action", Text, nullable=False),
+    Column("sha256", String(64), nullable=False),
+    Column("filename", Text, nullable=False, server_default=""),
+    Column("changes", JSONB, nullable=True),
+    CheckConstraint("action in ('uploaded', 'edited', 'deleted', 'restored', 'downloaded')",
+                    name="activity_action_check"),
+)
 
 rev_counter = Table(
     "rev_counter",

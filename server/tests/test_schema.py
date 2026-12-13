@@ -28,7 +28,7 @@ def make_session(conn, uid, sha=SHA, rev=1, **over):
 
 def test_upgrade_creates_tables_and_one_counter_row(engine):
     names = set(inspect(engine).get_table_names())
-    assert {"users", "api_tokens", "sessions", "rev_counter"} <= names
+    assert {"users", "api_tokens", "sessions", "rev_counter", "activity"} <= names
     with engine.connect() as c:
         assert c.execute(text("select count(*), min(value) from rev_counter")).one() == (1, 0)
 

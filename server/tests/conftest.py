@@ -74,7 +74,7 @@ def engine(_migrated_engine):
     from sqlalchemy import text
 
     with _migrated_engine.begin() as conn:
-        conn.execute(text("truncate table api_tokens, sessions, users restart identity cascade"))
+        conn.execute(text("truncate table activity, api_tokens, sessions, users restart identity cascade"))
         conn.execute(text("update rev_counter set value = 0"))
     return _migrated_engine
 

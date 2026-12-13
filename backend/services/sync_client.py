@@ -137,5 +137,13 @@ class SyncClient:
             raise SyncRejected(200, "the answer was not from a team server; check the address")
         return rows
 
+    def activity(self, before: Optional[int] = None) -> dict:
+        """A page of the team log, newest first (admins only)."""
+        params = {"before": before} if before is not None else {}
+        body = self._json("GET", "/v1/activity", params=params)
+        if not isinstance(body.get("entries"), list):
+            raise SyncRejected(200, "the answer was not from a team server; check the address")
+        return body
+
     def restore_session(self, sha: str) -> dict:
         return self._json("POST", f"/v1/sessions/{sha}/restore")

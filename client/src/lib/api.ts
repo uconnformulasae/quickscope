@@ -114,27 +114,25 @@ export interface LocalSession {
   /** Derived by the backend: local_only, queued, synced, edited, on_server, missing, deleting. */
   sync_state?: string;
   notes?: string;
-  /** One of EVENT_TYPES, or '' when not set. */
-  event_type?: EventType | '';
-  /** One of WEATHER, or '' when not set. */
-  weather?: Weather | '';
+  /** One of EVENT_TYPES or the team's own value; '' when not set. */
+  event_type?: string;
+  /** One of WEATHER or the team's own value; '' when not set. */
+  weather?: string;
   /** NetID of whoever uploaded it to the team server; null until it is there. */
   uploaded_by?: string | null;
 }
 
-/** The same lists as the backend (sanitize.py) and the team server. */
+/** The fixed choices, the same as the backend (sanitize.py) and the team server. People may add their own. */
 export const EVENT_TYPES = ['Endurance', 'Autocross', 'Acceleration', 'Skidpad', 'Testing', 'Other'] as const;
-export type EventType = (typeof EVENT_TYPES)[number];
 export const WEATHER = ['Dry', 'Damp', 'Wet'] as const;
-export type Weather = (typeof WEATHER)[number];
 
 /** What the upload form asks for. Event type, track and driver are required. */
 export interface SessionDetails {
-  event_type: EventType | '';
+  event_type: string;
   track_name: string;
   driver_name: string;
   vehicle_name: string;
-  weather: Weather | '';
+  weather: string;
   notes: string;
 }
 
@@ -263,6 +261,27 @@ export async function syncNow(): Promise<void> {
   await postJson('/api/sync/now', undefined, 'Could not start a sync');
 }
 
+export type TeamLogAction = 'uploaded' | 'edited' | 'deleted' | 'restored' | 'downloaded';
+
+/** One thing somebody did to the team library. */
+export interface TeamLogEntry {
+  id: number;
+  at: string;
+  user: string;
+  action: TeamLogAction;
+  sha256: string;
+  filename: string;
+  /** For edits: field name to [old, new]. */
+  changes: Record<string, [unknown, unknown]> | null;
+}
+
+/** The team log, newest first; `before` is the last id of the previous page. Admins only. */
+export async function getTeamLog(before?: number): Promise<{ entries: TeamLogEntry[]; more: boolean }> {
+  const res = await fetch(`${API_BASE}/api/sync/activity${before === undefined ? '' : `?before=${before}`}`);
+  if (!res.ok) throw await detailError(res, 'Could not load the team log');
+  return res.json();
+}
+
 /** A session deleted for the team. `restorable` is false once the server has cleared its file. */
 export interface DeletedSession {
   sha256: string;
@@ -314,8 +333,8 @@ export async function patchSessionMetadata(
     driver_name?: string;
     vehicle_name?: string;
     notes?: string;
-    event_type?: EventType | '';
-    weather?: Weather | '';
+    event_type?: string;
+    weather?: string;
     /** Naive wall-clock ISO, or null to clear. */
     recorded_at?: string | null;
   },
