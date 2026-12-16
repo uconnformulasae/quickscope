@@ -55,7 +55,7 @@ A preload script injects `window.__QUICKSCOPE_BACKEND__` so the renderer's
 
 ## Local build (test before shipping)
 
-Prerequisites: Python 3.12, Node 20.
+Prerequisites: Python 3.12, Node 22.
 
 Desktop installers **do not** bundle the MatLabXRK DLL. End users on every platform parse
 with **libxrk** (same as macOS/Linux today). For local dev on Windows you may still place

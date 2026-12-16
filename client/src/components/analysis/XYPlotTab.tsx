@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import type { XRKSession, ChannelSample } from '../../lib/xrk-parser';
 import type { ActiveChannel, DerivedChannel } from '../../lib/useXRKStore';
 import { resolveChannel, resolveSamples, ensurePlotly, getPlotlyColors } from './analysis-helpers';
+import { fitPlotlyToFrame, usePlotlyFrameSize } from './plotly-frame';
 import { useDisplaySamples } from '../../lib/useDisplaySamples';
 import { sampleLowerBound } from '../../lib/binary-search';
 
@@ -16,8 +17,10 @@ export function XYPlotTab({ session, activeChannels, xChannelId, yChannelId, onC
   theme?: 'dark' | 'light';
 }) {
   const display = useDisplaySamples();
+  const frameRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<HTMLDivElement>(null);
   const plottedEl = useRef<HTMLDivElement | null>(null);
+  usePlotlyFrameSize(frameRef, chartRef);
 
   const activeChannelIdsWithData = activeChannels
     .filter(ac => resolveSamples(ac.channelId, session, derivedSamplesMap, display, derivedChannels).length > 0)
@@ -110,6 +113,7 @@ export function XYPlotTab({ session, activeChannels, xChannelId, yChannelId, onC
           zeroline: false,
         },
         margin: { l: 50, r: 15, t: 15, b: 50 },
+        autosize: true,
         font: { family: 'DM Sans', color: pc.fontColor, size: 11 },
         hoverlabel: {
           bgcolor: pc.hoverBg,
@@ -118,10 +122,15 @@ export function XYPlotTab({ session, activeChannels, xChannelId, yChannelId, onC
         },
       };
 
-      Plotly.react(chartRef.current, [trace], layout, {
+      const drawn = Plotly.react(chartRef.current, [trace], layout, {
         responsive: true, displayModeBar: false, displaylogo: false,
       });
       plottedEl.current = chartRef.current;
+      const fit = () => {
+        if (!cancelled && frameRef.current) fitPlotlyToFrame(frameRef.current, chartRef.current);
+      };
+      fit();
+      Promise.resolve(drawn).then(fit);
     };
 
     ensurePlotly(render);
@@ -149,7 +158,7 @@ export function XYPlotTab({ session, activeChannels, xChannelId, yChannelId, onC
   const yHasData = effectiveYId != null ? resolveSamples(effectiveYId, session, derivedSamplesMap, display, derivedChannels).length > 0 : false;
 
   return (
-    <div className="p-2 flex flex-col gap-2 h-full">
+    <div className="p-2 flex flex-col gap-2 h-full min-h-0">
       <div className="grid grid-cols-2 gap-2">
         <div>
           <label className="text-xs text-muted-foreground mb-1 block">X Axis</label>
@@ -184,7 +193,9 @@ export function XYPlotTab({ session, activeChannels, xChannelId, yChannelId, onC
             : `No data for Y channel: ${yChan.shortName}`}
         </div>
       ) : (
-        <div ref={chartRef} className="flex-1 min-h-0" style={{ minHeight: '280px' }} />
+        <div ref={frameRef} data-plot-frame className="relative flex-1 min-h-0 min-w-0">
+          <div ref={chartRef} className="absolute inset-0" />
+        </div>
       )}
 
       {(!xChan || !yChan) && (

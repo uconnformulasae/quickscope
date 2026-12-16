@@ -129,8 +129,8 @@ export function AnalysisPanel({
       </div>
 
       {/* Tab content */}
-      <div className="flex-1 overflow-y-auto overscroll-contain">
-        <div key={analysisTab} className="qs-fade-in h-full">
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
+        <div key={analysisTab} className="qs-fade-in h-full min-h-0">
         {analysisTab === 'stats' && (
           <StatsTab session={session} activeChannels={activeChannels} viewRange={viewRange} derivedChannels={derivedChannels} derivedSamplesMap={derivedSamplesMap} onNavigateToTime={onNavigateToTime} />
         )}
