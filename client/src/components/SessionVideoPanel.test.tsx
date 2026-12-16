@@ -55,7 +55,12 @@ function mp4At60Fps(): Uint8Array {
   return concat(box('ftyp', new TextEncoder().encode('isom')), box('moov', box('trak', mdia)));
 }
 
-function renderPanel(offsetSec = 5, sourceFile: File | null = null, logStartMs: number | null = null) {
+function renderPanel(
+  offsetSec = 5,
+  sourceFile: File | null = null,
+  logStartMs: number | null = null,
+  fill = false,
+) {
   const cursorStore = createCursorStore();
   cursorStore.set(0);
   const seekVideoRef: { current: SeekVideo } = { current: () => {} };
@@ -72,6 +77,7 @@ function renderPanel(offsetSec = 5, sourceFile: File | null = null, logStartMs: 
       seekVideoRef={seekVideoRef}
       sourceFile={sourceFile}
       logStartMs={logStartMs}
+      fill={fill}
       onAttach={() => {}}
       onOffsetChange={onOffsetChange}
       onRemove={() => {}}
@@ -154,6 +160,19 @@ describe('SessionVideoPanel', () => {
     fireEvent.blur(input);
     expect(onOffsetChange).not.toHaveBeenCalled();
     expect(input.value).toBe('3:00');
+  });
+
+  it('keeps the dragged height and its resize handle with the graphs shown', () => {
+    const { video } = renderPanel(5);
+    expect(video.style.height).not.toBe('');
+    expect(screen.getByRole('separator', { name: 'Resize video' })).toBeTruthy();
+  });
+
+  it('fills the view, with no resize handle, when the graphs are hidden', () => {
+    const { video } = renderPanel(5, null, null, true);
+    expect(video.style.height).toBe('');
+    expect(video.className).toContain('h-full');
+    expect(screen.queryByRole('separator', { name: 'Resize video' })).toBeNull();
   });
 
   describe('align this frame', () => {

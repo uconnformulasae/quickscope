@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { ChevronDown, ChevronRight, Video } from 'lucide-react';
 import type { CursorStore } from '../lib/cursorStore';
 import { sessionVideoUrl } from '../lib/api';
@@ -10,12 +10,19 @@ import { VideoTelemetryOverlay } from './VideoTelemetryOverlay';
 import { useOverlayEnabled } from '../lib/useOverlayEnabled';
 import type { OverlayChannel } from '../lib/videoOverlay';
 import { formatClockAtVideoStart, offsetForClockAtVideoStart } from '../lib/videoClock';
+import { applyOverlaySettings } from '../lib/overlaySettings';
+import type { OverlayItem } from '../lib/overlayItems';
+import type { OverlaySource } from '../lib/overlaySource';
+import { useVideoOverlay } from '../lib/useVideoOverlay';
+import { OverlaySettingsMenu } from './OverlaySettingsMenu';
+import { useOverlayItemCanvases } from './overlay/useOverlayItemCanvases';
 import {
   alignOffsetSec, DEFAULT_FRAME_RATE, formatLogTime, frameStepSec, logTimeAtVideoStart,
   offsetForLogTimeAtVideoStart, parseLogTime, sessionTimeForVideo, videoTimeForSession, type SeekVideo,
 } from '../lib/video-sync';
 
 const NO_OVERLAY_CHANNELS: OverlayChannel[] = [];
+const NO_ITEMS: OverlayItem[] = [];
 
 interface SessionVideoPanelProps {
   sessionId: string | null;
@@ -37,8 +44,12 @@ interface SessionVideoPanelProps {
   onReconnect?: () => void | Promise<void>;
   /** Open chart channels, in display units, drawn live over the video. */
   overlayChannels?: OverlayChannel[];
+  /** The whole log, for opening channels and drawing added items from the overlay menu. */
+  overlaySource?: OverlaySource | null;
   /** Wall clock at log start, for the real time of each frame. */
   logStartMs?: number | null;
+  /** The graphs are hidden: take the whole column instead of the dragged height. */
+  fill?: boolean;
   onOffsetChange: (offsetSec: number) => void;
   onRemove: () => void;
 }
@@ -81,7 +92,9 @@ export function SessionVideoPanel({
   onAttach,
   onReconnect,
   overlayChannels = NO_OVERLAY_CHANNELS,
+  overlaySource = null,
   logStartMs = null,
+  fill = false,
   onOffsetChange,
   onRemove,
 }: SessionVideoPanelProps) {
@@ -90,6 +103,15 @@ export function SessionVideoPanel({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { height: videoHeight, commitHeight } = useVideoHeight();
   const [overlayOn, setOverlayOn] = useOverlayEnabled();
+  const overlay = useVideoOverlay();
+  const { settings: overlaySettings, layout: overlayLayout } = overlay;
+  const [isArranging, setIsArranging] = useState(false);
+  const shownOverlay = useMemo(
+    () => applyOverlaySettings(overlayChannels, overlaySettings.settings),
+    [overlayChannels, overlaySettings.settings],
+  );
+  const overlayItems = useOverlayItemCanvases(overlayOn ? overlay.items.items : NO_ITEMS, overlaySource);
+  const hasOverlayContent = shownOverlay.length > 0 || overlayItems.length > 0;
   // True while a chart click is seeking the video, so that seek doesn't move the cursor again.
   const seekingFromChartRef = useRef(false);
   const [expanded, setExpanded] = useState(true);
@@ -162,6 +184,11 @@ export function SessionVideoPanel({
       seekVideoRef.current = () => {};
     };
   }, [seekVideoRef, offsetSec, aligning, onOffsetChange]);
+
+  const canArrange = Boolean(src) && overlayOn && hasOverlayContent;
+  useEffect(() => {
+    if (!canArrange) setIsArranging(false);
+  }, [canArrange]);
 
   // Lap compare and a missing video leave nothing to align against.
   useEffect(() => {
@@ -244,7 +271,10 @@ export function SessionVideoPanel({
   };
 
   return (
-    <div ref={rootRef} className="border-b border-border bg-card/40 flex-shrink-0">
+    <div
+      ref={rootRef}
+      className={`border-b border-border bg-card/40 ${fill ? 'flex-1 min-h-0 flex flex-col' : 'flex-shrink-0'}`}
+    >
       <div className="flex items-center gap-2 px-3 h-8">
         <button
           type="button"
@@ -268,6 +298,29 @@ export function SessionVideoPanel({
             className={`text-xs ${overlayOn ? 'text-primary-text' : 'text-foreground/80 hover:text-foreground'}`}
           >
             Overlay
+          </button>
+        )}
+        {src && overlayOn && (
+          <OverlaySettingsMenu channels={overlayChannels} overlay={overlay} source={overlaySource} />
+        )}
+        {canArrange && (
+          <button
+            type="button"
+            onClick={() => setIsArranging(!isArranging)}
+            aria-pressed={isArranging}
+            title="Drag and resize the items on the video"
+            className={`text-xs ${isArranging ? 'text-primary-text font-medium' : 'text-foreground/80 hover:text-foreground'}`}
+          >
+            {isArranging ? 'Done' : 'Arrange'}
+          </button>
+        )}
+        {isArranging && (
+          <button
+            type="button"
+            onClick={overlayLayout.resetLayouts}
+            className="text-xs text-muted-foreground hover:text-foreground"
+          >
+            Reset layout
           </button>
         )}
         <button
@@ -300,7 +353,7 @@ export function SessionVideoPanel({
       </div>
 
       {expanded && (
-        <div className="px-3 pb-2 space-y-2">
+        <div className={`px-3 pb-2 space-y-2 ${fill ? 'flex-1 min-h-0 flex flex-col' : ''}`}>
           {!src && !videoName && (
             <p className="text-xs text-muted-foreground">Attach a video to line it up with this log.</p>
           )}
@@ -322,14 +375,14 @@ export function SessionVideoPanel({
             </p>
           )}
           {src && (
-            <div className="relative">
+            <div className={`relative ${fill ? 'flex-1 min-h-0' : ''}`}>
               <video
                 ref={videoRef}
                 src={src}
                 controls
                 playsInline
-                style={{ height: videoHeight }}
-                className="w-full object-contain bg-black rounded"
+                style={fill ? undefined : { height: videoHeight }}
+                className={`w-full object-contain bg-black rounded ${fill ? 'h-full' : ''}`}
                 onLoadedMetadata={() => {
                   seekingFromChartRef.current = false;
                   if (linkPaused) return;
@@ -346,21 +399,31 @@ export function SessionVideoPanel({
                 }}
                 onError={() => setMissing(true)}
               />
-              {overlayOn && overlayChannels.length > 0 && (
+              {overlayOn && hasOverlayContent && (
                 <VideoTelemetryOverlay
                   videoRef={videoRef}
-                  channels={overlayChannels}
+                  channels={shownOverlay}
+                  items={overlayItems}
+                  layouts={overlayLayout.layouts}
+                  isArranging={isArranging}
+                  onLayoutChange={overlayLayout.setLayout}
                   offsetSec={offsetSec}
                   sessionDurationSec={sessionDurationSec}
-                  logStartMs={logStartMs}
                 />
               )}
             </div>
           )}
-          {src && overlayOn && overlayChannels.length === 0 && (
-            <p className="text-xs text-muted-foreground">Turn on channels in the chart to show them on the video.</p>
+          {isArranging && (
+            <p className="text-xs text-primary-text" role="status">
+              Drag items on the video to move them, and drag a corner to resize. Press Done when finished.
+            </p>
           )}
-          {src && (
+          {src && overlayOn && !hasOverlayContent && (
+            <p className="text-xs text-muted-foreground">
+              Open channels or add items from the overlay settings (the sliders icon) to show them on the video.
+            </p>
+          )}
+          {src && !fill && (
             <HeightResizeHandle
               targetRef={videoRef}
               height={videoHeight}

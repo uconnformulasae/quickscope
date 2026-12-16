@@ -54,12 +54,20 @@ export function formatOverlayValue(value: number | null): string {
   return value.toFixed(2);
 }
 
-/** The text for one channel at a session time. Outside the log there is no value. */
+/** One channel's value at a session time. Outside the log there is no value. */
+export function overlayValue(
+  channel: OverlayChannel,
+  sessionTimeSec: number,
+  sessionDurationSec: number,
+): number | null {
+  if (!isInsideLog(sessionTimeSec, sessionDurationSec)) return null;
+  return interpolateValue(channel.samples, sessionTimeSec * 1000);
+}
+
 export function overlayValueText(
   channel: OverlayChannel,
   sessionTimeSec: number,
   sessionDurationSec: number,
 ): string {
-  if (!isInsideLog(sessionTimeSec, sessionDurationSec)) return NO_VALUE;
-  return formatOverlayValue(interpolateValue(channel.samples, sessionTimeSec * 1000));
+  return formatOverlayValue(overlayValue(channel, sessionTimeSec, sessionDurationSec));
 }

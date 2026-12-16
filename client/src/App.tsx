@@ -9,7 +9,10 @@ import { useSessionVideo } from './lib/useSessionVideo';
 import { handleFromDropItem } from './lib/videoHandleStore';
 import { useDisplaySamples } from './lib/useDisplaySamples';
 import { buildOverlayChannels } from './lib/videoOverlay';
+import { useOverlaySource } from './lib/useOverlaySource';
 import type { SeekVideo } from './lib/video-sync';
+import { useRememberedToggle } from './lib/useRememberedToggle';
+import { GraphsCollapseBar } from './components/GraphsCollapseBar';
 import { pathStem, quickscopeSessionExportBaseName, sanitizeExportFilePart } from './lib/sessionDisplayName';
 import { useAppState } from './lib/useXRKStore';
 import { useTheme } from './lib/useTheme';
@@ -67,6 +70,7 @@ export default function App() {
     setXYChannels,
     clearSession,
     setChannelSamples,
+    ensureChannelsLoaded,
     getSessionGeneration,
     isCurrentSession,
     beginSessionChange,
@@ -460,6 +464,10 @@ export default function App() {
       : rawActiveChannels.map(ac => ({ ...ac, color: resolveChartColor(ac.color, theme) })),
     [rawActiveChannels, session, state.derivedChannels, theme, prefs.channelColors],
   );
+  const [graphsCollapsed, setGraphsCollapsed] = useRememberedToggle('quickscope-graphs-collapsed', false);
+  const hasPlayableVideo = sessionVideo.link.objectUrl != null || sessionVideo.link.path != null;
+  // Without a video to show, hidden graphs would leave an empty view.
+  const graphsHidden = graphsCollapsed && hasPlayableVideo;
   const displaySamples = useDisplaySamples();
   const overlayChannels = useMemo(
     () => (session
@@ -467,6 +475,17 @@ export default function App() {
       : []),
     [activeChannels, session, state.derivedChannels, derivedSamplesMap, displaySamples],
   );
+  const overlaySource = useOverlaySource({
+    session,
+    sessionKey: loadedSessionId ?? state.fileName,
+    activeChannels,
+    derivedChannels: state.derivedChannels,
+    derivedSamples: derivedSamplesMap,
+    display: displaySamples,
+    channelLabels: prefs.channelLabels,
+    ensureChannelsLoaded,
+    toggleChannel: handleToggleChannel,
+  });
 
   // ─── Session Browser View ──────────────────────────────────────────────────
   if (view === 'browser') {
@@ -589,13 +608,22 @@ export default function App() {
               onAttach={attachVideoFile}
               onReconnect={sessionVideo.reconnect}
               overlayChannels={overlayChannels}
+              overlaySource={overlaySource}
               logStartMs={session.logStartMs}
+              fill={graphsHidden}
               onOffsetChange={sessionVideo.saveOffset}
               onRemove={sessionVideo.remove}
             />
           )}
+          {session && hasPlayableVideo && (
+            <GraphsCollapseBar
+              isCollapsed={graphsHidden}
+              label={state.viewMode === 'table' ? 'Table' : 'Graphs'}
+              onToggle={() => setGraphsCollapsed(!graphsCollapsed)}
+            />
+          )}
           {session ? (
-            state.viewMode === 'table' ? (
+            graphsHidden ? null : state.viewMode === 'table' ? (
               <TableView
                 session={session}
                 activeChannels={activeChannels}

@@ -468,6 +468,21 @@ export function useAppState() {
     return fetched;
   }, []);
 
+  /** Pull channels to the client without putting them on the chart (overlay gauges use this). */
+  const ensureChannelsLoaded = useCallback(async (names: string[]): Promise<void> => {
+    const session = state.session;
+    if (!session || names.length === 0) return;
+    const generation = sessionGenRef.current;
+    const fetched = await fetchMissingChannels(session, names);
+    if (fetched.size === 0 || generation !== sessionGenRef.current) return;
+    setState(prev => {
+      if (!prev.session) return prev;
+      const newSamples = new Map(prev.session.samples);
+      for (const [id, samps] of fetched) newSamples.set(id, samps);
+      return { ...prev, session: { ...prev.session, samples: newSamples } };
+    });
+  }, [state.session]);
+
   const addDerivedChannel = useCallback(async (
     def: Omit<DerivedChannel, 'id' | 'color'>
   ): Promise<{ error: string } | { id: number }> => {
@@ -597,6 +612,7 @@ export function useAppState() {
     setXYChannels,
     clearSession,
     setChannelSamples,
+    ensureChannelsLoaded,
     getSessionGeneration,
     isCurrentSession,
     beginSessionChange,
