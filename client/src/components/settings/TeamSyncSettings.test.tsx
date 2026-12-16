@@ -21,7 +21,6 @@ interface World {
   settings: { sync_server_url: string };
   status: SyncStatus;
   polls: any[];                       // answers for successive sign-in polls
-  putError?: string;
   deleted?: any[];
   restoreError?: string;
 }
@@ -36,7 +35,6 @@ function backend(over: Partial<World> = {}) {
     calls.push({ method, path, body });
     if (path === '/api/settings' && method === 'GET') return jsonResponse(w.settings);
     if (path === '/api/settings' && method === 'PUT') {
-      if (w.putError) return jsonResponse({ detail: w.putError }, 400);
       w.settings = { ...w.settings, ...body };
       w.status = { ...w.status, configured: !!body.sync_server_url };
       return jsonResponse(w.settings);
@@ -81,30 +79,20 @@ afterEach(() => {
 });
 
 describe('TeamSyncSettings', () => {
-  it('says it is not set up until an address is saved', async () => {
+  it('has no server address field: the address is built in', async () => {
+    const { calls } = backend();
+    renderSection();
+    await screen.findByText('Sign in with UConn NetID');
+    expect(screen.queryByLabelText('Team server address')).toBeNull();
+    expect(screen.queryByText('Set address')).toBeNull();
+    expect(calls.some((c) => c.path === '/api/settings')).toBe(false);
+  });
+
+  it('says it is not set up when this computer has no team server', async () => {
     backend({ settings: { sync_server_url: '' }, status: status({ configured: false, state: 'off' }) });
     renderSection();
     expect(await screen.findByText(/not set up/i)).toBeTruthy();
     expect(screen.queryByText('Sign in with UConn NetID')).toBeNull();
-  });
-
-  it('saves the address and then offers sign-in', async () => {
-    const { calls } = backend({ settings: { sync_server_url: '' }, status: status({ configured: false, state: 'off' }) });
-    renderSection();
-    const input = await screen.findByLabelText('Team server address');
-    fireEvent.change(input, { target: { value: 'https://sync.example.org' } });
-    fireEvent.click(screen.getByText('Set address'));
-    expect(await screen.findByText('Sign in with UConn NetID')).toBeTruthy();
-    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({ sync_server_url: 'https://sync.example.org' });
-  });
-
-  it('shows the server message when the address is refused', async () => {
-    backend({ settings: { sync_server_url: '' }, status: status({ configured: false, state: 'off' }),
-      putError: 'Use https:// for a team server (plain http is only allowed for localhost)' });
-    renderSection();
-    fireEvent.change(await screen.findByLabelText('Team server address'), { target: { value: 'http://evil.example' } });
-    fireEvent.click(screen.getByText('Set address'));
-    expect(await screen.findByText(/Use https:\/\//)).toBeTruthy();
   });
 
   it('signed out: shows the sign-in button and says so', async () => {
@@ -157,8 +145,7 @@ describe('TeamSyncSettings', () => {
 
   it('shows a refused start, such as a missing address', async () => {
     backend();
-    fetchMock.mockImplementationOnce(async () => jsonResponse(status()))   // settings
-      .mockImplementationOnce(async () => jsonResponse(status()));          // status
+    fetchMock.mockImplementationOnce(async () => jsonResponse(status()));  // status
     renderSection();
     const button = await screen.findByText('Sign in with UConn NetID');
     fetchMock.mockImplementation(async () => jsonResponse({ detail: "Can't reach the team server." }, 502));
@@ -208,7 +195,9 @@ describe('TeamSyncSettings', () => {
   it('keeps working if the status cannot be read', async () => {
     fetchMock.mockImplementation(async () => jsonResponse({ detail: 'nope' }, 500));
     renderSection();
-    expect(await screen.findByLabelText('Team server address')).toBeTruthy();
+    expect(await screen.findByText('Team sync')).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(screen.queryByText('Sign in with UConn NetID')).toBeNull();
   });
 
   it('stops polling when the section goes away', async () => {

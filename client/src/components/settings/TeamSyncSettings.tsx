@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  clearSyncNotices, getSettings, getSyncStatus, pollSignIn, signOutOfTeam, startSignIn, updateSettings,
+  clearSyncNotices, getSyncStatus, pollSignIn, signOutOfTeam, startSignIn,
   type SignInStart, type SyncStatus,
 } from '../../lib/api';
 import { DeletedSessions } from './DeletedSessions';
@@ -12,8 +12,6 @@ interface TeamSyncSettingsProps {
   statusRefreshMs?: number;
 }
 
-const labelCls = 'block text-xs text-muted-foreground mb-1';
-const inputCls = 'w-full px-3 py-2 rounded-md text-sm bg-muted/30 border border-border text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary/50';
 const buttonCls = 'px-3 py-1.5 rounded-md text-xs font-medium bg-primary text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-50';
 const quietButtonCls = 'px-3 py-1.5 rounded-md text-xs text-muted-foreground border border-border hover:text-foreground hover:bg-muted/50 transition-colors';
 
@@ -27,12 +25,11 @@ function formatWhen(iso: string | null): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
 }
 
-/** "Team sync" section of the Settings dialog: server address, UConn NetID sign-in, status. */
+/** "Team sync" section of the Settings dialog: UConn NetID sign-in and status. The team server
+ *  address is built in (backend settings), so there is nothing to type. */
 export function TeamSyncSettings({ msPerSecond = 1000, statusRefreshMs = 5000 }: TeamSyncSettingsProps) {
-  const [address, setAddress] = useState('');
   const [status, setStatus] = useState<SyncStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
   const [signIn, setSignIn] = useState<SignInStart | null>(null);
   const alive = useRef(true);
   const pollTimer = useRef<ReturnType<typeof setTimeout>>();
@@ -49,9 +46,6 @@ export function TeamSyncSettings({ msPerSecond = 1000, statusRefreshMs = 5000 }:
 
   useEffect(() => {
     alive.current = true;
-    getSettings()
-      .then((s) => { if (alive.current && typeof s?.sync_server_url === 'string') setAddress(s.sync_server_url); })
-      .catch(() => {});
     refreshStatus();
     const interval = setInterval(refreshStatus, statusRefreshMs);
     return () => {
@@ -61,20 +55,6 @@ export function TeamSyncSettings({ msPerSecond = 1000, statusRefreshMs = 5000 }:
       clearInterval(interval);
     };
   }, [refreshStatus, statusRefreshMs]);
-
-  const saveAddress = async () => {
-    setError(null);
-    setSaving(true);
-    try {
-      const saved = await updateSettings({ sync_server_url: address });
-      if (typeof saved.sync_server_url === 'string') setAddress(saved.sync_server_url);
-      await refreshStatus();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save the address');
-    } finally {
-      setSaving(false);
-    }
-  };
 
   const stopSignIn = () => {
     pollRun.current += 1;
@@ -139,26 +119,8 @@ export function TeamSyncSettings({ msPerSecond = 1000, statusRefreshMs = 5000 }:
     <section data-testid="team-sync-settings">
       <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">Team sync</h3>
       <div className="space-y-3">
-        <div>
-          <label className={labelCls} htmlFor="team-server-address">Team server address</label>
-          <div className="flex gap-2">
-            <input
-              id="team-server-address"
-              aria-label="Team server address"
-              type="text"
-              value={address}
-              onChange={(e) => setAddress(e.target.value)}
-              placeholder="https://sync.example.org"
-              className={inputCls}
-            />
-            <button type="button" onClick={saveAddress} disabled={saving} className={`${buttonCls} whitespace-nowrap`}>
-              Set address
-            </button>
-          </div>
-        </div>
-
         {status && !status.configured && (
-          <p className="text-xs text-muted-foreground">Not set up. Enter your team server address to start syncing.</p>
+          <p className="text-xs text-muted-foreground">Team sync is not set up on this computer.</p>
         )}
 
         {status?.configured && !status.signed_in && !signIn && (

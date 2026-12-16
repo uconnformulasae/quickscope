@@ -380,3 +380,14 @@ button:is(.w-full, .flex-1):active { scale: none; }
 @media (prefers-reduced-transparency: reduce) {
   .qs-scrim { backdrop-filter: none; background: rgb(0 0 0 / .7); }
 }
+
+/* Dropdowns: the browser's own arrow sits against the right border. Draw our own, inset
+   from the edge. Unlayered on purpose, so it wins over px-* utilities on each <select>. */
+select:not([multiple]) {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23858a96' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.625rem center;
+  background-size: 0.75rem;
+  padding-right: 2rem;
+}

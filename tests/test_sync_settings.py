@@ -20,10 +20,16 @@ def test_the_app_ships_pointing_at_the_team_server(monkeypatch):
     assert client.get("/api/settings").json()["sync_server_url"] == TEAM
 
 
-def test_a_cleared_address_stays_cleared(monkeypatch):
+def test_a_cleared_address_goes_back_to_the_team_server(monkeypatch):
     monkeypatch.setitem(settings_store.DEFAULTS, "sync_server_url", SHIPPED_DEFAULT)
     client.put("/api/settings", json={"sync_server_url": ""})
-    assert client.get("/api/settings").json()["sync_server_url"] == ""
+    assert client.get("/api/settings").json()["sync_server_url"] == TEAM
+
+
+def test_a_blank_address_saved_by_an_older_build_becomes_the_team_server(monkeypatch):
+    monkeypatch.setitem(settings_store.DEFAULTS, "sync_server_url", SHIPPED_DEFAULT)
+    settings_store.SETTINGS_FILE.write_text(json.dumps({"aim_device_ip": "10.0.0.1", "sync_server_url": ""}))
+    assert settings_store.load()["sync_server_url"] == TEAM
 
 
 @pytest.mark.parametrize("raw,expected", [
@@ -68,6 +74,7 @@ def test_settings_route_rejects_a_bad_url_and_keeps_the_old_one():
     assert settings_store.load()["sync_server_url"] == "https://sync.example.org"
 
 
-def test_a_hand_edited_bad_url_falls_back_to_off():
+def test_a_hand_edited_bad_url_falls_back_to_the_default(monkeypatch):
+    monkeypatch.setitem(settings_store.DEFAULTS, "sync_server_url", SHIPPED_DEFAULT)
     settings_store.SETTINGS_FILE.write_text(json.dumps({"sync_server_url": "http://evil.example"}))
-    assert settings_store.load()["sync_server_url"] == ""
+    assert settings_store.load()["sync_server_url"] == TEAM
