@@ -2,10 +2,14 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
   listSessions, loadSession, deleteSession,
   renameSession, getAimStatus, uploadFile, fetchUploadLog, fetchAimPullLog,
-  fetchSessionFile,
+  fetchSessionFile, getSyncStatus, uploadToTeam, deleteForTeam, addToThisComputer, syncNow,
+  patchSessionMetadata,
   type LocalSession, type SessionInfo, type AimStatus, type UploadLogEntry,
-  type AimPullLogEntry,
+  type AimPullLogEntry, type SyncStatus, type SessionDetails,
 } from '../lib/api';
+import { TeamDatabase } from './TeamDatabase';
+import { TeamLog } from './TeamLog';
+import { UploadDetailsDialog, type DetailSuggestions } from './UploadDetailsDialog';
 import { saveBlob } from '../lib/saveBlob';
 import {
   pathStem,
@@ -15,7 +19,7 @@ import {
 import {
   RefreshCw, Wifi, WifiOff, Upload, Trash2,
   Download, Loader2, Radio,
-  ChevronRight, Search, Settings, Pencil, Activity, FileClock,
+  ChevronRight, Search, Settings, Pencil, Activity, FileClock, CloudUpload, CloudOff,
 } from 'lucide-react';
 import { AimSessionPicker } from './AimSessionPicker';
 import { Presence } from '../lib/motion';
@@ -64,6 +68,22 @@ function formatDate(dateStr: string | null): string {
     + ' ' + d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 }
 
+const SYNC_POLL_MS = 5000;
+
+/** What the sync state looks like next to a session. */
+const SYNC_BADGES: Record<string, { label: string; cls: string }> = {
+  local_only: { label: 'Local only', cls: 'bg-muted text-muted-foreground' },
+  queued: { label: 'Queued to upload', cls: 'bg-amber-500/15 text-amber-600 dark:text-amber-400' },
+  synced: { label: 'Synced', cls: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' },
+  edited: { label: 'Edited', cls: 'bg-primary/15 text-primary-text' },
+  on_server: { label: 'On server', cls: 'bg-sky-500/15 text-sky-600 dark:text-sky-400' },
+  missing: { label: 'Missing file', cls: 'bg-red-500/10 text-red-500 dark:text-red-400' },
+  deleting: { label: 'Deleting', cls: 'bg-red-500/10 text-red-500 dark:text-red-400' },
+};
+
+/** The team server knows this session (so removing it here keeps it in the list). */
+const isOnServer = (s: LocalSession) => s.remote_rev !== null && s.remote_rev !== undefined;
+
 const SOURCE_CONFIG = {
   manual_upload: { icon: Upload, label: 'Uploaded' },
   aim_device: { icon: Radio, label: 'AiM' },
@@ -79,6 +99,16 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
   const [aimPickerOpen, setAimPickerOpen] = useState(false);
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [view, setView] = useState<'mine' | 'team' | 'log'>('mine');
+  const [uploadIds, setUploadIds] = useState<string[] | null>(null);    // the upload form is open for these
+  const [editing, setEditing] = useState<LocalSession | null>(null);    // a team session's details being edited
+  const [adding, setAdding] = useState<Set<string>>(new Set());
+  const [added, setAdded] = useState(0);                                 // logs just added from the team database
+  const [refreshing, setRefreshing] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const lastSyncRef = useRef<string | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -131,6 +161,50 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
     const interval = setInterval(checkAimStatus, 10000);
     return () => clearInterval(interval);
   }, [refreshSessions, checkAimStatus]);
+
+  // Team sync: shown only when a server address is set. Not set up means no timers at all;
+  // regaining focus re-checks, so setting it up in Settings shows up without polling.
+  const refreshSyncStatus = useCallback(async () => {
+    try {
+      const next = await getSyncStatus();
+      if (!next || typeof next.configured !== 'boolean') {
+        setSyncStatus(null);
+        return;
+      }
+      setSyncStatus(next);
+      if (lastSyncRef.current !== undefined && next.last_sync !== lastSyncRef.current) refreshSessions();
+      lastSyncRef.current = next.last_sync;
+    } catch {
+      // One failed check changes nothing: the last answer stands, so nobody is thrown out of a
+      // team tab. With no answer yet (an older backend) there is still nothing to show.
+    }
+  }, [refreshSessions]);
+
+  useEffect(() => {
+    refreshSyncStatus();
+    const onFocus = () => {
+      // Back in QuickScope: look for teammates' uploads now rather than at the next check.
+      if (syncSignedInRef.current) syncNow().catch(() => {});
+      refreshSyncStatus();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [refreshSyncStatus]);
+
+  const syncConfigured = syncStatus?.configured === true;
+  const syncSignedInRef = useRef(false);
+  syncSignedInRef.current = syncConfigured && syncStatus?.signed_in === true;
+  useEffect(() => {
+    if (!syncConfigured) return;
+    const interval = setInterval(refreshSyncStatus, SYNC_POLL_MS);
+    return () => clearInterval(interval);
+  }, [syncConfigured, refreshSyncStatus]);
+
+  // The team log is for admins: leave it if that stops being true.
+  const isAdmin = syncStatus?.signed_in === true && syncStatus.user?.role === 'admin';
+  useEffect(() => {
+    if (view === 'log' && !isAdmin) setView('mine');
+  }, [view, isAdmin]);
 
   const hasIndexingSessions = sessions.some(s => s.index_status === 'pending');
   useEffect(() => {
@@ -242,16 +316,119 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
     }
   }, []);
 
-  const handleDelete = useCallback(async (e: React.MouseEvent, sessionId: string) => {
+  // "Delete" for a session only on this laptop; "Remove from this laptop" for one the team
+  // server also has (it stays in the list and downloads again when opened). Both are local.
+  const handleDelete = useCallback(async (e: React.MouseEvent, session: LocalSession) => {
     e.stopPropagation();
-    if (!window.confirm('Delete this session from local storage?')) return;
+    const message = isOnServer(session)
+      ? `Remove the file from this laptop? "${session.aim_session_id || session.filename}" stays on the team server and you can download it again.`
+      : 'Delete this session from local storage?';
+    if (!window.confirm(message)) return;
     try {
-      await deleteSession(sessionId);
+      await deleteSession(session.id);
       await refreshSessions();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Delete failed');
     }
   }, [refreshSessions]);
+
+  // Deleting for the team (admins only) never deletes anybody's local file.
+  const handleDeleteForTeam = useCallback(async (e: React.MouseEvent | undefined, session: LocalSession) => {
+    e?.stopPropagation();
+    const name = session.aim_session_id || session.filename;
+    if (!window.confirm(
+      `Delete "${name}" for the whole team? It is removed from the team library. Laptops that have the file keep it, listed as Local only.`,
+    )) return;
+    try {
+      await deleteForTeam(session.id);
+      await refreshSessions();
+      refreshSyncStatus();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete for the team');
+    }
+  }, [refreshSessions, refreshSyncStatus]);
+
+  // Uploading opens the details form first; the upload is queued when the form is sent.
+  const requestUpload = useCallback((ids: string[]) => {
+    if (ids.length === 0) return;
+    setError(null);
+    setUploadIds(ids);
+  }, []);
+
+  const submitUpload = useCallback(async (details: SessionDetails) => {
+    const ids = uploadIds ?? [];
+    const result = await uploadToTeam(ids, details);     // a refusal stays in the form
+    setUploadIds(null);
+    setSelected(new Set());
+    if (result.skipped.length > 0) {
+      const n = result.skipped.length;
+      setNotice(`${n} session${n === 1 ? '' : 's'} couldn't be queued for upload (the file may not be on this laptop).`);
+    }
+    await refreshSessions();
+    refreshSyncStatus();
+  }, [uploadIds, refreshSessions, refreshSyncStatus]);
+
+  const submitEdit = useCallback(async (details: SessionDetails) => {
+    if (!editing) return;
+    const changes = Object.fromEntries(
+      Object.entries(details).filter(([k, v]) => (editing as unknown as Record<string, unknown>)[k] !== v),
+    ) as Partial<SessionDetails>;
+    if (Object.keys(changes).length > 0) await patchSessionMetadata(editing.id, changes);
+    setEditing(null);
+    await refreshSessions();
+  }, [editing, refreshSessions]);
+
+  const refreshTeam = useCallback(async () => {
+    setRefreshing(true);
+    setError(null);
+    try {
+      await syncNow();
+      await new Promise(r => setTimeout(r, 1500));      // a pass usually takes well under this
+      await refreshSessions();
+      await refreshSyncStatus();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not check the team server');
+    } finally {
+      setRefreshing(false);
+    }
+  }, [refreshSessions, refreshSyncStatus]);
+
+  // One at a time; a failure is reported and the rest still download.
+  const addHere = useCallback(async (ids: string[]) => {
+    setAdding(prev => new Set([...prev, ...ids]));
+    setError(null);
+    setAdded(0);
+    let done = 0;
+    for (const id of ids) {
+      try {
+        await addToThisComputer(id);
+        done += 1;
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not download the session');
+      }
+      await refreshSessions();
+      setAdding(prev => { const next = new Set(prev); next.delete(id); return next; });
+    }
+    setAdded(done);
+  }, [refreshSessions]);
+
+  const suggestions = useMemo<DetailSuggestions>(() => {
+    const unique = (pick: (s: LocalSession) => string | undefined) =>
+      [...new Set(sessions.map(s => (pick(s) || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    return {
+      tracks: unique(s => s.track_name), drivers: unique(s => s.driver_name), cars: unique(s => s.vehicle_name),
+      eventTypes: unique(s => s.event_type), weathers: unique(s => s.weather),
+    };
+  }, [sessions]);
+
+  const toggleSelected = useCallback((sessionId: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(sessionId)) next.delete(sessionId);
+      else next.add(sessionId);
+      return next;
+    });
+  }, []);
 
   const startRename = useCallback((e: React.MouseEvent, session: LocalSession) => {
     e.stopPropagation();
@@ -325,15 +502,20 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
     if (file) handleFileUpload(file);
   }, [handleFileUpload]);
 
+  // My sessions: what is on this computer. Team sessions not added here live in the Team database tab.
+  const localSessions = useMemo(() => sessions.filter(s => s.sync_state !== 'on_server'), [sessions]);
+
   const sortedSessions = useMemo(() => {
-    const filtered = sessions.filter(s => {
+    const filtered = localSessions.filter(s => {
       if (!search) return true;
       const q = search.toLowerCase();
       return (
         s.filename.toLowerCase().includes(q) ||
         s.track_name?.toLowerCase().includes(q) ||
         s.driver_name?.toLowerCase().includes(q) ||
-        s.vehicle_name?.toLowerCase().includes(q)
+        s.vehicle_name?.toLowerCase().includes(q) ||
+        s.aim_session_id?.toLowerCase().includes(q) ||
+        s.notes?.toLowerCase().includes(q)
       );
     });
     return filtered.sort((a, b) => {
@@ -341,7 +523,7 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
       const db = b.recorded_at || b.created_at;
       return db.localeCompare(da);
     });
-  }, [sessions, search]);
+  }, [localSessions, search]);
 
   // Month groups ("October 2026") so a long history reads like a calendar,
   // not one undifferentiated list. Order within and across groups is unchanged.
@@ -446,6 +628,27 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
           Activity
         </button>
 
+        {syncConfigured && (() => {
+          const signedIn = syncStatus?.signed_in === true;
+          const uploadable = sessions.filter(s => selected.has(s.id) && s.sync_state === 'local_only').map(s => s.id);
+          const title = !signedIn
+            ? 'Sign in to the team server (Settings) to upload'
+            : uploadable.length === 0
+              ? 'Select sessions that are only on this laptop to upload them'
+              : `Upload ${uploadable.length} session${uploadable.length === 1 ? '' : 's'} to the team`;
+          return (
+            <button
+              onClick={() => requestUpload(uploadable)}
+              disabled={!signedIn || uploadable.length === 0}
+              title={title}
+              className="flex items-center gap-1.5 h-8 px-3 rounded-lg text-[13px] font-medium text-foreground/85 hover:bg-muted transition-colors disabled:opacity-40 disabled:hover:bg-transparent"
+            >
+              <CloudUpload className="w-4 h-4" />
+              Upload to team
+            </button>
+          );
+        })()}
+
         <div className="flex-1" />
 
         {/* Search */}
@@ -491,6 +694,21 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
         <div className="mx-4 mt-2 px-3 py-2 rounded-md text-xs bg-red-500/10 text-red-500 dark:text-red-400 border border-red-500/20">
           {error}
           <button onClick={() => setError(null)} className="ml-2 underline">dismiss</button>
+        </div>
+      )}
+
+      {notice && (
+        <div className="mx-4 mt-2 px-3 py-2 rounded-md text-xs bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/20">
+          {notice}
+          <button onClick={() => setNotice(null)} className="ml-2 underline">dismiss</button>
+        </div>
+      )}
+
+      {added > 0 && (
+        <div role="status" className="mx-4 mt-2 px-3 py-2 rounded-md text-xs bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20">
+          <span>Added to My sessions{added > 1 ? ` (${added})` : ''}</span>
+          <button onClick={() => { setView('mine'); setSearch(''); setAdded(0); }} className="ml-3 font-semibold underline">View</button>
+          <button onClick={() => setAdded(0)} className="ml-2 underline">dismiss</button>
         </div>
       )}
 
@@ -641,7 +859,41 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
         </div>
       )}
 
-      {/* Session list */}
+      {syncConfigured && (
+        <div role="tablist" className="flex gap-1 px-4 pt-2 border-b border-border flex-shrink-0">
+          {([['mine', 'My sessions'], ['team', 'Team database'], ...(isAdmin ? [['log', 'Team log'] as const] : [])] as const).map(([key, text]) => (
+            <button
+              key={key}
+              role="tab"
+              aria-selected={view === key}
+              onClick={() => setView(key)}
+              className={`px-3 py-1.5 -mb-px text-[13px] font-medium border-b-2 transition-colors ${
+                view === key ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              {text}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {syncConfigured && view === 'log' && isAdmin ? (
+        <TeamLog />
+      ) : syncConfigured && view === 'team' ? (
+        <TeamDatabase
+          sessions={sessions}
+          user={syncStatus?.signed_in ? syncStatus.user : null}
+          refreshing={refreshing}
+          lastSync={syncStatus?.last_sync ?? null}
+          adding={adding}
+          onAdd={addHere}
+          onOpen={id => { const s = sessions.find(x => x.id === id); if (s) handleSessionClick(s); }}
+          onEdit={setEditing}
+          onRefresh={refreshTeam}
+          onDeleteForTeam={s => handleDeleteForTeam(undefined, s)}
+        />
+      ) : (
+      /* Session list */
       <div id="session-list-scroll" className="flex-1 overflow-y-auto px-4 py-3">
         {sessionsLoading ? (
           <div className="flex flex-col items-center justify-center h-full gap-3 text-muted-foreground">
@@ -650,7 +902,7 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
           </div>
         ) : sortedSessions.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full gap-3 text-muted-foreground">
-            {sessions.length === 0 ? (
+            {localSessions.length === 0 ? (
               <>
                 <div className="w-16 h-16 rounded-full bg-muted/20 border border-border/50 flex items-center justify-center">
                   <Upload className="w-7 h-7" />
@@ -695,6 +947,17 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
                   }}
                   className={`w-full flex items-center gap-3 px-3.5 py-2.5 first:rounded-t-xl last:rounded-b-xl text-left hover:bg-[hsl(225,35%,93%)] dark:hover:bg-muted/70 focus-visible:bg-muted/70 transition-colors group ${isLoading ? 'opacity-60' : 'cursor-pointer'}`}
                 >
+                  {syncConfigured && (
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${session.aim_session_id || session.filename}`}
+                      checked={selected.has(session.id)}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={() => toggleSelected(session.id)}
+                      className="flex-shrink-0"
+                    />
+                  )}
+
                   {/* GPS thumbnail (only for sessions with a local file) */}
                   {session.local_path ? (
                     <GPSThumbnail sessionId={session.id} size={36} />
@@ -725,6 +988,11 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
                       ) : (
                         <span className="text-sm font-medium text-foreground truncate">
                           {session.aim_session_id || session.filename}
+                        </span>
+                      )}
+                      {syncConfigured && session.sync_state && SYNC_BADGES[session.sync_state] && (
+                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${SYNC_BADGES[session.sync_state].cls}`}>
+                          {SYNC_BADGES[session.sync_state].label}
                         </span>
                       )}
                     </div>
@@ -816,13 +1084,34 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
                         >
                           <Pencil className="w-3.5 h-3.5" />
                         </button>
-                        <button
-                          onClick={(e) => handleDelete(e, session.id)}
-                          className="p-1 rounded opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-red-500 dark:hover:text-red-400 transition-all"
-                          title="Delete"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {syncConfigured && syncStatus?.signed_in && session.sync_state === 'local_only' && (
+                          <button
+                            onClick={(e) => { e.stopPropagation(); requestUpload([session.id]); }}
+                            className="p-1 rounded opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-primary-text transition-all"
+                            title="Upload to team"
+                          >
+                            <CloudUpload className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {syncConfigured && syncStatus?.user?.role === 'admin' && isOnServer(session) && (
+                          <button
+                            onClick={(e) => handleDeleteForTeam(e, session)}
+                            className="p-1 rounded opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-red-500 dark:hover:text-red-400 transition-all"
+                            title="Delete for team"
+                          >
+                            <CloudOff className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {/* Local only: on this laptop. For a session the team has, this removes just the file. */}
+                        {!(isOnServer(session) && !session.local_path) && (
+                          <button
+                            onClick={(e) => handleDelete(e, session)}
+                            className="p-1 rounded opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-red-500 dark:hover:text-red-400 transition-all"
+                            title={isOnServer(session) ? 'Remove from this laptop' : 'Delete'}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                         <ChevronRight className="w-4 h-4 text-muted-foreground/30 group-hover:text-muted-foreground transition-colors" />
                       </>
                     )}
@@ -836,6 +1125,28 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
           </div>
         )}
       </div>
+      )}
+
+      {uploadIds && (
+        <UploadDetailsDialog
+          mode="upload"
+          count={uploadIds.length}
+          initial={uploadIds.length === 1 ? (sessions.find(s => s.id === uploadIds[0]) ?? {}) as Partial<SessionDetails> : {}}
+          suggestions={suggestions}
+          onSubmit={submitUpload}
+          onClose={() => setUploadIds(null)}
+        />
+      )}
+      {editing && (
+        <UploadDetailsDialog
+          mode="edit"
+          count={1}
+          initial={editing as Partial<SessionDetails>}
+          suggestions={suggestions}
+          onSubmit={submitEdit}
+          onClose={() => setEditing(null)}
+        />
+      )}
 
       {/* Drag overlay */}
       {isDragOver && (
@@ -872,7 +1183,7 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
       <div className="px-4 py-2 border-t border-border/50 bg-card/30 text-xs text-muted-foreground">
         {sessionsLoading
           ? 'Loading sessions…'
-          : `${sessions.length} session${sessions.length !== 1 ? 's' : ''}`}
+          : `${localSessions.length} session${localSessions.length !== 1 ? 's' : ''}`}
       </div>
     </div>
   );

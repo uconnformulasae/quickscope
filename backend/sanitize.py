@@ -16,6 +16,7 @@ import ipaddress
 import math
 import re
 from pathlib import PurePosixPath
+from urllib.parse import urlsplit
 
 MAX_FILENAME_LEN = 200
 MAX_CHANNEL_NAME_LEN = 256
@@ -65,6 +66,17 @@ def clean_text(value: object, *, max_len: int, field: str = "Value", truncate: b
     return cleaned
 
 
+def clean_multiline(value: object, *, max_len: int, field: str = "Value") -> str:
+    """Like :func:`clean_text` but keeps line breaks (notes). CRLF becomes LF."""
+    if not isinstance(value, str):
+        raise InvalidInput(f"{field} must be text")
+    text = value.replace("\r\n", "\n").replace("\r", "\n")
+    cleaned = "\n".join(strip_invisible(line) for line in text.split("\n")).strip()
+    if len(cleaned) > max_len:
+        raise InvalidInput(f"{field} is too long (max {max_len} characters)")
+    return cleaned
+
+
 # ─── Filenames ───────────────────────────────────────────────────────────────
 
 
@@ -108,6 +120,85 @@ def validate_device_ip(value: object) -> str:
         return str(ipaddress.ip_address(value.strip(" ")))
     except ValueError:
         raise InvalidInput("Device IP must be an IP address like 10.0.0.1") from None
+
+
+# Session details the team filters on. Same fixed choices as the server (sessions_api.py).
+EVENT_TYPES = ("Endurance", "Autocross", "Acceleration", "Skidpad", "Testing", "Other")
+WEATHER = ("Dry", "Damp", "Wet")
+REQUIRED_DETAILS = {"event_type": "Event type", "track_name": "Track", "driver_name": "Driver"}
+
+
+MAX_CHOICE_LEN = 40
+# A value someone typed themselves. Same rule as the client (detailValue.ts) and the server.
+_CHOICE_RE = re.compile(r"[^\W_][\w \-./&()+']*")
+
+
+def _validate_choice(value: object, fixed: tuple[str, ...], field: str) -> str:
+    """One of ``fixed`` (in its listed spelling), a clean value of your own, or blank."""
+    if not isinstance(value, str):
+        raise InvalidInput(f"{field} must be text")
+    text = " ".join(strip_invisible(" ".join(value.split())).split())
+    if not text:
+        return ""
+    for choice in fixed:
+        if text.casefold() == choice.casefold():
+            return choice
+    if len(text) > MAX_CHOICE_LEN or not _CHOICE_RE.fullmatch(text):
+        raise InvalidInput(
+            f"{field} must start with a letter or number and use only letters, numbers, spaces "
+            f"and - _ . / & ( ) + ' (up to {MAX_CHOICE_LEN} characters)"
+        )
+    return text
+
+
+def validate_event_type(value: object) -> str:
+    return _validate_choice(value, EVENT_TYPES, "Event type")
+
+
+def validate_weather(value: object) -> str:
+    return _validate_choice(value, WEATHER, "Weather")
+
+
+_LOCAL_SYNC_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+# The team's own server, which has no https yet: the one remote address allowed over plain
+# http, so the sign-in token crosses that network unencrypted. Make this https when it can be.
+TEAM_SERVER_URL = "http://137.99.8.39:8765"
+MAX_SYNC_URL_LEN = 200
+
+
+def validate_sync_url(value: object) -> str:
+    """The team server's address: empty (sync off), ``https://host``, or plain ``http`` only for
+    this machine and :data:`TEAM_SERVER_URL`.
+
+    Anything else would send the sign-in token over the open network or to an arbitrary
+    scheme. Credentials, queries and fragments are rejected; a trailing slash is dropped.
+    """
+    if not isinstance(value, str):
+        raise InvalidInput("Team server address must be text")
+    raw = value.strip()
+    if not raw:
+        return ""
+    if len(raw) > MAX_SYNC_URL_LEN:
+        raise InvalidInput(f"Team server address is too long (max {MAX_SYNC_URL_LEN} characters)")
+    if any(c.isspace() for c in raw):
+        raise InvalidInput("Team server address can't contain spaces")
+    try:
+        parts = urlsplit(raw)
+        host = (parts.hostname or "").lower()
+        port = parts.port
+    except ValueError:
+        raise InvalidInput("Team server address is not a valid URL") from None
+    scheme = parts.scheme.lower()
+    if scheme not in ("https", "http") or not host:
+        raise InvalidInput("Team server address must look like https://sync.example.org")
+    team = urlsplit(TEAM_SERVER_URL)
+    if scheme == "http" and host not in _LOCAL_SYNC_HOSTS and (host, port) != (team.hostname, team.port):
+        raise InvalidInput("Use https:// for a team server (plain http is only allowed for localhost)")
+    if parts.username or parts.password or parts.query or parts.fragment:
+        raise InvalidInput("Team server address can't include a login, query or fragment")
+    shown_host = f"[{host}]" if ":" in host else host
+    netloc = f"{shown_host}:{port}" if port else shown_host
+    return f"{scheme}://{netloc}{parts.path.rstrip('/')}"
 
 
 def validate_device_port(value: object) -> int:

@@ -1,0 +1,17 @@
+# Local test infrastructure only (not a deployment): Postgres for the server tests.
+#   docker compose -f server/compose.dev.yml up -d
+# The tests start their own S3-compatible store in-process (moto), because MinIO's
+# container images are no longer published to Docker Hub or quay.io.
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: pw
+      POSTGRES_DB: qs_test
+    ports:
+      - "55433:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 20

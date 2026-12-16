@@ -23,6 +23,10 @@ pyarrow_datas, pyarrow_binaries, pyarrow_hidden = collect_all("pyarrow")
 # uvicorn discovers protocols/loops/lifespan impls dynamically
 uvicorn_hidden = collect_submodules("uvicorn")
 
+# keyring picks its operating-system backend (macOS Keychain, Windows Credential Locker,
+# Secret Service) by name at run time
+keyring_hidden = collect_submodules("keyring.backends")
+
 # Our own routes modules are imported via `from routes import ...`
 routes_hidden = [
     "routes.sessions",
@@ -30,6 +34,7 @@ routes_hidden = [
     "routes.settings",
     "routes.live",
     "routes.live_layouts",
+    "routes.sync",
     "parsers",
     "parsers.aim_dll",
     "parsers.log_adapter",
@@ -40,6 +45,7 @@ hiddenimports = (
     + pandas_hidden
     + pyarrow_hidden
     + uvicorn_hidden
+    + keyring_hidden
     + routes_hidden
 )
 

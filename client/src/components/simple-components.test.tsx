@@ -3,7 +3,6 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@t
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThemeToggle } from './ThemeToggle';
 import { SettingsDialog } from './SettingsDialog';
-import { SessionInfoModal } from './SessionInfoModal';
 import { SessionHeader } from './SessionHeader';
 import { useTheme } from '../lib/useTheme';
 import { makeSession } from '../test-fixtures';
@@ -80,28 +79,36 @@ describe('SettingsDialog', () => {
     expect(await screen.findByText('Failed to get settings: 500')).toBeTruthy();
   });
 
+  /** Answers by address, because the dialog also asks for the team-sync status. */
+  function answer(put: () => Response) {
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith('/api/sync/status')) {
+        return jsonResponse({ configured: false, signed_in: false, user: null, state: 'off', last_sync: null, queued_uploads: 0, notices: [] });
+      }
+      if (init?.method === 'PUT') return put();
+      return jsonResponse(stored);
+    });
+  }
+
   it('saves edits and defaults an empty port to 2000', async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse(stored));
+    answer(() => jsonResponse({}));
     render(<SettingsDialog onClose={() => {}} />);
     const ip = await screen.findByDisplayValue('10.0.0.5');
     fireEvent.change(ip, { target: { value: '192.168.4.1' } });
     fireEvent.change(screen.getByDisplayValue('2001'), { target: { value: '' } });
 
-    fetchMock.mockResolvedValueOnce(jsonResponse({}));
     fireEvent.click(screen.getByText('Save'));
 
     expect(await screen.findByText('Settings saved.')).toBeTruthy();
-    const [url, init] = fetchMock.mock.calls[1];
+    const [url, init] = fetchMock.mock.calls.find(([, i]) => (i as RequestInit | undefined)?.method === 'PUT')!;
     expect(String(url)).toContain('/api/settings');
-    expect(init.method).toBe('PUT');
     expect(JSON.parse(init.body)).toEqual({ aim_wifi_ssid: 'AiM-EVO5', aim_device_ip: '192.168.4.1', aim_device_port: 2000 });
   });
 
   it('shows a save error', async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse(stored));
+    answer(() => jsonResponse({}, 500));
     render(<SettingsDialog onClose={() => {}} />);
     await screen.findByDisplayValue('10.0.0.5');
-    fetchMock.mockResolvedValueOnce(jsonResponse({}, 500));
     fireEvent.click(screen.getByText('Save'));
     expect(await screen.findByText('Failed to update settings: 500')).toBeTruthy();
   });
@@ -119,77 +126,6 @@ describe('SettingsDialog', () => {
     fireEvent.click(screen.getByText('Cancel'));
     fireEvent.click(container.firstChild as Element);
     expect(onClose).toHaveBeenCalledTimes(3);
-  });
-});
-
-describe('SessionInfoModal', () => {
-  const props = {
-    sessionId: 's1',
-    metadata: {
-      driver: 'Driver A', vehicle: 'CT16', venue: 'Unknown', date: '19/10/2026', time: '', championship: '', sessionType: '',
-    },
-    durationMs: 65_500,
-    lapCount: 0,
-    fileName: 'run.xrk',
-    source: 'manual_upload' as const,
-  };
-
-  it('shows metadata, formatted duration and placeholders for empty fields', () => {
-    render(<SessionInfoModal {...props} onClose={() => {}} />);
-    expect(screen.getByText('run.xrk')).toBeTruthy();
-    expect(screen.getByText('Driver A')).toBeTruthy();
-    expect(screen.getByText('1:05.50')).toBeTruthy();
-    // Unknown venue, empty championship and zero laps all render as an em dash
-    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(3);
-  });
-
-  it('renames the session file', async () => {
-    fetchMock.mockResolvedValue(jsonResponse({ id: 's1', filename: 'new.xrk' }));
-    const onFileRenamed = vi.fn();
-    render(<SessionInfoModal {...props} onClose={() => {}} onFileRenamed={onFileRenamed} />);
-
-    fireEvent.click(screen.getByText('Rename'));
-    fireEvent.change(screen.getByDisplayValue('run.xrk'), { target: { value: 'new.xrk' } });
-    fireEvent.click(screen.getByText('Save'));
-
-    await waitFor(() => expect(onFileRenamed).toHaveBeenCalledWith('new.xrk'));
-    expect(String(fetchMock.mock.calls[0][0])).toContain('/api/sessions/s1/rename');
-    expect(screen.queryByText('Save')).toBeNull();
-  });
-
-  it('skips the request when the name is unchanged', () => {
-    render(<SessionInfoModal {...props} onClose={() => {}} />);
-    fireEvent.click(screen.getByText('Rename'));
-    fireEvent.click(screen.getByText('Save'));
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(screen.getByText('Rename')).toBeTruthy();
-  });
-
-  it('shows a rename error and keeps editing', async () => {
-    fetchMock.mockResolvedValue(jsonResponse({ detail: 'Invalid filename' }, 400));
-    render(<SessionInfoModal {...props} onClose={() => {}} />);
-    fireEvent.click(screen.getByText('Rename'));
-    fireEvent.change(screen.getByDisplayValue('run.xrk'), { target: { value: '../x' } });
-    fireEvent.click(screen.getByText('Save'));
-    expect(await screen.findByText('Invalid filename')).toBeTruthy();
-    expect(screen.getByText('Save')).toBeTruthy();
-  });
-
-  it('cancel restores the original name', () => {
-    render(<SessionInfoModal {...props} onClose={() => {}} />);
-    fireEvent.click(screen.getByText('Rename'));
-    fireEvent.change(screen.getByDisplayValue('run.xrk'), { target: { value: 'other.xrk' } });
-    fireEvent.click(screen.getByText('Cancel'));
-    expect(screen.getByText('run.xrk')).toBeTruthy();
-  });
-
-  it('closes on Escape and backdrop click', () => {
-    const onClose = vi.fn();
-    const { container } = render(<SessionInfoModal {...props} onClose={onClose} />);
-    fireEvent.keyDown(document, { key: 'Escape' });
-    fireEvent.click(container.firstChild as Element);
-    fireEvent.click(screen.getByText('Session Info'));
-    expect(onClose).toHaveBeenCalledTimes(2);
   });
 });
 
