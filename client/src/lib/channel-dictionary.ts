@@ -228,6 +228,7 @@ const ENTRIES: Record<string, Entry> = {
   S8_RPM: e('Engine', 'Engine RPM', 'Engine speed from the ECU', { role: 'engine_rpm' }),
   S8_gear: e('Engine', 'Gear', 'Current gear from the ECU', { role: 'gear' }),
   S8_tps1: e('Driver Inputs', 'Throttle Position', 'Throttle position from the ECU (%)', { role: 'throttle' }),
+  S8_swa: e('Driver Inputs', 'Steering Angle', 'Steering wheel angle from the ECU (degrees)', { role: 'steering' }),
   S8_map1: e('Engine', 'Manifold Pressure (MAP)', 'Intake manifold air pressure'),
   S8_ect1: e('Temperatures', 'Coolant Temperature', 'Engine coolant temperature'),
   S8_eot: e('Temperatures', 'Oil Temperature', 'Engine oil temperature'),

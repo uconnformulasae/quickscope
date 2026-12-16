@@ -1,6 +1,7 @@
 """Session management routes — CRUD, rename, AiM device integration."""
 
 import asyncio
+import math
 import os
 import time
 from datetime import datetime
@@ -8,7 +9,7 @@ import weakref
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict
 
 from services.csv_export import parse_export_query, streaming_csv_response
@@ -223,6 +224,97 @@ async def download_session_file(session_id: str):
     )
 
 
+VIDEO_MEDIA_TYPES = {
+    ".mp4": "video/mp4",
+    ".m4v": "video/mp4",
+    ".mov": "video/quicktime",
+    ".webm": "video/webm",
+    ".mkv": "video/x-matroska",
+}
+
+
+class VideoLinkRequest(BaseModel):
+    path: str | None = None
+    # A browser cannot give the path, only the name. The file itself stays
+    # with the browser; the name is what the panel asks the user to reconnect.
+    name: str | None = None
+    offset_s: float | None = None
+
+
+_MAX_VIDEO_NAME_LEN = 255
+
+
+def _checked_video_name(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    name = clean_text(Path(raw).name, max_len=_MAX_VIDEO_NAME_LEN, truncate=True).strip()
+    if not name:
+        return None
+    if Path(name).suffix.lower() not in VIDEO_MEDIA_TYPES:
+        raise HTTPException(400, "Unsupported video type")
+    return name
+
+
+def _checked_video_path(raw: str) -> str:
+    """Absolute path of a video file the user picked. Nothing is copied."""
+    text = raw.strip()
+    if not text:
+        raise HTTPException(400, "Video path is required")
+    path = Path(text)
+    if not path.is_absolute():
+        raise HTTPException(400, "Video path must be absolute")
+    if path.suffix.lower() not in VIDEO_MEDIA_TYPES:
+        raise HTTPException(400, "Unsupported video type")
+    if not path.is_file():
+        raise HTTPException(400, "Video file not found")
+    return str(path)
+
+
+def _checked_offset(offset_s: float | None) -> float:
+    if offset_s is None or not math.isfinite(offset_s):
+        raise HTTPException(400, "Offset must be a finite number")
+    return offset_s
+
+
+@router.put("/sessions/{session_id}/video")
+def set_session_video(session_id: str, body: VideoLinkRequest):
+    """Remember a local video path and the manual sync offset for this log."""
+    if session_store.get_session(session_id) is None:
+        raise HTTPException(404, "Session not found")
+    provided = body.model_fields_set
+    if not provided:
+        raise HTTPException(400, "Nothing to update")
+    fields: dict = {}
+    if "path" in provided:
+        new_path = None if body.path is None else _checked_video_path(body.path)
+        fields["video_path"] = new_path
+        fields["video_name"] = None if new_path is None else Path(new_path).name
+    if "name" in provided:
+        fields["video_name"] = _checked_video_name(body.name)
+    if "offset_s" in provided:
+        fields["video_offset_s"] = _checked_offset(body.offset_s)
+    updated = session_store.update_session(session_id, **fields)
+    if updated is None:
+        raise HTTPException(404, "Session not found")
+    return updated
+
+
+@router.get("/sessions/{session_id}/video")
+def get_session_video(session_id: str):
+    """Stream the linked video. Range requests let the player seek."""
+    entry = session_store.get_session(session_id)
+    if not entry:
+        raise HTTPException(404, "Session not found")
+    raw = entry.get("video_path")
+    if not raw:
+        raise HTTPException(404, "No video linked")
+    path = Path(raw)
+    media_type = VIDEO_MEDIA_TYPES.get(path.suffix.lower())
+    if media_type is None or not path.is_file():
+        raise HTTPException(404, "Video file not found")
+    return FileResponse(path, media_type=media_type)
+
+
 @router.get("/sessions/{session_id}/export")
 async def export_session_csv(
     session_id: str, channels: str = Query(...), convert: str | None = Query(None),
@@ -356,7 +448,6 @@ def delete_session(session_id: str):
     local_path = session_store.resolve_session_path(entry)
     if local_path:
         local_path.unlink(missing_ok=True)
-
     if state.session_id == session_id:
         state.clear()
     session_cache.evict(session_id)

@@ -4,6 +4,15 @@ import { useSessionViewPersistence } from './lib/useSessionViewPersistence';
 import { applyChannelColors } from './lib/channelColors';
 import { usePreferences } from './lib/usePreferences';
 import { uploadFile, fetchChannelData, fetchLaps, setDataSession, type SessionInfo, type AimStatus, type LocalSession } from './lib/api';
+import { isVideoFileName } from './lib/video-sync';
+import { useSessionVideo } from './lib/useSessionVideo';
+import { handleFromDropItem } from './lib/videoHandleStore';
+import { useDisplaySamples } from './lib/useDisplaySamples';
+import { buildOverlayChannels } from './lib/videoOverlay';
+import { useOverlaySource } from './lib/useOverlaySource';
+import type { SeekVideo } from './lib/video-sync';
+import { useRememberedToggle } from './lib/useRememberedToggle';
+import { GraphsCollapseBar } from './components/GraphsCollapseBar';
 import { pathStem, quickscopeSessionExportBaseName, sanitizeExportFilePart } from './lib/sessionDisplayName';
 import { useAppState } from './lib/useXRKStore';
 import { useTheme } from './lib/useTheme';
@@ -21,6 +30,7 @@ import { DerivedChannelDialog } from './components/DerivedChannelDialog';
 import { ExportDialog } from './components/ExportDialog';
 import { SessionInfoModal } from './components/SessionInfoModal';
 import { SessionBrowser } from './components/SessionBrowser';
+import { SessionVideoPanel } from './components/SessionVideoPanel';
 import { SettingsDialog } from './components/SettingsDialog';
 import { LiveView } from './components/LiveView';
 import { Presence } from './lib/motion';
@@ -29,6 +39,11 @@ import { Upload } from 'lucide-react';
 import { formatRate } from './lib/format-bytes';
 
 type View = 'browser' | 'analysis' | 'live';
+
+function isAimLogFile(file: File): boolean {
+  const name = file.name.toLowerCase();
+  return name.endsWith('.xrk') || name.endsWith('.xrz');
+}
 
 export default function App() {
   const app = useAppState();
@@ -55,6 +70,7 @@ export default function App() {
     setXYChannels,
     clearSession,
     setChannelSamples,
+    ensureChannelsLoaded,
     getSessionGeneration,
     isCurrentSession,
     beginSessionChange,
@@ -101,6 +117,8 @@ export default function App() {
   const [loadedSessionId, setLoadedSessionId] = useState<string | null>(null);
   const [loadedSessionSource, setLoadedSessionSource] = useState<LocalSession['source']>('manual_upload');
   const [loadedSessionExportBase, setLoadedSessionExportBase] = useState<string | null>(null);
+  const seekVideoRef = useRef<SeekVideo>(() => {});
+  const sessionVideo = useSessionVideo(loadedSessionId, setError);
 
   // Drag over state for chart area
   const [isDragOver, setIsDragOver] = useState(false);
@@ -229,35 +247,74 @@ export default function App() {
     }
   }, [buildAndSetSession, setLoading, setProgress, setError, beginSessionChange, isCurrentSession]);
 
-  /** Called when user uploads a file from the analysis view header */
-  const handleFileSelected = useCallback(async (file: File) => {
-    const generation = beginSessionChange();
-    setLoading(true);
-    setProgress({ stage: 'Uploading to backend...', percent: 1 });
+  // Analysis-view loads. Several files can be picked or dropped together; each
+  // one finishes (upload and open) before the next starts, because the backend
+  // has a single active session.
+  const fileQueueRef = useRef<File[]>([]);
+  const fileDrainingRef = useRef(false);
 
+  const drainFileQueue = useCallback(async () => {
+    if (fileDrainingRef.current) return;
+    fileDrainingRef.current = true;
+    let completed = 0;
     try {
-      const info = await uploadFile(file, (p) => {
-        if (!isCurrentSession(generation)) return;
-        // Map upload bytes to 1..40% of overall progress; the rest is parsing.
-        const uploadPct = p.total > 0 ? (p.loaded / p.total) * 40 : 0;
-        const eta = p.etaSec >= 0 && p.etaSec < 600 ? `, ${p.etaSec.toFixed(0)}s left` : '';
-        setProgress({
-          stage: `Uploading ${(p.loaded / 1e6).toFixed(1)}/${(p.total / 1e6).toFixed(1)} MB at ${formatRate(p.ratePerSec)}${eta}`,
-          percent: Math.max(1, Math.min(40, uploadPct)),
-        });
-      });
-      if (!isCurrentSession(generation)) return;
-      setProgress({ stage: 'Fetching channel data...', percent: 50 });
-      setDataSession(info.sessionId ?? null);
-      setLoadedSessionId(info.sessionId ?? null);
-      setLoadedSessionSource('manual_upload');
-      setLoadedSessionExportBase(sanitizeExportFilePart(pathStem(file.name)));
-      await buildAndSetSession(info, file.name, info.sessionId ?? file.name, generation);
-    } catch (err) {
-      if (!isCurrentSession(generation)) return;
-      setError(`Failed to upload XRK file: ${err instanceof Error ? err.message : String(err)}`);
+      while (fileQueueRef.current.length > 0) {
+        const file = fileQueueRef.current.shift()!;
+        const position = completed + 1;
+        const queueLabel = () => {
+          const count = position + fileQueueRef.current.length;
+          return count > 1 ? `${file.name} (${position} of ${count}) — ` : '';
+        };
+        const generation = beginSessionChange();
+        setLoading(true);
+        setProgress({ stage: `${queueLabel()}Uploading to backend...`, percent: 1 });
+
+        try {
+          const info = await uploadFile(file, (p) => {
+            if (!isCurrentSession(generation)) return;
+            // Map upload bytes to 1..40% of overall progress; the rest is parsing.
+            const uploadPct = p.total > 0 ? (p.loaded / p.total) * 40 : 0;
+            const eta = p.etaSec >= 0 && p.etaSec < 600 ? `, ${p.etaSec.toFixed(0)}s left` : '';
+            setProgress({
+              stage: `${queueLabel()}Uploading ${(p.loaded / 1e6).toFixed(1)}/${(p.total / 1e6).toFixed(1)} MB at ${formatRate(p.ratePerSec)}${eta}`,
+              percent: Math.max(1, Math.min(40, uploadPct)),
+            });
+          });
+          if (!isCurrentSession(generation)) {
+            fileQueueRef.current = [];
+            return;
+          }
+          setProgress({ stage: `${queueLabel()}Fetching channel data...`, percent: 50 });
+          setDataSession(info.sessionId ?? null);
+          setLoadedSessionId(info.sessionId ?? null);
+          setLoadedSessionSource('manual_upload');
+          setLoadedSessionExportBase(sanitizeExportFilePart(pathStem(file.name)));
+          await buildAndSetSession(info, file.name, info.sessionId ?? file.name, generation);
+          if (!isCurrentSession(generation)) {
+            fileQueueRef.current = [];
+            return;
+          }
+          completed += 1;
+        } catch (err) {
+          if (!isCurrentSession(generation)) {
+            fileQueueRef.current = [];
+            return;
+          }
+          setError(`Failed to upload ${file.name}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+    } finally {
+      fileDrainingRef.current = false;
     }
+    if (fileQueueRef.current.length > 0) void drainFileQueue();
   }, [setLoading, setProgress, buildAndSetSession, setError, beginSessionChange, isCurrentSession]);
+
+  /** Called when user uploads a file from the analysis view header */
+  const handleFileSelected = useCallback((file: File) => {
+    if (!isAimLogFile(file)) return;
+    fileQueueRef.current.push(file);
+    void drainFileQueue();
+  }, [drainFileQueue]);
 
   const handleBackToBrowser = useCallback(() => {
     setDataSession(null);
@@ -333,6 +390,7 @@ export default function App() {
     const tSec = timestampMs / 1000;
     const durationSec = durationMs / 1000;
     setCursorTime(tSec);
+    seekVideoRef.current(tSec);
     const currentRange = state.viewRange;
     const isVisible = currentRange
       ? (timestampMs >= currentRange.startMs && timestampMs <= currentRange.endMs)
@@ -377,15 +435,24 @@ export default function App() {
     setIsDragOver(false);
   }, []);
 
+  const { attach: attachVideoFile } = sessionVideo;
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
     setIsDragOver(false);
-    const file = e.dataTransfer.files?.[0];
-    if (file && (file.name.toLowerCase().endsWith('.xrk') || file.name.toLowerCase().endsWith('.xrz'))) {
-      handleFileSelected(file);
-    }
-  }, [handleFileSelected]);
+    // Handles must be requested before this handler returns; the browser
+    // empties the drop items afterwards.
+    const fileItems = Array.from(e.dataTransfer.items ?? []).filter((item) => item.kind === 'file');
+    Array.from(e.dataTransfer.files ?? []).forEach((file, index) => {
+      if (!isVideoFileName(file.name)) {
+        handleFileSelected(file);
+        return;
+      }
+      const item = fileItems[index];
+      const pendingHandle = item ? handleFromDropItem(item) : Promise.resolve(null);
+      void pendingHandle.then((handle) => attachVideoFile(file, handle));
+    });
+  }, [handleFileSelected, attachVideoFile]);
 
   const { session, activeChannels: rawActiveChannels, leftSidebarOpen, rightSidebarOpen } = state;
 
@@ -397,6 +464,28 @@ export default function App() {
       : rawActiveChannels.map(ac => ({ ...ac, color: resolveChartColor(ac.color, theme) })),
     [rawActiveChannels, session, state.derivedChannels, theme, prefs.channelColors],
   );
+  const [graphsCollapsed, setGraphsCollapsed] = useRememberedToggle('quickscope-graphs-collapsed', false);
+  const hasPlayableVideo = sessionVideo.link.objectUrl != null || sessionVideo.link.path != null;
+  // Without a video to show, hidden graphs would leave an empty view.
+  const graphsHidden = graphsCollapsed && hasPlayableVideo;
+  const displaySamples = useDisplaySamples();
+  const overlayChannels = useMemo(
+    () => (session
+      ? buildOverlayChannels(activeChannels, session, state.derivedChannels, derivedSamplesMap, displaySamples)
+      : []),
+    [activeChannels, session, state.derivedChannels, derivedSamplesMap, displaySamples],
+  );
+  const overlaySource = useOverlaySource({
+    session,
+    sessionKey: loadedSessionId ?? state.fileName,
+    activeChannels,
+    derivedChannels: state.derivedChannels,
+    derivedSamples: derivedSamplesMap,
+    display: displaySamples,
+    channelLabels: prefs.channelLabels,
+    ensureChannelsLoaded,
+    toggleChannel: handleToggleChannel,
+  });
 
   // ─── Session Browser View ──────────────────────────────────────────────────
   if (view === 'browser') {
@@ -503,8 +592,38 @@ export default function App() {
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
         >
+          {session && (
+            <SessionVideoPanel
+              sessionId={loadedSessionId}
+              sessionDurationSec={session.durationMs / 1000}
+              cursorStore={cursorStore}
+              videoPath={sessionVideo.link.path}
+              videoName={sessionVideo.link.name}
+              objectUrl={sessionVideo.link.objectUrl}
+              offsetSec={sessionVideo.link.offsetSec}
+              linkPaused={state.selectedLaps.length >= 2}
+              seekVideoRef={seekVideoRef}
+              sourceFile={sessionVideo.file}
+              needsReconnect={sessionVideo.needsReconnect}
+              onAttach={attachVideoFile}
+              onReconnect={sessionVideo.reconnect}
+              overlayChannels={overlayChannels}
+              overlaySource={overlaySource}
+              logStartMs={session.logStartMs}
+              fill={graphsHidden}
+              onOffsetChange={sessionVideo.saveOffset}
+              onRemove={sessionVideo.remove}
+            />
+          )}
+          {session && hasPlayableVideo && (
+            <GraphsCollapseBar
+              isCollapsed={graphsHidden}
+              label={state.viewMode === 'table' ? 'Table' : 'Graphs'}
+              onToggle={() => setGraphsCollapsed(!graphsCollapsed)}
+            />
+          )}
           {session ? (
-            state.viewMode === 'table' ? (
+            graphsHidden ? null : state.viewMode === 'table' ? (
               <TableView
                 session={session}
                 activeChannels={activeChannels}
@@ -521,6 +640,10 @@ export default function App() {
                 derivedSamplesMap={derivedSamplesMap}
                 cursorStore={cursorStore}
                 onCursorTimeChange={setCursorTime}
+                onCursorSeek={(t) => {
+                  if (state.selectedLaps.length >= 2) return;
+                  seekVideoRef.current(t, 'chart-click');
+                }}
                 chartMode={state.chartMode}
                 fileName={state.fileName}
                 selectedLaps={state.selectedLaps}
@@ -555,7 +678,7 @@ export default function App() {
                   <div className="text-center">
                     <p className="text-sm font-medium text-foreground">No file loaded</p>
                     <p className="text-xs text-muted-foreground mt-1">
-                      Click <span className="font-medium text-foreground">Load File</span> or drop a <span className="font-mono text-xs text-primary-text/80">.xrk</span> file here
+                      Click <span className="font-medium text-foreground">Load File</span> or drop <span className="font-mono text-xs text-primary-text/80">.xrk</span> files here
                     </p>
                   </div>
                 </div>
@@ -568,7 +691,7 @@ export default function App() {
             <div className="absolute inset-0 bg-primary/10 border-2 border-dashed border-primary/50 flex items-center justify-center pointer-events-none z-10">
               <div className="bg-card/90 rounded-xl px-6 py-4 text-center">
                 <Upload className="w-6 h-6 text-primary-text mx-auto mb-2" />
-                <p className="text-sm font-medium text-foreground">Drop .xrk file to load</p>
+                <p className="text-sm font-medium text-foreground">Drop .xrk files to load</p>
               </div>
             </div>
           )}

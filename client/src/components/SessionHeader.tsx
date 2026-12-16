@@ -61,12 +61,12 @@ export function SessionHeader({
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      onFileSelected(file);
-      // Reset so the same file can be re-selected
-      e.target.value = '';
+    const files = e.target.files;
+    if (files?.length) {
+      for (const file of Array.from(files)) onFileSelected(file);
     }
+    // Reset so the same file can be re-selected
+    e.target.value = '';
   };
 
   const metadata = session?.metadata;
@@ -221,6 +221,7 @@ export function SessionHeader({
           ref={fileInputRef}
           type="file"
           accept=".xrk,.xrz,.XRK,.XRZ"
+          multiple
           className="hidden"
           onChange={handleFileChange}
           data-testid="input-file-hidden"
