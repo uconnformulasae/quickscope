@@ -108,6 +108,38 @@ export interface LocalSession {
   video_name?: string | null;
   /** videoTime = sessionTime + video_offset_s. Negative if the camera started first. */
   video_offset_s?: number;
+  // Added for team sync; optional so older fixtures still type-check.
+  /** Hash of the file; the session's identity on the team server. */
+  sha256?: string | null;
+  /** The server revision this row last matched; null if the server has never seen it. */
+  remote_rev?: number | null;
+  /** Synced fields edited here and not yet pushed. */
+  dirty?: string[];
+  upload_requested?: boolean;
+  pending_delete?: boolean;
+  /** Derived by the backend: local_only, queued, synced, edited, on_server, missing, deleting. */
+  sync_state?: string;
+  notes?: string;
+  /** One of EVENT_TYPES or the team's own value; '' when not set. */
+  event_type?: string;
+  /** One of WEATHER or the team's own value; '' when not set. */
+  weather?: string;
+  /** NetID of whoever uploaded it to the team server; null until it is there. */
+  uploaded_by?: string | null;
+}
+
+/** The fixed choices, the same as the backend (sanitize.py) and the team server. People may add their own. */
+export const EVENT_TYPES = ['Endurance', 'Autocross', 'Acceleration', 'Skidpad', 'Testing', 'Other'] as const;
+export const WEATHER = ['Dry', 'Damp', 'Wet'] as const;
+
+/** What the upload form asks for. Event type, track and driver are required. */
+export interface SessionDetails {
+  event_type: string;
+  track_name: string;
+  driver_name: string;
+  vehicle_name: string;
+  weather: string;
+  notes: string;
 }
 
 export interface AimStatus {
@@ -137,6 +169,8 @@ export interface Settings {
   aim_wifi_ssid: string;
   aim_device_ip: string;
   aim_device_port: number;
+  /** Team sync server address; empty means sync is off. Edited in Team sync settings. */
+  sync_server_url?: string;
 }
 
 // ─── Session Management ─────────────────────────────────────────────────────
@@ -163,6 +197,164 @@ export async function renameSession(sessionId: string, filename: string): Promis
   return res.json();
 }
 
+// ─── Team sync ──────────────────────────────────────────────────────────────
+
+export type SyncState =
+  | 'local_only' | 'queued' | 'synced' | 'edited' | 'on_server' | 'missing' | 'deleting';
+
+export type SyncPhase = 'off' | 'signed_out' | 'idle' | 'syncing' | 'offline' | 'update_required';
+
+export interface TeamUser {
+  login: string;
+  role: 'member' | 'admin';
+}
+
+export interface SyncStatus {
+  /** A team server address is set. */
+  configured: boolean;
+  signed_in: boolean;
+  user: TeamUser | null;
+  state: SyncPhase;
+  last_sync: string | null;
+  /** Sessions the user asked to upload that have not gone yet. */
+  queued_uploads: number;
+  notices: string[];
+}
+
+export interface SignInStart {
+  /** Identifies this sign-in; the app polls with it. */
+  state: string;
+  /** UConn's NetID login page, which sends the browser back to this laptop when done. */
+  login_url: string;
+  expires_in: number;
+  interval: number;
+}
+
+export type SignInPoll =
+  | { status: 'pending'; interval: number }
+  | { status: 'signed_in'; user: TeamUser }
+  | { status: 'error'; error: string };
+
+async function postJson<T>(path: string, body: unknown, fallback: string): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) throw await detailError(res, fallback);
+  return res.json();
+}
+
+export async function getSyncStatus(): Promise<SyncStatus> {
+  const res = await fetch(`${API_BASE}/api/sync/status`);
+  if (!res.ok) throw new Error(`Failed to read sync status: ${res.status}`);
+  return res.json();
+}
+
+export function startSignIn(): Promise<SignInStart> {
+  return postJson('/api/sync/sign-in/start', undefined, 'Could not start sign-in');
+}
+
+export function pollSignIn(state: string): Promise<SignInPoll> {
+  return postJson('/api/sync/sign-in/poll', { state }, 'Sign-in failed');
+}
+
+export async function signOutOfTeam(): Promise<void> {
+  await postJson('/api/sync/sign-out', undefined, 'Sign-out failed');
+}
+
+export async function syncNow(): Promise<void> {
+  await postJson('/api/sync/now', undefined, 'Could not start a sync');
+}
+
+export type TeamLogAction = 'uploaded' | 'edited' | 'deleted' | 'restored' | 'downloaded';
+
+/** One thing somebody did to the team library. */
+export interface TeamLogEntry {
+  id: number;
+  at: string;
+  user: string;
+  action: TeamLogAction;
+  sha256: string;
+  filename: string;
+  /** For edits: field name to [old, new]. */
+  changes: Record<string, [unknown, unknown]> | null;
+}
+
+/** The team log, newest first; `before` is the last id of the previous page. Admins only. */
+export async function getTeamLog(before?: number): Promise<{ entries: TeamLogEntry[]; more: boolean }> {
+  const res = await fetch(`${API_BASE}/api/sync/activity${before === undefined ? '' : `?before=${before}`}`);
+  if (!res.ok) throw await detailError(res, 'Could not load the team log');
+  return res.json();
+}
+
+/** A session deleted for the team. `restorable` is false once the server has cleared its file. */
+export interface DeletedSession {
+  sha256: string;
+  filename: string;
+  track_name: string;
+  driver_name: string;
+  deleted_at: string;
+  restorable: boolean;
+}
+
+/** Admins only. */
+export async function listDeletedSessions(): Promise<DeletedSession[]> {
+  const res = await fetch(`${API_BASE}/api/sync/deleted`);
+  if (!res.ok) throw await detailError(res, 'Could not list deleted sessions');
+  return (await res.json()).sessions;
+}
+
+/** Admins only: bring a deleted session back for the whole team. */
+export async function restoreDeletedSession(sha256: string): Promise<void> {
+  await postJson(`/api/sync/deleted/${encodeURIComponent(sha256)}/restore`, undefined, 'Could not restore the session');
+}
+
+export async function clearSyncNotices(): Promise<void> {
+  await postJson('/api/sync/notices/clear', undefined, 'Could not clear notices');
+}
+
+/** Ask for these sessions to be uploaded. Nothing leaves the laptop unless it is asked for here. */
+export function uploadToTeam(
+  ids: string[], details?: Partial<SessionDetails>,
+): Promise<{ queued: string[]; skipped: string[] }> {
+  return postJson('/api/sync/upload', details ? { ids, details } : { ids }, 'Could not queue the upload');
+}
+
+/** Download a team session's file to this computer without opening it. */
+export function addToThisComputer(sessionId: string): Promise<LocalSession> {
+  return postJson(`/api/sync/download/${encodeURIComponent(sessionId)}`, undefined, 'Could not download the session');
+}
+
+/** Delete for the whole team (admins only). Nobody's local file is touched. */
+export function deleteForTeam(sessionId: string): Promise<LocalSession> {
+  return postJson(`/api/sessions/${encodeURIComponent(sessionId)}/delete-for-team`, undefined, 'Could not delete for the team');
+}
+
+/** Edit driver, track, vehicle, notes or the recorded date. Send only what changed. */
+export async function patchSessionMetadata(
+  sessionId: string,
+  changes: {
+    track_name?: string;
+    driver_name?: string;
+    vehicle_name?: string;
+    notes?: string;
+    event_type?: string;
+    weather?: string;
+    /** Naive wall-clock ISO, or null to clear. */
+    recorded_at?: string | null;
+  },
+): Promise<LocalSession> {
+  const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/metadata`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(changes),
+  });
+  if (!res.ok) throw await detailError(res, 'Save failed');
+  return res.json();
+}
+
+/** Remove the session's file from this laptop. A session on the team server stays listed. */
 export async function deleteSession(sessionId: string): Promise<void> {
   const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
   if (!res.ok) throw new Error(`Delete failed: ${res.status}`);

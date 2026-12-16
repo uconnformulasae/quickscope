@@ -11,8 +11,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from origins import ALLOWED_ORIGINS, ALLOWED_ORIGIN_REGEX, LocalOnlyMiddleware
-from routes import sessions, analysis, settings, live, live_layouts
-from services import session_store
+from routes import sessions, analysis, settings, live, live_layouts, sync
+from services import session_store, sha_backfill, sync_runtime
 from services.aim_live_logging import setup_aim_live_file_logging
 
 from contextlib import asynccontextmanager
@@ -35,7 +35,12 @@ async def lifespan(app: FastAPI):
             result["pruned"],
             result["cleaned"],
         )
-    yield
+    sha_backfill.start_backfill_thread()
+    sync_runtime.start()        # idle until a team server is set and someone signs in
+    try:
+        yield
+    finally:
+        sync_runtime.stop()
 
 
 app = FastAPI(title="QuickScope Backend", lifespan=lifespan)
@@ -62,6 +67,7 @@ def health() -> dict:
 
 
 app.include_router(sessions.router)
+app.include_router(sync.router)
 app.include_router(analysis.router)
 app.include_router(settings.router)
 app.include_router(live.router)

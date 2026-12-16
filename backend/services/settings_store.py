@@ -7,7 +7,9 @@ from pathlib import Path
 
 from config import DATA_DIR
 from services.json_store import load_json, save_json
-from sanitize import InvalidInput, validate_device_ip, validate_device_port, validate_wifi_ssid
+from sanitize import (
+    TEAM_SERVER_URL, InvalidInput, validate_device_ip, validate_device_port, validate_sync_url, validate_wifi_ssid,
+)
 
 SETTINGS_FILE = DATA_DIR / "settings.json"
 
@@ -15,7 +17,16 @@ DEFAULTS = {
     "aim_wifi_ssid": "AiM-EVO5-00740-UConn-EV",
     "aim_device_ip": "10.0.0.1",
     "aim_device_port": 2000,
+    # Nothing is sent there until the user signs in. Settings has no field for it, so a blank
+    # value (saved by builds that shipped with no default) means the team server too.
+    "sync_server_url": TEAM_SERVER_URL,
 }
+
+
+def _fill_blank_server(settings: dict) -> dict:
+    if not settings.get("sync_server_url"):
+        settings["sync_server_url"] = DEFAULTS["sync_server_url"]
+    return settings
 
 ALLOWED_KEYS = frozenset(DEFAULTS.keys())
 
@@ -25,6 +36,7 @@ _VALIDATORS = {
     "aim_wifi_ssid": validate_wifi_ssid,
     "aim_device_ip": validate_device_ip,
     "aim_device_port": validate_device_port,
+    "sync_server_url": validate_sync_url,
 }
 assert set(_VALIDATORS) == ALLOWED_KEYS
 
@@ -59,7 +71,7 @@ def _load_unlocked() -> dict:
             known[k] = _VALIDATORS[k](v)
         except InvalidInput:
             continue  # unusable hand-edited value: fall back to the default
-    merged = {**DEFAULTS, **known}
+    merged = _fill_blank_server({**DEFAULTS, **known})
     if merged != stored:
         # Rewrite so dropped keys and repaired values stop round-tripping.
         _save_unlocked(merged)
@@ -93,5 +105,6 @@ def update(partial: dict) -> dict:
         # can't turn PUT /api/settings into a 500.
         current = _load_unlocked()
         current.update(filtered)
+        _fill_blank_server(current)
         _save_unlocked(current)
         return current

@@ -1,0 +1,36 @@
+# The team server on one Linux box. See SETUP-UBUNTU.md.
+# `name` keeps this apart from compose.dev.yml (the test database).
+name: quickscope
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: quickscope
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: quickscope
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "quickscope"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  server:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    user: "${PUID:-1000}:${PGID:-1000}"
+    environment:
+      DATABASE_URL: postgresql+psycopg://quickscope:${POSTGRES_PASSWORD}@postgres/quickscope
+      FILES_DIR: /data
+      UPLOAD_TMP_DIR: /tmp
+    volumes:
+      - ${FILES_HOST_DIR:?set FILES_HOST_DIR in .env}:/data
+    ports:
+      # This computer only, unless .env sets BIND_ADDR=0.0.0.0 (anyone on the network, plain http).
+      - "${BIND_ADDR:-127.0.0.1}:${HOST_PORT:-8765}:8000"
+volumes:
+  pgdata:
