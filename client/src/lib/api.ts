@@ -26,6 +26,17 @@ async function detailError(res: Response, fallback: string): Promise<Error> {
   return new Error((typeof err.detail === 'string' && err.detail) || `${fallback}: ${res.status}`);
 }
 
+/** Send `body` as JSON and read the response, or throw the server's reason. */
+async function sendJson<T>(method: 'POST' | 'PUT', path: string, body: unknown, fallback: string): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw await detailError(res, fallback);
+  return res.json();
+}
+
 // The session this window is showing. Sent with every data request so the
 // backend answers for it, not for whichever session was loaded last (which
 // may have been loaded by another window).
@@ -124,14 +135,8 @@ export async function loadSession(sessionId: string): Promise<SessionInfo> {
   return res.json();
 }
 
-export async function renameSession(sessionId: string, filename: string): Promise<LocalSession> {
-  const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/rename`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ filename }),
-  });
-  if (!res.ok) throw await detailError(res, 'Rename failed');
-  return res.json();
+export function renameSession(sessionId: string, filename: string): Promise<LocalSession> {
+  return sendJson('POST', `/api/sessions/${encodeURIComponent(sessionId)}/rename`, { filename }, 'Rename failed');
 }
 
 export async function deleteSession(sessionId: string): Promise<void> {
@@ -169,14 +174,8 @@ export async function fetchAimPullProgress(): Promise<AimPullProgress> {
   return res.json();
 }
 
-export async function pullFromAim(filenames: string[]): Promise<AimPullResponse> {
-  const res = await fetch(`${API_BASE}/api/aim/pull`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ filenames }),
-  });
-  if (!res.ok) throw await detailError(res, 'AiM pull failed');
-  return res.json();
+export function pullFromAim(filenames: string[]): Promise<AimPullResponse> {
+  return sendJson('POST', '/api/aim/pull', { filenames }, 'AiM pull failed');
 }
 
 export interface AimPullResult {
@@ -222,14 +221,8 @@ export async function getSettings(): Promise<Settings> {
   return res.json();
 }
 
-export async function updateSettings(settings: Partial<Settings>): Promise<Settings> {
-  const res = await fetch(`${API_BASE}/api/settings`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(settings),
-  });
-  if (!res.ok) throw await detailError(res, 'Failed to update settings');
-  return res.json();
+export function updateSettings(settings: Partial<Settings>): Promise<Settings> {
+  return sendJson('PUT', '/api/settings', settings, 'Failed to update settings');
 }
 
 export interface UploadProgress {
@@ -348,14 +341,8 @@ export async function fetchChannelData(
 }
 
 /** Run a derived channel's Python script on the backend against `channels`. */
-export async function evaluatePython(expression: string, channels: Record<string, ChannelData>): Promise<ChannelData> {
-  const res = await fetch(`${API_BASE}/api/derived/evaluate`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ expression, channels }),
-  });
-  if (!res.ok) throw await detailError(res, 'Server error');
-  return res.json();
+export function evaluatePython(expression: string, channels: Record<string, ChannelData>): Promise<ChannelData> {
+  return sendJson('POST', '/api/derived/evaluate', { expression, channels }, 'Server error');
 }
 
 export async function fetchGPS(): Promise<GPSData | null> {
@@ -473,14 +460,8 @@ export async function fetchLiveLayouts(): Promise<LiveLayoutsResponse> {
   return res.json();
 }
 
-export async function saveLiveLayout(layout: { id: string }): Promise<unknown> {
-  const res = await fetch(`${API_BASE}/api/live/layouts/${encodeURIComponent(layout.id)}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(layout),
-  });
-  if (!res.ok) throw await detailError(res, 'Failed to save layout');
-  return res.json();
+export function saveLiveLayout(layout: { id: string }): Promise<unknown> {
+  return sendJson('PUT', `/api/live/layouts/${encodeURIComponent(layout.id)}`, layout, 'Failed to save layout');
 }
 
 export async function deleteLiveLayout(id: string): Promise<void> {
@@ -488,14 +469,8 @@ export async function deleteLiveLayout(id: string): Promise<void> {
   if (!res.ok && res.status !== 404) throw await detailError(res, 'Failed to delete layout');
 }
 
-export async function saveLiveLayoutSelection(selection: LiveLayoutSelectionDTO): Promise<LiveLayoutSelectionDTO> {
-  const res = await fetch(`${API_BASE}/api/live/layout-selection`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(selection),
-  });
-  if (!res.ok) throw await detailError(res, 'Failed to save layout selection');
-  return res.json();
+export function saveLiveLayoutSelection(selection: LiveLayoutSelectionDTO): Promise<LiveLayoutSelectionDTO> {
+  return sendJson('PUT', '/api/live/layout-selection', selection, 'Failed to save layout selection');
 }
 
 export async function fetchLiveChannels(vehicle: 'ev' | 'ic'): Promise<LiveChannelCache> {
