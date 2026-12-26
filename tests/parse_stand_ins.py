@@ -24,3 +24,10 @@ def hang(path: Path) -> None:
 def echo_name(path: Path) -> str:
     """Succeed, so a test can tell a working child from a dead one."""
     return path.name
+
+
+def server_modules(path: Path) -> list[str]:
+    """Which server modules the child loaded. A parse worker must load none."""
+    import sys
+
+    return [name for name in ("main", "uvicorn", "fastapi") if name in sys.modules]

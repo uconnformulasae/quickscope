@@ -123,6 +123,13 @@ def test_a_real_session_parses_byte_identically_to_in_process(monkeypatch: pytes
     assert isolated_log.file_name == in_process.file_name
 
 
+def test_the_child_does_not_run_the_server(monkeypatch: pytest.MonkeyPatch):
+    """A spawned child re-imports; a frozen build re-runs the executable."""
+    _target(monkeypatch, "server_modules")
+
+    assert isolated.run(Path("a.xrk")) == []
+
+
 def test_shutdown_leaves_no_child_behind(monkeypatch: pytest.MonkeyPatch):
     _target(monkeypatch, "echo_name")
     isolated.run(Path("a.xrk"))
