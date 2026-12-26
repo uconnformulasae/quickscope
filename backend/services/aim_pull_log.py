@@ -1,8 +1,8 @@
 """
 In-process ring buffer of recent AiM device list/pull attempts.
 
-Mirrors upload_log.py — makes "did the AIM pull actually work?" debuggable
-without digging through backend terminal logs.
+Makes "did the AiM pull actually work?" answerable without digging through
+backend terminal logs.
 """
 
 from __future__ import annotations

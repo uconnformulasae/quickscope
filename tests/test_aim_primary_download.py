@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from fake_aim_device import control_frame
 from services.aim_connector import (
     AimFileReceiver,
     BufferedSink,
@@ -89,22 +90,14 @@ def _primary_client(server_bytes: bytes, *, eof: bool = True) -> tuple[AimLiveCl
     return client, writer
 
 
-def _control(sub_cmd: int, op: str, size: int = 0) -> bytes:
-    payload = bytearray(64)
-    payload[8:12] = struct.pack("<I", sub_cmd)
-    payload[16:20] = struct.pack("<I", size)
-    payload[24] = ord(op)
-    return encode_frame(b"STCP", bytes(payload))
-
-
 def _block(offset: int, data: bytes) -> bytes:
     return encode_frame(b"STCP", struct.pack("<I", offset) + data)
 
 
 def _file_reply(data: bytes, block: int = 300) -> bytes:
     return (
-        _control(STNC_FILE_REQUEST, "I")
-        + _control(STNC_FILE_REQUEST, "Q", len(data))
+        control_frame("I", sub_cmd=STNC_FILE_REQUEST)
+        + control_frame("Q", len(data), sub_cmd=STNC_FILE_REQUEST)
         + b"".join(_block(off, data[off : off + block]) for off in range(0, len(data), block))
     )
 
@@ -131,7 +124,7 @@ def test_build_download_request_matches_rs3_file_request_stnc():
 
 
 def test_file_size_from_info_payload_reads_q_size():
-    payload = decode_frame(_control(STNC_FILE_REQUEST, "Q", 3_149_824))[0].payload
+    payload = decode_frame(control_frame("Q", 3_149_824, sub_cmd=STNC_FILE_REQUEST))[0].payload
 
     assert file_size_from_info_payload(payload) == 3_149_824
     assert file_size_from_info_payload(b"short") == 0
@@ -141,7 +134,7 @@ def test_file_receiver_with_buffered_sink_queues_batch_ack_and_keeps_trailing_by
     # Scaled-down batch so a 1,200 B file needs one boundary ack.
     monkeypatch.setattr("services.aim_connector._BATCH_PAYLOAD_BYTES", 600)
     data = bytes(range(200)) * 6
-    trailing = _control(STNC_GET_SESSIONS, "I")
+    trailing = control_frame("I", sub_cmd=STNC_GET_SESSIONS)
     sink = BufferedSink()
     receiver = AimFileReceiver(len(data), sink)
 
@@ -197,7 +190,7 @@ def test_download_file_twice_on_one_stream_keeps_files_separate(tmp_path):
 def test_download_file_raises_when_device_rejects_the_request(tmp_path):
     with pytest.raises(RuntimeError, match="rejected"):
         _run_on_primary(
-            _control(STNC_FILE_REQUEST, "E"),
+            control_frame("E", sub_cmd=STNC_FILE_REQUEST),
             lambda client: client.download_file("missing.xrz", tmp_path),
         )
     assert not (tmp_path / "missing.xrz").exists()
@@ -217,7 +210,7 @@ def test_session_list_finishes_as_soon_as_announced_csv_length_arrives():
     # The socket stays open (no EOF): the list must end on the announced
     # length, not after an idle timeout.
     csv = b"name,size,date,hour,\na_0241.xrz,3149824,01/09/2026,14:30:00,\n"
-    server = _control(STNC_GET_SESSIONS, "I") + _control(STNC_GET_SESSIONS, "Q", len(csv)) + _block(0, csv)
+    server = control_frame("I", sub_cmd=STNC_GET_SESSIONS) + control_frame("Q", len(csv), sub_cmd=STNC_GET_SESSIONS) + _block(0, csv)
     started = time.monotonic()
     rows, _writer = _run_on_primary(
         server, lambda client: client.fetch_session_list(timeout=15), eof=False

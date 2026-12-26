@@ -13,7 +13,7 @@ import struct
 import pytest
 
 from conftest import FakeKeepalive
-from fake_aim_device import FakeAimDevice, expected_channels
+from fake_aim_device import FakeAimDevice, control_frame, expected_channels
 from services import aim_device_cache, aim_live
 from services.aim_live import AimLiveClient, Identity
 from services.aim_protocol import (
@@ -308,6 +308,50 @@ def test_stream_pays_micro_ack_itself_when_device_sends_no_q():
     assert micro_acks >= polls - 1  # the last poll's fallback may still be pending at close
 
 
+def test_stream_pays_exactly_one_micro_ack_when_one_q_is_withheld():
+    async def scenario():
+        async with FakeAimDevice(skip_q_on_poll=2) as device:
+            client = await connected_client(device)
+            setup_frames = len(device.received)
+            snaps = await take(client, 4)
+            await client.close()
+            return device, setup_frames, snaps
+
+    device, setup_frames, snaps = run(scenario())
+
+    assert len(snaps) == 4
+    # One micro-ack per poll STNC and never two, whether the reader pays it on
+    # the device's Q or the pump pays the fallback itself.
+    kinds = [
+        "stnc" if cmd == b"STNC" else f"stcp{len(payload)}"
+        for _conn, cmd, payload in device.received[setup_frames:]
+    ]
+    pairs = len(kinds) // 2
+    assert pairs >= 3
+    assert kinds[: 2 * pairs] == ["stnc", "stcp4"] * pairs
+
+
+def test_stream_keeps_polling_while_a_snapshot_is_missing():
+    """The pump must not block on a missing snapshot (RS3 doesn't either)."""
+
+    async def scenario():
+        async with FakeAimDevice(skip_live_on_poll=2) as device:
+            client = await connected_client(device)
+            snaps = await take(client, 4)
+            await client.close()
+            return device, snaps
+
+    device, snaps = run(scenario())
+
+    assert len(snaps) == 4
+    # A pump that waited for each snapshot would stall a whole SNAPSHOT_WAIT_S
+    # on the skipped cycle; the real gaps are one PUMP_PERIOD_S apart, so this
+    # bound catches that without failing on loaded-CI scheduling noise.
+    gaps = [b - a for a, b in zip(device.poll_times, device.poll_times[1:])]
+    assert len(gaps) >= 4
+    assert all(gap < aim_live.SNAPSHOT_WAIT_S / 4 for gap in gaps), gaps
+
+
 def test_stream_answers_mid_stream_date_request_without_extra_ack():
     async def scenario():
         async with FakeAimDevice(date_request_on_poll=2) as device:
@@ -474,21 +518,13 @@ class _NullWriter:
         return False
 
 
-def _control(sub_cmd: int, op: str, size: int = 0) -> bytes:
-    payload = bytearray(64)
-    payload[8:12] = struct.pack("<I", sub_cmd)
-    payload[16:20] = struct.pack("<I", size)
-    payload[24] = ord(op)
-    return encode_frame(b"STCP", bytes(payload))
-
-
 def test_session_list_block_offsets_are_not_read_as_text():
     """Each block starts with its u32 offset. 0x4241 is the bytes "AB": left in,
     they would land in the middle of whichever row crossed the block boundary."""
     first = b"name,size,date,hour,nlap,veicolo,device\r\na_0001.xrk,1000,19/10/2026,10:0"
     second = b"0:00,3,CT16,EVO5\r\na_0002.xrk,2000,19/10/2026,11:00:00,0,CT16,EVO5\r\n"
     server = (
-        _control(STNC_GET_SESSIONS, "Q", len(first) + len(second))
+        control_frame("Q", len(first) + len(second), sub_cmd=STNC_GET_SESSIONS)
         + encode_frame(b"STCP", struct.pack("<I", 0) + first)
         + encode_frame(b"STCP", struct.pack("<I", 0x4241) + second)
     )

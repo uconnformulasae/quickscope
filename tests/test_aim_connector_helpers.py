@@ -14,7 +14,7 @@ from services import aim_connector, aim_device_cache, settings_store
 from services.aim_connector import (
     _ACK,
     _HANDSHAKE,
-    _extract_session_csv,
+    extract_session_csv,
     _is_stcp_file_payload,
     _open_device_socket,
     _send_and_await_frame,
@@ -186,7 +186,7 @@ def test_extract_session_csv_finds_header_and_stops_at_next_frame():
         b"<STCP\x01\x02>"
     )
 
-    csv_text = _extract_session_csv(raw)
+    csv_text = extract_session_csv(raw)
 
     assert csv_text is not None
     assert csv_text.splitlines() == [
@@ -197,7 +197,7 @@ def test_extract_session_csv_finds_header_and_stops_at_next_frame():
 
 
 def test_extract_session_csv_returns_none_without_header():
-    assert _extract_session_csv(b"<hSTNC no csv here>") is None
+    assert extract_session_csv(b"<hSTNC no csv here>") is None
 
 
 def test_parse_session_csv_rows_maps_fields_and_skips_bad_rows():
@@ -234,7 +234,7 @@ def test_parse_session_csv_rows_maps_fields_and_skips_bad_rows():
 
 
 def test_session_names_with_two_dots_survive():
-    csv_text = aim_connector._extract_session_csv(
+    csv_text = aim_connector.extract_session_csv(
         b"name,size,date,hour,nlap,veicolo,device\r\nrun..final.xrk,10,01/09/2026,10:00:00,1,CT,EVO5\r\n"
     )
 

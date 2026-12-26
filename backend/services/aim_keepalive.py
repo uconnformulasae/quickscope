@@ -4,8 +4,8 @@ The EVO5 closes the port-2000 TCP connection ~30 s after the later of
 (TCP connect, last ``aim-ka`` UDP datagram). Race Studio never hits that
 watchdog because it sends ``aim-ka`` from UDP 36002 -> 36002 roughly every
 1.09 s for as long as it is connected (RS3-9-22-26-long, RS3_live_1min,
-RS3-5-47). Without it, QuickScope was dropped every 30.8 s and paid a full
-reconnect + handshake each time (long-working.pcapng, max_buffer_timeout.pcapng).
+RS3-5-47). Without it the device drops the TCP every 30.8 s and costs a full
+reconnect + handshake (long-working.pcapng, max_buffer_timeout.pcapng).
 """
 
 from __future__ import annotations

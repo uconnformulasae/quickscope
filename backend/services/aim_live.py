@@ -92,8 +92,6 @@ from services.aim_protocol import (
 
 logger = logging.getLogger(__name__)
 
-# 113-channel UConn EVO5 (RS3-5-47 / live_pedal use Q:703 → 707 B).
-LIVE_FRAME_SIZE_113CH = 707
 # Layout-parse bound only (a field wider/further than this is corrupt); effectively unlimited.
 LIVE_FRAME_LAYOUT_CAP = 1 << 16
 # RS3 sends its next steady-poll STNC every 150-190 ms without waiting for a
@@ -323,7 +321,6 @@ class AimLiveClient:
         # "Is a micro-ack owed for the STNC the pump most recently sent?" The
         # reader pays it the instant Q/I/E arrives; the pump pays it itself
         # as a fallback if nothing arrived within PUMP_FALLBACK_MICRO_DELAY_S.
-        self._micro_lock = asyncio.Lock()
         self._micro_owed = False
         self._snapshot_gaps_ms: deque[float] = deque(maxlen=64)
         self._last_snapshot_at: float | None = None
@@ -549,14 +546,8 @@ class AimLiveClient:
 
     async def _send_stcp(self, payload: bytes) -> None:
         assert self._writer is not None
-        if len(payload) == 68:
-            logger.debug("AiM live TX: STCP enum date follow-up (68 bytes)")
-        elif len(payload) == 8:
-            logger.debug("AiM live TX: STCP hello (8 bytes)")
-        elif len(payload) == 4:
-            logger.debug("AiM live TX: STCP micro-ack (4 bytes)")
-        else:
-            logger.debug("AiM live TX: STCP payload len=%d", len(payload))
+        # Length identifies the frame: 8 hello, 68 enum date follow-up, 4 micro-ack.
+        logger.debug("AiM live TX: STCP payload len=%d", len(payload))
         async with self._write_lock:
             self._writer.write(encode_frame(b"STCP", payload))
             await self._writer.drain()
@@ -672,21 +663,6 @@ class AimLiveClient:
             )
             raise TimeoutError(f"enumeration pass 0x{sub_cmd:08x} did not receive device blob")
 
-    def _ingest_stcp_control_frame(self, frame: Frame) -> bool:
-        """Consume a Q/I/E/4B control frame during handshake drains without
-        acking it (`_autorespond_drain(respond_stcp_control=False)`: the setup
-        STNCs and the aux enum pass). Steady-state polling uses
-        `_reader_loop`/`_pay_micro_if_owed` instead; this is handshake-only.
-        """
-        if frame.cmd != b"STCP":
-            return False
-        pl = frame.payload
-        if len(pl) == 4:
-            return True
-        if len(pl) == 64:
-            return pl[24] in (STCP_OP_Q, STCP_OP_I, STCP_OP_E)
-        return False
-
     async def _autorespond_drain(
         self,
         *,
@@ -695,7 +671,12 @@ class AimLiveClient:
         label: str,
         respond_stcp_control: bool = True,
     ) -> None:
-        """Read and auto-ack server frames until the stream goes idle."""
+        """Read server frames until the stream goes idle, acking as RS3 does.
+
+        The handshake drains pass ``respond_stcp_control=False``: the setup
+        STNCs and the aux enum pass swallow Q/I/E/4 B control frames instead of
+        acking them. Steady-state polling acks through ``_reader_loop``.
+        """
         loop = asyncio.get_running_loop()
         deadline = loop.time() + overall_timeout
         last_frame_at = loop.time()
@@ -722,22 +703,12 @@ class AimLiveClient:
             if frame.cmd != b"STCP":
                 continue
             pl = frame.payload
-            if not respond_stcp_control:
-                if self._ingest_stcp_control_frame(frame):
-                    continue
-                if is_layout_blob(pl):
-                    self._ingest_channel_layout(pl, phase=label)
-                elif len(pl) >= _ENUM_BLOB_MIN_LEN or len(pl) in (
-                    LIVE_FRAME_SIZE_113CH,
-                    324,
-                    68,
-                ):
-                    logger.debug("AiM live drain [%s]: absorbed blob len=%d", label, len(pl))
-                continue
             if len(pl) == 4:
-                await self._send_stcp(STCP_4BYTE_ACK)
+                if respond_stcp_control:
+                    await self._send_stcp(STCP_4BYTE_ACK)
             elif len(pl) == 64:
-                await self._respond_stcp64(pl, phase=label)
+                if respond_stcp_control:
+                    await self._respond_stcp64(pl, phase=label)
             elif is_layout_blob(pl):
                 self._ingest_channel_layout(pl, phase=label)
             elif len(pl) >= _ENUM_BLOB_MIN_LEN:
@@ -795,11 +766,14 @@ class AimLiveClient:
             self._last_rx_at = asyncio.get_running_loop().time()
 
     async def _pay_micro_if_owed(self) -> None:
-        """Send the micro-ack owed for the last poll STNC, if not already paid."""
-        async with self._micro_lock:
-            if not self._micro_owed:
-                return
-            self._micro_owed = False
+        """Send the micro-ack owed for the last poll STNC, if not already paid.
+
+        The flag is cleared before the first await, so the reader task and the
+        pump task can never both pay the same ack.
+        """
+        if not self._micro_owed:
+            return
+        self._micro_owed = False
         await self._send_stcp(STCP_4BYTE_ACK)
 
     async def _pump_loop(self) -> None:
@@ -815,8 +789,7 @@ class AimLiveClient:
         while True:
             cycle_start = loop.time()
             await self._send_stnc(toggle)
-            async with self._micro_lock:
-                self._micro_owed = True
+            self._micro_owed = True
             # Give the reader a chance to ack in response to the device's Q
             # (typically <10ms). Only pay it ourselves if nothing showed up.
             await asyncio.sleep(PUMP_FALLBACK_MICRO_DELAY_S)
@@ -829,8 +802,7 @@ class AimLiveClient:
         """Continuously read frames; ack Q/I/E the instant they arrive, and
         push each decoded snapshot onto `queue`. Never sends anything after a
         snapshot: an ack there makes the (1, 2) micro-ack cycles that get the
-        client dropped (working-dropped-5-55.pcapng,
-        `test_stream_impl_no_post_snapshot_micro_ack`).
+        client dropped (working-dropped-5-55.pcapng).
         """
         while True:
             frame = await self._read_one_frame()
@@ -871,8 +843,6 @@ class AimLiveClient:
         self._last_snapshot_at = now
 
     def _log_rate(self) -> None:
-        """Phase-0 measurement hook: snapshot rate + gap percentiles, so a car
-        test can be checked against the plan's targets without Wireshark."""
         gaps = sorted(self._snapshot_gaps_ms)
         if not gaps:
             return
@@ -1192,7 +1162,7 @@ class AimLiveClient:
                 if csv_len:
                     csv_received += len(pl) - 4
 
-        csv_text = aim_connector._extract_session_csv(bytes(collected))
+        csv_text = aim_connector.extract_session_csv(bytes(collected))
         if csv_text is None:
             self._emit_trace("session_list_failed", reason="no_csv")
             logger.error("AiM primary: no session CSV in response (%d bytes collected)", len(collected))
