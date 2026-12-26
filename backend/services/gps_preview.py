@@ -94,7 +94,7 @@ def _write_disk_cache(session_id: str, p: Path, preview: Optional[GPSPreview]) -
             pass
 
 
-def _haversine_aspect(min_lat: float, max_lat: float, min_lon: float, max_lon: float) -> tuple[float, float]:
+def _span_m(min_lat: float, max_lat: float, min_lon: float, max_lon: float) -> tuple[float, float]:
     """
     Return (lon_span_m, lat_span_m). Used to keep the thumbnail's aspect ratio
     correct: longitude degrees compress as latitude moves away from the equator.
@@ -144,7 +144,7 @@ def _preview_from_log(log) -> Optional[GPSPreview]:
     if lat_span < 1e-7 or lon_span < 1e-7:
         return None
 
-    lon_m, lat_m = _haversine_aspect(min_lat, max_lat, min_lon, max_lon)
+    lon_m, lat_m = _span_m(min_lat, max_lat, min_lon, max_lon)
     span_m = max(lon_m, lat_m)
     if span_m <= 0:
         return None
