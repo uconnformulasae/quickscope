@@ -15,7 +15,8 @@ export interface SidebarWidths {
   right: number;
 }
 
-/** `max` is optional: sidebars have a floor, and no fixed ceiling. */
+/** Sidebars have a floor. The only ceiling is the live one a drag measures
+ *  from the row, so `max` is absent whenever there is nothing to measure. */
 export function clampWidth(width: number, bounds: { min: number; max?: number }): number {
   const withMin = Math.max(bounds.min, Math.round(width));
   return bounds.max == null ? withMin : Math.min(bounds.max, withMin);
