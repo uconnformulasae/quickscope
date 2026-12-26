@@ -37,7 +37,7 @@ def test_requests_from_the_ui_origins_pass(api_client, origin):
 def test_allowed_hosts_env_opts_other_machines_in(api_client, monkeypatch):
     lan = {"Host": "192.168.1.50:8000", "Origin": "http://192.168.1.50:5173"}
     assert api_client.get("/api/sessions", headers=lan).status_code == 403
-    monkeypatch.setenv("QUICKSCOPE_ALLOWED_HOSTS", "testserver, 192.168.1.50")
+    monkeypatch.setenv("QUICKSCOPE_ALLOWED_HOSTS", "192.168.1.50")
     assert api_client.get("/api/sessions", headers=lan).status_code == 200
 
 

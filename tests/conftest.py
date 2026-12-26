@@ -7,15 +7,34 @@ import os
 import shutil
 import tempfile
 from pathlib import Path
+from urllib.parse import urljoin
 
 import pytest
+from fastapi.testclient import TestClient
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FIXTURES_DIR = REPO_ROOT / "tests" / "fixtures"
 
-# Starlette's TestClient addresses the app as "testserver"; the API otherwise
-# only answers requests sent to this machine (see backend/origins.py).
-os.environ.setdefault("QUICKSCOPE_ALLOWED_HOSTS", "testserver")
+# The API only answers requests addressed to this machine (see
+# backend/origins.py), so the suite's clients must address it as this machine.
+LOCAL_BASE_URL = "http://127.0.0.1:8000"
+_WS_LOCAL_BASE_URL = "ws://127.0.0.1:8000"
+
+
+class LocalTestClient(TestClient):
+    """``TestClient`` that addresses the app as this machine, WebSockets too.
+
+    ``TestClient.websocket_connect`` resolves its URL against a hardcoded
+    ``ws://testserver`` and ignores ``base_url``, which the API rejects as a
+    foreign host.
+    """
+
+    def __init__(self, app, **kwargs):
+        kwargs.setdefault("base_url", LOCAL_BASE_URL)
+        super().__init__(app, **kwargs)
+
+    def websocket_connect(self, url: str, *args, **kwargs):
+        return super().websocket_connect(urljoin(_WS_LOCAL_BASE_URL, url), *args, **kwargs)
 
 # Modules read DATA_DIR at import, before any fixture can patch it: the AiM
 # live log in particular would land in the developer's real backend/data.
@@ -370,11 +389,9 @@ def synthetic_log():
 @pytest.fixture
 def api_client():
     """TestClient on the real app, startup hooks included, like a real launch."""
-    from fastapi.testclient import TestClient
-
     from main import app
 
-    with TestClient(app) as c:
+    with LocalTestClient(app) as c:
         yield c
 
 
