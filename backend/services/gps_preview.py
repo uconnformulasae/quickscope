@@ -69,7 +69,7 @@ def _try_read_disk_cache(session_id: str, p: Path) -> tuple[bool, Optional[GPSPr
         if raw.get("mtime_ns") != mtime_ns or raw.get("size") != size:
             return False, None
         return True, raw.get("preview")
-    except (json.JSONDecodeError, OSError, TypeError):
+    except (json.JSONDecodeError, OSError, AttributeError):  # AttributeError: JSON that isn't an object
         logger.warning("Ignoring corrupt GPS preview cache %s", path)
         return False, None
 
