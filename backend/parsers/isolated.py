@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import atexit
 import multiprocessing as mp
+import os
+import signal
 import sys
 import threading
 from importlib import import_module
@@ -59,8 +61,30 @@ def _limit_child_resources() -> None:
         resource.setrlimit(resource.RLIMIT_AS, (MEMORY_LIMIT_BYTES, hard))
 
 
+def _die_with_parent() -> None:
+    """Ask the kernel to kill this child when the backend goes away (Linux).
+
+    Closing the pipe is enough while the child is idle, but a parse holding the
+    GIL cannot notice that, so a hard-killed backend would otherwise leave the
+    child running to the end of the file. Windows gets the same from Electron's
+    ``taskkill /t``; macOS has no equivalent.
+    """
+    if not sys.platform.startswith("linux"):
+        return
+    try:
+        import ctypes
+
+        pr_set_pdeathsig = 1
+        ctypes.CDLL("libc.so.6", use_errno=True).prctl(pr_set_pdeathsig, signal.SIGKILL)
+    except OSError:
+        pass
+
+
 def _child_main(conn: Connection) -> None:
     """Parse whatever the parent sends until it closes the pipe."""
+    _die_with_parent()
+    if os.getppid() == 1:
+        return  # the backend died in the moment before the line above
     _limit_child_resources()
     while True:
         try:

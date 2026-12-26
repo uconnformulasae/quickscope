@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 import time
 from pathlib import Path
 
 import pytest
 
-from conftest import fixture_xrk
+from conftest import REPO_ROOT, fixture_xrk
 from parsers import isolated, libxrk_parse, parse_xrk
 from parsers.isolated import ParseError
 from services.xrk_export import MAX_INFLATED_BYTES
@@ -128,6 +131,49 @@ def test_the_child_does_not_run_the_server(monkeypatch: pytest.MonkeyPatch):
     _target(monkeypatch, "server_modules")
 
     assert isolated.run(Path("a.xrk")) == []
+
+
+_HOLDER = """
+import threading, time
+from pathlib import Path
+from parsers import isolated
+
+if __name__ == "__main__":
+    isolated.PARSE_TARGET = "parse_stand_ins:hang"
+    threading.Thread(target=lambda: isolated.run(Path("x.xrk"), timeout_s=600), daemon=True).start()
+    while isolated._proc is None or not isolated._proc.is_alive():
+        time.sleep(0.05)
+    print(isolated._proc.pid, flush=True)
+    time.sleep(120)
+"""
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="PR_SET_PDEATHSIG is Linux-only")
+def test_a_hard_killed_backend_leaves_no_parse_child(tmp_path: Path):
+    """A parse in progress cannot see the pipe close, so the kernel has to do it."""
+    script = tmp_path / "holder.py"
+    script.write_text(_HOLDER)
+    env = {
+        **os.environ,
+        "PYTHONPATH": os.pathsep.join([str(REPO_ROOT / "backend"), str(REPO_ROOT / "tests")]),
+    }
+    holder = subprocess.Popen(
+        [sys.executable, str(script)], env=env, stdout=subprocess.PIPE, text=True,
+    )
+    try:
+        child_pid = int(holder.stdout.readline())
+        assert Path(f"/proc/{child_pid}").exists()
+
+        holder.kill()
+        holder.wait(10)
+
+        for _ in range(100):
+            if not Path(f"/proc/{child_pid}").exists():
+                break
+            time.sleep(0.1)
+        assert not Path(f"/proc/{child_pid}").exists(), "the parse child outlived the backend"
+    finally:
+        holder.kill()
 
 
 def test_shutdown_leaves_no_child_behind(monkeypatch: pytest.MonkeyPatch):
