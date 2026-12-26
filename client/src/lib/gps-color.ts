@@ -31,7 +31,6 @@ export function colorChannelOptions(
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** Past this, a track point counts as having no sample of the channel. */
 const MAX_GAP_MS = 2000;
 
 /**
