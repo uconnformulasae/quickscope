@@ -75,8 +75,6 @@ export function AimSessionPicker({ onClose, onDownloaded }: AimSessionPickerProp
   const isPullingRef = useRef(false);
 
   useEffect(() => {
-    setLoading(true);
-    setError(null);
     listAimSessions()
       .then(result => {
         if (!result.ok) {
