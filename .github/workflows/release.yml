@@ -183,6 +183,9 @@ jobs:
   release:
     needs: [prepare, build]
     runs-on: ubuntu-latest
+    # Created on first run with no protection rules, so this changes nothing
+    # until an admin adds reviewers or a branch policy to it.
+    environment: release
     permissions:
       contents: write
     steps:
