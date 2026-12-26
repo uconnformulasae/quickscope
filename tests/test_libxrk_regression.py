@@ -13,7 +13,7 @@ import pytest
 
 from parsers import parse_xrk
 from state import channel_data, extract_session_info
-from conftest import fixture_xrk
+from conftest import FIXTURES_DIR, fixture_xrk
 
 LIBXRK_STABLE_CHANNELS = (
     "RPM",
@@ -26,10 +26,13 @@ LIBXRK_STABLE_CHANNELS = (
 
 _MIN_CHANNEL_COUNT = 50
 _MIN_DURATION_MS = 60_000
-# How far either end of the GPS trail may sit outside the session. Well under
-# the 65.536 s timecode wrap the fixup removes, so a trail shifted by one wrap
-# too many or too few fails.
-_GPS_CLOCK_SLACK_MS = 5_000
+
+_COMMITTED_FIXTURE = "endurance_CT16-EV_Standardized_a_5816.xrk"
+# GPS Speed's first and last timecode in that file once the corrupted upper bits
+# are removed (parsers/libxrk_fixup). GPS starts 2.2 s before the first logged
+# sample and stops 93 ms before the log does, so rebasing to the first GPS
+# sample instead, or dropping one 65.536 s wrap too many, moves both.
+_FIXTURE_GPS_SPEED_ENDS = (-2_204, 1_630_875)
 
 
 @pytest.fixture
@@ -56,9 +59,19 @@ def test_libxrk_parses_fixture_sanity(libxrk_env: None):
     duration_ms = info["durationMs"]
     gps = channel_data("GPS Speed", log.channels["GPS Speed"])
     assert gps["timestamps"], "GPS Speed has no samples"
-    assert min(gps["timestamps"]) > -_GPS_CLOCK_SLACK_MS
-    assert abs(max(gps["timestamps"]) - duration_ms) < _GPS_CLOCK_SLACK_MS
+    assert max(gps["timestamps"]) <= duration_ms * 1.1
     assert max(gps["values"]) < 120.0
+
+
+@pytest.mark.libxrk
+def test_libxrk_puts_fixture_gps_back_on_the_session_clock(libxrk_env: None):
+    xrk = FIXTURES_DIR / _COMMITTED_FIXTURE
+    if not xrk.is_file():
+        pytest.skip(f"{_COMMITTED_FIXTURE} not in tests/fixtures")
+
+    gps = channel_data("GPS Speed", parse_xrk(xrk).channels["GPS Speed"])
+
+    assert (gps["timestamps"][0], gps["timestamps"][-1]) == _FIXTURE_GPS_SPEED_ENDS
 
 
 @pytest.mark.libxrk
