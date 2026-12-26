@@ -2,16 +2,8 @@
 @config "../../tailwind.config.ts";
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* =========================================================
-   QuickScope Design System — Dark Motorsport Telemetry Aesthetic
-   Primary: Electric Blue (#4361ee)
-   Accent: Orange (#f77f00)
-   Background: Deep Charcoal (#0d0e14)
-   ========================================================= */
-
 @layer base {
   :root {
-    /* Surfaces - Dark Charcoal motorsport palette */
     --background: 232 28% 7%;         /* #0d0e14 deep charcoal */
     --foreground: 220 15% 88%;        /* #dde1ec cool light text */
 
@@ -21,36 +13,28 @@
     --popover: 230 25% 10%;
     --popover-foreground: 220 15% 88%;
 
-    /* Primary: Electric Blue */
     --primary: 232 82% 59%;           /* #4361ee */
     --primary-text: 232 82% 68%;      /* primary as small text: 5.0:1 on card (fill stays #4361ee) */
     --primary-foreground: 0 0% 100%;
 
-    /* Secondary: subtle dark surface */
     --secondary: 230 20% 16%;         /* #1d2030 */
     --secondary-foreground: 220 15% 75%;
 
-    /* Muted */
     --muted: 230 20% 14%;             /* #191d2b */
     --muted-foreground: 220 10% 58%;  /* muted text: 5.7:1 on card, 5.1:1 on muted (HIG 4.5:1) */
 
-    /* Accent: Racing Orange */
     --accent: 28 100% 49%;            /* #f77f00 */
     --accent-foreground: 0 0% 100%;
 
-    /* Destructive */
     --destructive: 0 72% 51%;
     --destructive-foreground: 0 0% 100%;
 
-    /* Border & Input */
     --border: 230 20% 20%;            /* #242838 */
     --input: 230 20% 18%;
     --ring: 232 82% 59%;              /* electric blue ring */
 
-    /* Radius */
     --radius: 0.5rem;
 
-    /* Canvas chart colors */
     --chart-grid: rgba(255,255,255,0.05);
     --chart-text: #8b93a8;
     --chart-cursor: rgba(255,255,255,0.5);
@@ -64,7 +48,6 @@
     --chart-lap-text: #f77f00;
   }
 
-  /* Light mode override (less common) */
   .light {
     --background: 220 14% 96%;       /* #f0f1f5 light gray */
     --foreground: 230 25% 10%;       /* #131520 dark text */
@@ -95,7 +78,6 @@
     --input: 220 14% 90%;
     --ring: 232 82% 50%;
 
-    /* Canvas chart colors */
     --chart-grid: rgba(0,0,0,0.10);
     --chart-text: hsl(220,10%,35%);
     --chart-cursor: rgba(0,0,0,0.45);
@@ -141,10 +123,8 @@
     height: 100%;
   }
 
-  /* Tabular numbers for data values */
   .tabular { font-variant-numeric: tabular-nums lining-nums; }
 
-  /* Custom scrollbar */
   ::-webkit-scrollbar {
     width: 6px;
     height: 6px;
@@ -160,7 +140,6 @@
     background: hsl(var(--muted-foreground));
   }
 
-  /* Focus ring */
   :focus-visible {
     outline: 2px solid hsl(var(--ring));
     outline-offset: 2px;
@@ -204,11 +183,8 @@
   .react-grid-item.react-draggable-dragging > section { transform: none; }
 }
 
-/* =========================================================
-   Motion layer
-   Critically damped feel, no overshoot; exits ~70% of enters.
-   Never applied to live data values or chart interaction.
-   ========================================================= */
+/* Critically damped feel, no overshoot; exits ~70% of enters.
+   Never applied to live data values or chart interaction. */
 :root {
   --ease-out: cubic-bezier(.32, .72, 0, 1);
   --ease-in-out: cubic-bezier(.65, 0, .35, 1);

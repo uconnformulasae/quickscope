@@ -31,7 +31,6 @@ export function TableView({
 
   const display = useDisplaySamples();
 
-  // Build channel info for columns (units are display units)
   const columns = useMemo(() => {
     return activeChannels
       .map(ac => {
@@ -46,7 +45,6 @@ export function TableView({
       .map(c => ({ ...c, units: display.unitOf(c.name, c.rawUnits) }));
   }, [activeChannels, session, derivedChannels, display]);
 
-  // Samples for the shown columns, in display units
   const allSamplesMap = useMemo(() => {
     const merged = new Map<number, ChannelSample[]>();
     for (const c of columns) {
@@ -66,7 +64,6 @@ export function TableView({
     overscan: 20,
   });
 
-  // Ctrl+G shortcut
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'g') {
@@ -79,7 +76,6 @@ export function TableView({
     return () => document.removeEventListener('keydown', handler);
   }, []);
 
-  // Search: jump to timestamp
   const handleSearch = useCallback(() => {
     const seconds = parseFloat(searchValue);
     if (isNaN(seconds)) return;
@@ -88,10 +84,6 @@ export function TableView({
     setHighlightedRow(idx);
     virtualizer.scrollToIndex(idx, { align: 'center' });
   }, [searchValue, table, virtualizer]);
-
-  const handleSearchKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') handleSearch();
-  };
 
   if (columns.length === 0) {
     return (
@@ -110,7 +102,7 @@ export function TableView({
           type="text"
           value={searchValue}
           onChange={(e) => setSearchValue(e.target.value)}
-          onKeyDown={handleSearchKeyDown}
+          onKeyDown={(e) => { if (e.key === 'Enter') handleSearch(); }}
           placeholder="Go to time (s)..."
           className="w-36 px-2 py-1 bg-muted/30 border border-border/50 rounded text-xs text-foreground placeholder:text-muted-foreground font-mono focus:outline-none focus:ring-1 focus:ring-primary/50"
         />

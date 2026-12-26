@@ -75,8 +75,6 @@ export function AimSessionPicker({ onClose, onDownloaded }: AimSessionPickerProp
   const isPullingRef = useRef(false);
 
   useEffect(() => {
-    setLoading(true);
-    setError(null);
     listAimSessions()
       .then(result => {
         if (!result.ok) {
@@ -101,10 +99,6 @@ export function AimSessionPicker({ onClose, onDownloaded }: AimSessionPickerProp
   const selectAll = useCallback(() => {
     setSelected(new Set(sessions.filter(s => !s.already_downloaded).map(s => s.filename)));
   }, [sessions]);
-
-  const selectNone = useCallback(() => {
-    setSelected(new Set());
-  }, []);
 
   const stopPullPoll = useCallback(() => {
     if (pullPollRef.current !== null) {
@@ -310,7 +304,7 @@ export function AimSessionPicker({ onClose, onDownloaded }: AimSessionPickerProp
             {newCount > 0 && <span>{newCount} new</span>}
             <span>{selected.size} selected</span>
             <button onClick={selectAll} className="text-primary-text hover:underline">Select all</button>
-            <button onClick={selectNone} className="hover:underline">Deselect all</button>
+            <button onClick={() => setSelected(new Set())} className="hover:underline">Deselect all</button>
           </div>
           <button
             onClick={handleDownload}

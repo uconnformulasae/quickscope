@@ -257,7 +257,6 @@ export default function App() {
     setView('browser');
   }, [clearSession, persistView]);
 
-  // Lazy fetch channel data when a channel is activated
   const handleToggleChannel = useCallback(async (channelId: number, color: string) => {
     const isActive = state.activeChannels.some(c => c.channelId === channelId);
     if (isActive) {
@@ -312,20 +311,16 @@ export default function App() {
     if (!state.session) return;
     // Targets are session times; compare mode's timeline is lap-relative.
     if (state.selectedLaps.length >= 2) setSelectedLaps([]);
-    const durationMs = state.session.durationMs;
     const tSec = timestampMs / 1000;
-    const durationSec = durationMs / 1000;
     setCursorTime(tSec);
-    const currentRange = state.viewRange;
-    const isVisible = currentRange
-      ? (timestampMs >= currentRange.startMs && timestampMs <= currentRange.endMs)
-      : true;
-    if (!isVisible) {
-      const windowHalf = durationSec * 0.1;
-      let newStart = Math.max(0, tSec - windowHalf);
-      let newEnd = Math.min(durationSec, tSec + windowHalf);
-      setViewRange({ startMs: newStart * 1000, endMs: newEnd * 1000 });
-    }
+    const range = state.viewRange;
+    if (!range || (timestampMs >= range.startMs && timestampMs <= range.endMs)) return;
+    const durationSec = state.session.durationMs / 1000;
+    const windowHalf = durationSec * 0.1;
+    setViewRange({
+      startMs: Math.max(0, tSec - windowHalf) * 1000,
+      endMs: Math.min(durationSec, tSec + windowHalf) * 1000,
+    });
   }, [state.session, state.viewRange, setCursorTime, setViewRange, state.selectedLaps, setSelectedLaps]);
 
   const handlePreviewDerived = useCallback((def: Omit<DerivedChannel, 'id' | 'color'>) => {
@@ -420,13 +415,13 @@ export default function App() {
         onToggleLeft={toggleLeftSidebar}
         onToggleRight={toggleRightSidebar}
         onFileSelected={handleFileSelected}
-        onExportOpen={session ? () => setExportDialogOpen(true) : undefined}
+        onExportOpen={() => setExportDialogOpen(true)}
         onBack={handleBackToBrowser}
         theme={theme}
         onToggleTheme={toggleTheme}
         viewMode={state.viewMode}
         onViewModeChange={setViewMode}
-        onSessionInfoOpen={session ? () => setSessionInfoOpen(true) : undefined}
+        onSessionInfoOpen={() => setSessionInfoOpen(true)}
       />
 
       <div className="flex flex-1 min-h-0 overflow-hidden">

@@ -3,7 +3,7 @@ import { evaluateFormula, type ChannelMap } from '../../lib/formula-engine';
 import { BUILTIN_UNITS, CHANNEL_META, IC_ENGINE_STATS, type Snapshot } from './live-channels';
 import { convertUnit, unitCycle } from './units';
 import { overrideKey, type UnitOverrides } from './useUnitOverrides';
-import { otherChannelEntries, type ChannelRef, type StatStyle, type WidgetConfig } from './layout-schema';
+import { HAS_CHANNELS, otherChannelEntries, type ChannelRef, type StatStyle, type WidgetConfig } from './layout-schema';
 import { fmt, directionLabel, clickableProps, unitTone, CLICKABLE, Panel, BigStat, CoolStat, VehicleStat, BarRow, BoolPill, GForceCircle, type StatTone } from './widgets';
 
 // Default unit / precision for channels the layout doesn't override.
@@ -144,8 +144,7 @@ export function WidgetRenderer({
   );
   // With a snapshot in hand but nothing for any of this widget's channels,
   // the source isn't transmitting (e.g. ECU unpowered) — say so instead of a wall of dashes.
-  const valueWidget = widget.type === 'stats' || widget.type === 'bars' || widget.type === 'boolGroup' || widget.type === 'gForce';
-  const noData = valueWidget && latest !== null && widget.channels.length > 0
+  const noData = HAS_CHANNELS.has(widget.type) && latest !== null && widget.channels.length > 0
     && widget.channels.every((ref) => read(ref) === undefined);
   const rightSlot = noData ? (
     <span className="text-[10px] text-amber-600 dark:text-amber-400 shrink-0" title="The logger reports no value for any channel in this widget">

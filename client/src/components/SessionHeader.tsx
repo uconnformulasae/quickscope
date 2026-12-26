@@ -15,13 +15,13 @@ interface SessionHeaderProps {
   onToggleLeft: () => void;
   onToggleRight: () => void;
   onFileSelected: (file: File) => void;
-  onExportOpen?: () => void;
+  onExportOpen: () => void;
   onBack: () => void;
   theme: Theme;
   onToggleTheme: () => void;
   viewMode: 'chart' | 'table';
   onViewModeChange: (mode: 'chart' | 'table') => void;
-  onSessionInfoOpen?: () => void;
+  onSessionInfoOpen: () => void;
 }
 
 export function SessionHeader({
@@ -54,10 +54,6 @@ export function SessionHeader({
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
   }, [menuOpen]);
-
-  const handleLoadClick = () => {
-    fileInputRef.current?.click();
-  };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -142,9 +138,7 @@ export function SessionHeader({
           {lapCount > 0 && (
             <MetaPill icon={<Gauge className="w-3 h-3" />} value={`${lapCount} laps`} />
           )}
-          {metadata.venue && metadata.venue !== 'Unknown' && (
-            <MetaPill icon={<MapPin className="w-3 h-3" />} value={metadata.venue} />
-          )}
+          <MetaPill icon={<MapPin className="w-3 h-3" />} value={metadata.venue} />
         </div>
       )}
 
@@ -177,13 +171,13 @@ export function SessionHeader({
                 className="qs-menu qs-origin-tr absolute right-0 top-full mt-1 w-40 bg-card border border-border rounded-md shadow-xl z-[1100] py-1"
               >
               <button
-                onClick={() => { handleLoadClick(); setMenuOpen(false); }}
+                onClick={() => { fileInputRef.current?.click(); setMenuOpen(false); }}
                 className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
               >
                 <Upload className="w-3.5 h-3.5" />
                 Load File
               </button>
-              {session && onExportOpen && (
+              {session && (
                 <button
                   onClick={() => { onExportOpen(); setMenuOpen(false); }}
                   className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
@@ -192,7 +186,7 @@ export function SessionHeader({
                   Export CSV
                 </button>
               )}
-              {session && onSessionInfoOpen && (
+              {session && (
                 <button
                   onClick={() => { onSessionInfoOpen(); setMenuOpen(false); }}
                   className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"

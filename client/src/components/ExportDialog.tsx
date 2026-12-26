@@ -68,19 +68,19 @@ export function ExportDialog({
   exportBaseName,
   onClose,
 }: ExportDialogProps) {
+  const allChannels = useMemo(
+    () => channelsForExport(session, browserChannels),
+    [session, browserChannels],
+  );
+
   const [search, setSearch] = useState('');
-  const [selectedIds, setSelectedIds] = useState<Set<number>>(() =>
-    initialSelection(channelsForExport(session, browserChannels), preselectedChannelIds),
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(
+    () => initialSelection(allChannels, preselectedChannelIds),
   );
   const display = useDisplaySamples();
   const [useDisplayUnits, setUseDisplayUnits] = useState(true);
   const [isExporting, setIsExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
-
-  const allChannels = useMemo(
-    () => channelsForExport(session, browserChannels),
-    [session, browserChannels],
-  );
 
   const filteredChannels = useMemo(() => {
     if (!search) return allChannels;

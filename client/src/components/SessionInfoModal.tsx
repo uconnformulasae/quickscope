@@ -11,14 +11,13 @@ const SOURCE_LABELS: Record<LocalSession['source'], string> = {
 
 interface SessionInfoModalProps {
   sessionId: string;
+  /** Only the fields this dialog shows; a full XRKSession metadata fits. */
   metadata: {
     driver: string;
     vehicle: string;
     venue: string;
     date: string;
-    time: string;
     championship: string;
-    sessionType: string;
   };
   durationMs: number;
   lapCount: number;

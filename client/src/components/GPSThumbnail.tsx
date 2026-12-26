@@ -107,7 +107,6 @@ export function GPSThumbnail({ sessionId, size }: { sessionId: string; size: num
   }, [sessionId, visible]);
 
   if (preview === undefined) {
-    // Placeholder until visible + fetch completes
     return (
       <div
         ref={rootRef}

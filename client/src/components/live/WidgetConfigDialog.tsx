@@ -4,6 +4,7 @@ import { ChannelDatalist, ChannelPicker, type ChannelSources } from './ChannelPi
 import { WidgetFormulaField } from './WidgetFormulaField';
 import { compatibleUnits } from './units';
 import {
+  HAS_CHANNELS,
   WIDGET_TYPES,
   type ChannelRef,
   type StatStyle,
@@ -17,7 +18,6 @@ import { Modal } from '../Modal';
 const INPUT = 'w-full px-2 py-1 bg-background border border-border rounded text-xs text-foreground placeholder-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-primary';
 const LABEL = 'block text-[10px] uppercase tracking-wide text-muted-foreground mb-1';
 
-const HAS_CHANNELS = new Set<WidgetType>(['stats', 'bars', 'boolGroup', 'gForce']);
 const HAS_COLUMNS = new Set<WidgetType>(['stats', 'boolGroup', 'otherChannels']);
 
 function parseNum(text: string): number | undefined {

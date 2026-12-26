@@ -62,7 +62,7 @@ describe('SessionInfoModal', () => {
   const props = {
     sessionId: 's1',
     metadata: {
-      driver: 'Driver A', vehicle: 'CT16', venue: 'Unknown', date: '19/10/2026', time: '', championship: '', sessionType: '',
+      driver: 'Driver A', vehicle: 'CT16', venue: 'Unknown', date: '19/10/2026', championship: '',
     },
     durationMs: 65_500,
     lapCount: 0,
