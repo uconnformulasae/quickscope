@@ -8,5 +8,7 @@ describe('sidebar width bounds', () => {
     expect(clampWidth(50, RIGHT_SIDEBAR)).toBe(RIGHT_SIDEBAR.min);
     expect(clampWidth(2000, LEFT_SIDEBAR)).toBe(2000);
     expect(clampWidth(2000, RIGHT_SIDEBAR)).toBe(2000);
+    expect(LEFT_SIDEBAR).not.toHaveProperty('max');
+    expect(RIGHT_SIDEBAR).not.toHaveProperty('max');
   });
 });
