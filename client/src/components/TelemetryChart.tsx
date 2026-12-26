@@ -67,8 +67,8 @@ export function TelemetryChart({
   // change on every mouse move while a cursor is dragged.
   const deltaStore = useMemo(() => createValueStore<DeltaCursors | null>(null), []);
   const [imageExportSpec, setImageExportSpec] = useState<ChartExportSpec | null>(null);
-  // Unit menu opened from a strip label / overlay axis: channels + position (canvas px).
-  const [unitMenu, setUnitMenu] = useState<{ channelIds: number[]; x: number; y: number } | null>(null);
+  // Unit menu opened from a strip label: the channel and where to put it (canvas px).
+  const [unitMenu, setUnitMenu] = useState<{ channelId: number; x: number; y: number } | null>(null);
 
   const cursorEmitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const xRangeRef = useRef<[number, number] | null>(null); // seconds
@@ -445,12 +445,12 @@ export function TelemetryChart({
 
   /** Channel whose label column is under (x, y), if its units can be changed.
    *  Separate mode only: in overlay mode channels share axes, so no menu. */
-  const labelChannelsAt = useCallback((mouseX: number, mouseY: number): number[] | null => {
+  const labelChannelAt = useCallback((mouseX: number, mouseY: number): number | null => {
     if (chartMode === 'overlay' || mouseX >= leftMargin) return null;
     const strip = computeStripLayouts(canvasSizeRef.current.h)
       .find(st => mouseY >= st.top && mouseY < st.top + st.height);
     if (!strip || convertibleUnits(channelDataMap.get(strip.channelId)?.def.units ?? '').length === 0) return null;
-    return [strip.channelId];
+    return strip.channelId;
   }, [chartMode, leftMargin, computeStripLayouts, channelDataMap]);
 
   /** Move a dragged delta cursor to canvas x. */
@@ -512,9 +512,9 @@ export function TelemetryChart({
     const rect = canvasRef.current!.getBoundingClientRect();
     const mouseX = e.clientX - rect.left;
     const mouseY = e.clientY - rect.top;
-    const labelHit = labelChannelsAt(mouseX, mouseY);
-    if (labelHit) {
-      setUnitMenu({ channelIds: labelHit, x: mouseX, y: mouseY });
+    const labelHit = labelChannelAt(mouseX, mouseY);
+    if (labelHit !== null) {
+      setUnitMenu({ channelId: labelHit, x: mouseX, y: mouseY });
       return;
     }
     const hit = cursorAtX(mouseX);
@@ -526,7 +526,7 @@ export function TelemetryChart({
     isDraggingRef.current = true;
     setCursorStyle('grabbing');
     dragStartRef.current = { mouseX, xRange: [...getEffectiveXRange()] as [number, number] };
-  }, [getEffectiveXRange, cursorAtX, labelChannelsAt]);
+  }, [getEffectiveXRange, cursorAtX, labelChannelAt]);
 
   const handleMouseMove = useCallback((e: React.MouseEvent) => {
     const canvas = canvasRef.current;
@@ -545,7 +545,7 @@ export function TelemetryChart({
       const timeDelta = -(dx / plotW) * span;
       commitXRange(clampWindow(origRange[0] + timeDelta, origRange[1] + timeDelta, sessionDuration));
     } else {
-      const overLabel = labelChannelsAt(mouseX, e.clientY - rect.top) !== null;
+      const overLabel = labelChannelAt(mouseX, e.clientY - rect.top) !== null;
       setCursorStyle(overLabel ? 'pointer' : deltaModeRef.current && cursorAtX(mouseX) ? 'ew-resize' : 'crosshair');
       // Update hover cursor (always, regardless of delta mode)
       const xRange = getEffectiveXRange();
@@ -558,7 +558,7 @@ export function TelemetryChart({
       }
       requestDraw();
     }
-  }, [sessionDuration, getEffectiveXRange, xToTime, commitXRange, leftMargin, rightMargin, scheduleCursorEmit, moveDraggedCursor, cursorAtX, labelChannelsAt]);
+  }, [sessionDuration, getEffectiveXRange, xToTime, commitXRange, leftMargin, rightMargin, scheduleCursorEmit, moveDraggedCursor, cursorAtX, labelChannelAt]);
 
   /** Place a cursor where the user clicked or tapped. In delta mode the first
    *  goes to A and later ones move B (shift moves A); otherwise it is the cursor. */
@@ -882,27 +882,20 @@ export function TelemetryChart({
       )}
 
       {unitMenu && (() => {
-        const chans = unitMenu.channelIds.flatMap(id => {
-          const chan = resolveChannel(id, session, derivedChannels);
-          return chan ? [{ shortName: chan.shortName, rawUnit: chan.units }] : [];
-        });
-        if (chans.length === 0) return null;
-        const first = chans[0];
-        const defaultUnit = resolveDisplayUnit(first.shortName, first.rawUnit, { unitSystem: prefs.unitSystem, unitOverrides: {} });
+        const chan = resolveChannel(unitMenu.channelId, session, derivedChannels);
+        if (!chan) return null;
+        const defaultUnit = resolveDisplayUnit(chan.shortName, chan.units, { unitSystem: prefs.unitSystem, unitOverrides: {} });
         return (
           <ChartUnitMenu
-            channels={chans}
-            options={overrideUnitOptions(first.rawUnit, defaultUnit)}
-            current={resolveDisplayUnit(first.shortName, first.rawUnit, prefs)}
+            name={chan.shortName}
+            options={overrideUnitOptions(chan.units, defaultUnit)}
+            current={resolveDisplayUnit(chan.shortName, chan.units, prefs)}
             defaultUnit={defaultUnit}
             x={Math.min(unitMenu.x + 4, Math.max(0, canvasSizeRef.current.w - 180))}
             y={unitMenu.y + 4 + (toolbarRef.current?.offsetHeight ?? 0) - (containerRef.current?.scrollTop ?? 0)}
             onPick={unit => {
               const next = { ...prefs.unitOverrides };
-              for (const c of chans) {
-                if (unit === null || !convertibleUnits(c.rawUnit).includes(unit)) delete next[c.shortName];
-                else next[c.shortName] = unit;
-              }
+              if (unit) next[chan.shortName] = unit; else delete next[chan.shortName];
               updatePrefs({ unitOverrides: next });
               setUnitMenu(null);
             }}
