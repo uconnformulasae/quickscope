@@ -59,7 +59,7 @@ interface FetchedColorChannel {
   sessionKey: object;
   name: string;
   samples?: ChannelSample[];
-  error?: string;
+  error?: true;
 }
 
 const NO_LAPS: LapMarker[] = [];
@@ -132,7 +132,7 @@ export function GPSMapView({
       for (let i = 0; i < lat.length; i++) {
         if (lat[i] !== 0 && lon[i] !== 0 && Math.abs(lat[i]) < 90 && Math.abs(lon[i]) < 180) {
           coords.push([lat[i], lon[i]]);
-          speeds.push(speed ? speed[i] ?? 0 : NaN);
+          speeds.push(speed?.[i] ?? 0);
           filteredTimes.push(timestamps[i] ?? 0);
         }
       }
@@ -220,7 +220,7 @@ export function GPSMapView({
       })
       .catch(err => {
         console.error(`Failed to load ${colorChannelName} for the GPS trail:`, err);
-        if (!cancelled) setFetchedColor({ sessionKey, name: colorChannelName, error: err.message || 'Failed to load' });
+        if (!cancelled) setFetchedColor({ sessionKey, name: colorChannelName, error: true });
       });
     return () => { cancelled = true; };
   }, [sessionKey, colorChannelName, needsColorFetch]);
