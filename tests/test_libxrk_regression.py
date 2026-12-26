@@ -26,6 +26,10 @@ LIBXRK_STABLE_CHANNELS = (
 
 _MIN_CHANNEL_COUNT = 50
 _MIN_DURATION_MS = 60_000
+# How far either end of the GPS trail may sit outside the session. Well under
+# the 65.536 s timecode wrap the fixup removes, so a trail shifted by one wrap
+# too many or too few fails.
+_GPS_CLOCK_SLACK_MS = 5_000
 
 
 @pytest.fixture
@@ -52,7 +56,8 @@ def test_libxrk_parses_fixture_sanity(libxrk_env: None):
     duration_ms = info["durationMs"]
     gps = channel_data("GPS Speed", log.channels["GPS Speed"])
     assert gps["timestamps"], "GPS Speed has no samples"
-    assert max(gps["timestamps"]) <= duration_ms * 1.1
+    assert min(gps["timestamps"]) > -_GPS_CLOCK_SLACK_MS
+    assert abs(max(gps["timestamps"]) - duration_ms) < _GPS_CLOCK_SLACK_MS
     assert max(gps["values"]) < 120.0
 
 
