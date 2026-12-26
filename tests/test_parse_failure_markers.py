@@ -68,14 +68,17 @@ def test_a_pulled_file_is_marked_failed_before_parsing_it(monkeypatch: pytest.Mo
     assert session_store.get_session(entry["id"])["index_status"] == "failed"
 
 
-def test_startup_sweeps_unfinished_upload_files():
-    session_store.SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
+def test_a_launch_sweeps_unfinished_upload_files():
+    from fastapi.testclient import TestClient
+
+    from main import app
+
     leftover = session_store.SESSIONS_DIR / ".upload-deadbeef-run1.xrk"
     leftover.write_bytes(b"half an upload")
-    real = session_store.session_file_path("run1.xrk")
-    real.write_bytes(b"a session")
+    real = _session_file()
 
-    assert session_store.sweep_upload_temp_files() == 1
+    with TestClient(app):
+        pass
 
     assert not leftover.exists()
     assert real.exists()
