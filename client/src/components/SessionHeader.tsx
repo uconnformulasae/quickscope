@@ -55,10 +55,6 @@ export function SessionHeader({
     return () => document.removeEventListener('mousedown', handler);
   }, [menuOpen]);
 
-  const handleLoadClick = () => {
-    fileInputRef.current?.click();
-  };
-
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
@@ -177,7 +173,7 @@ export function SessionHeader({
                 className="qs-menu qs-origin-tr absolute right-0 top-full mt-1 w-40 bg-card border border-border rounded-md shadow-xl z-[1100] py-1"
               >
               <button
-                onClick={() => { handleLoadClick(); setMenuOpen(false); }}
+                onClick={() => { fileInputRef.current?.click(); setMenuOpen(false); }}
                 className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
               >
                 <Upload className="w-3.5 h-3.5" />

@@ -89,10 +89,6 @@ export function TableView({
     virtualizer.scrollToIndex(idx, { align: 'center' });
   }, [searchValue, table, virtualizer]);
 
-  const handleSearchKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') handleSearch();
-  };
-
   if (columns.length === 0) {
     return (
       <div className="flex-1 flex items-center justify-center">
@@ -110,7 +106,7 @@ export function TableView({
           type="text"
           value={searchValue}
           onChange={(e) => setSearchValue(e.target.value)}
-          onKeyDown={handleSearchKeyDown}
+          onKeyDown={(e) => { if (e.key === 'Enter') handleSearch(); }}
           placeholder="Go to time (s)..."
           className="w-36 px-2 py-1 bg-muted/30 border border-border/50 rounded text-xs text-foreground placeholder:text-muted-foreground font-mono focus:outline-none focus:ring-1 focus:ring-primary/50"
         />
