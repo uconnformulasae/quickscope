@@ -52,7 +52,7 @@ def test_gps_that_stops_before_the_log_ends_stays_inside_the_session():
     assert normalized.channels["GPS Speed"]["timecodes"].to_pylist() == true_tc
 
 
-def test_epoch_rebase_uses_one_offset_for_all_gps_channels():
+def test_one_offset_is_shared_by_every_gps_channel():
     """With no logged channels to anchor to, GPS starts at zero, and every GPS
     channel shares the offset rather than taking whichever one dict order
     visited first."""
