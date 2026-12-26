@@ -5,6 +5,7 @@ Reads host/port from env vars (QUICKSCOPE_HOST, QUICKSCOPE_PORT) so the
 Electron wrapper can coordinate. Defaults match the dev setup.
 """
 
+import ipaddress
 import os
 import signal
 import sys
@@ -64,9 +65,27 @@ def _exit_when_parent_goes_away() -> None:
     threading.Thread(target=target, name="parent-watch", daemon=True).start()
 
 
+def serves_the_network(host: str) -> bool:
+    """True when binding ``host`` puts the API on more than this machine."""
+    try:
+        return not ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host.strip().lower() != "localhost"
+
+
 def main() -> int:
     host = os.environ.get("QUICKSCOPE_HOST", "127.0.0.1")
     port = int(os.environ.get("QUICKSCOPE_PORT", "8000"))
+
+    # Anyone who can reach the API can delete sessions and run derived scripts,
+    # so a bind the network can reach has to be authenticated (see auth.py).
+    if serves_the_network(host) and not os.environ.get("QUICKSCOPE_API_TOKEN"):
+        print(
+            f"Refusing to serve {host} without authentication: set QUICKSCOPE_API_TOKEN "
+            "to a secret of your own, or bind 127.0.0.1 to keep QuickScope local.",
+            file=sys.stderr,
+        )
+        return 1
 
     # Opt-in: a plain terminal launch has no parent holding stdin open.
     if os.environ.get("QUICKSCOPE_EXIT_WITH_PARENT") == "1":

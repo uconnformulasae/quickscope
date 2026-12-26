@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from auth import TOKEN_HEADER, TokenMiddleware, health_proof
 from origins import ALLOWED_ORIGINS, LocalOnlyMiddleware
 from routes import sessions, analysis, settings, live, live_layouts
 from services import session_store
@@ -37,12 +38,16 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="QuickScope Backend", lifespan=lifespan)
 
+# Innermost: CORS answers a preflight before the token is checked, and a 401
+# still goes out with the headers that let the browser read it (see auth.py).
+app.add_middleware(TokenMiddleware)
+
 # Only the local UI may call the API from a browser (see origins.py).
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
     allow_methods=["*"],
-    allow_headers=["*"],
+    allow_headers=["*", TOKEN_HEADER],
 )
 
 # Added last so it runs first: a foreign Host or Origin never reaches a route.
@@ -50,10 +55,16 @@ app.add_middleware(LocalOnlyMiddleware)
 
 
 @app.get("/api/health")
-def health() -> dict:
+def health(nonce: str | None = None) -> dict:
     """Identifies this server. The desktop shell waits for exactly this answer,
-    so some other program on the port can't be mistaken for the backend."""
-    return {"app": "quickscope"}
+    so some other program on the port can't be mistaken for the backend.
+
+    Answering 200 is easy to fake, so the shell also sends a one-off ``nonce``
+    and checks the returned proof, which needs this launch's token."""
+    if nonce is None:
+        return {"app": "quickscope"}
+    proof = health_proof(nonce)
+    return {"app": "quickscope"} | ({"proof": proof} if proof else {})
 
 
 app.include_router(sessions.router)

@@ -59,7 +59,13 @@ def test_a_site_s_originless_get_is_rejected(api_client):
 
 
 def test_allowed_hosts_env_opts_other_machines_in(api_client, monkeypatch):
-    lan = {"Host": "192.168.1.50:8000", "Origin": "http://192.168.1.50:5173"}
+    # Opting in also makes a token mandatory; see tests/test_api_token.py.
+    monkeypatch.setenv("QUICKSCOPE_API_TOKEN", "s3cret")
+    lan = {
+        "Host": "192.168.1.50:8000",
+        "Origin": "http://192.168.1.50:5173",
+        "X-QuickScope-Token": "s3cret",
+    }
     assert api_client.get("/api/sessions", headers=lan).status_code == 403
     monkeypatch.setenv("QUICKSCOPE_ALLOWED_HOSTS", "192.168.1.50")
     assert api_client.get("/api/sessions", headers=lan).status_code == 200
