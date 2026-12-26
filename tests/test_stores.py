@@ -126,6 +126,18 @@ def test_resolve_session_path_prefers_stored_path_then_canonical(tmp_path):
     assert session_store.resolve_session_path({}) is None
 
 
+def test_repair_session_path_rewrites_a_stale_index_entry():
+    """A Windows ``local_path`` in an index opened under Docker/Linux must not stick."""
+    xrk = session_store.session_file_path("lap2.xrk")
+    xrk.write_bytes(b"x")
+    entry = session_store.add_session(
+        "lap2.xrk", source="manual_upload", local_path=r"C:\stale\path\lap2.xrk"
+    )
+
+    assert session_store.repair_session_path(entry["id"], entry) == xrk
+    assert session_store.get_session(entry["id"])["local_path"] == str(xrk)
+
+
 def _legacy(index, **overrides):
     entry = {"id": "x", "filename": "x.xrk", "local_path": None, "source": "manual_upload",
              "aim_session_id": "x", "created_at": "t", "updated_at": "t", **overrides}
