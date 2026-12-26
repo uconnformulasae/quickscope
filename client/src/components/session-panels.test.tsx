@@ -12,6 +12,7 @@ import { CHANNEL_PALETTE } from '../lib/channelColors';
 let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
+  localStorage.clear();
   fetchMock = vi.fn();
   vi.stubGlobal('fetch', fetchMock);
 });
@@ -104,7 +105,9 @@ describe('ExportDialog', () => {
 describe('ChannelSidebar', () => {
   const derived: DerivedChannel = { id: 10000, name: 'Power', units: 'kW', mode: 'formula', expression: 'a', color: '#0f0' };
 
-  function renderSidebar(overrides: Partial<Parameters<typeof ChannelSidebar>[0]> = {}) {
+  type SidebarProps = Parameters<typeof ChannelSidebar>[0];
+
+  function renderSidebar(overrides: Partial<SidebarProps> = {}) {
     const handlers = {
       onToggleChannel: vi.fn(),
       onRemoveDerived: vi.fn(),
@@ -114,20 +117,24 @@ describe('ChannelSidebar', () => {
       onShowOnlyWithDataChange: vi.fn(),
       onChartModeChange: vi.fn(),
     };
-    const utils = render(
-      <ChannelSidebar
-        session={session()}
-        activeChannels={[]}
-        derivedChannels={[derived]}
-        derivedSamplesMap={new Map([[10000, makeSamples([1, 2, 3])]])}
-        search=""
-        showOnlyWithData={false}
-        chartMode="separate"
-        {...handlers}
-        {...overrides}
-      />,
-    );
-    return { ...utils, handlers };
+    const props = (extra: Partial<SidebarProps>): SidebarProps => ({
+      session: session(),
+      activeChannels: [],
+      derivedChannels: [derived],
+      derivedSamplesMap: new Map([[10000, makeSamples([1, 2, 3])]]),
+      search: '',
+      showOnlyWithData: false,
+      chartMode: 'separate',
+      ...handlers,
+      ...overrides,
+      ...extra,
+    });
+    const utils = render(<ChannelSidebar {...props({})} />, { wrapper: PreferencesProvider });
+    return {
+      ...utils,
+      handlers,
+      rerenderWith: (extra: Partial<SidebarProps>) => utils.rerender(<ChannelSidebar {...props(extra)} />),
+    };
   }
 
   describe('reset button', () => {
@@ -224,32 +231,14 @@ describe('ChannelSidebar', () => {
   });
 
   it('does not toggle the channel when changing its unit in the list', () => {
-    localStorage.clear();
-    const onToggleChannel = vi.fn();
-    render(
-      <PreferencesProvider>
-        <ChannelSidebar
-          session={makeSession({ channels: new Map([[1, makeChannel(1, 'RBrakePressure', { units: 'bar' })]]) })}
-          activeChannels={[]}
-          derivedChannels={[]}
-          derivedSamplesMap={new Map()}
-          onToggleChannel={onToggleChannel}
-          onRemoveDerived={vi.fn()}
-          onEditDerived={vi.fn()}
-          onCreateDerived={vi.fn()}
-          onSearchChange={vi.fn()}
-          onShowOnlyWithDataChange={vi.fn()}
-          onChartModeChange={vi.fn()}
-          search=""
-          showOnlyWithData={false}
-          chartMode="separate"
-        />
-      </PreferencesProvider>,
-    );
+    const { handlers } = renderSidebar({
+      session: makeSession({ channels: new Map([[1, makeChannel(1, 'RBrakePressure', { units: 'bar' })]]) }),
+    });
+
     const select = within(screen.getByTestId('channel-row-1')).getByLabelText('RBrakePressure unit');
     fireEvent.click(select);
     fireEvent.change(select, { target: { value: 'psi' } });
-    expect(onToggleChannel).not.toHaveBeenCalled();
+    expect(handlers.onToggleChannel).not.toHaveBeenCalled();
     expect(JSON.parse(localStorage.getItem('quickscope-preferences')!).unitOverrides).toEqual({ RBrakePressure: 'psi' });
   });
 
@@ -309,23 +298,18 @@ describe('ChannelSidebar', () => {
   });
 
   it('lets a channel colour be customised per theme from its swatch, and reset', () => {
-    localStorage.clear();
-    const props = {
-      session: session(), activeChannels: [{ channelId: 1, color: '#f77f00' }], derivedChannels: [], derivedSamplesMap: new Map(),
-      search: '', showOnlyWithData: false, chartMode: 'separate' as const,
-      onToggleChannel: vi.fn(), onRemoveDerived: vi.fn(), onEditDerived: vi.fn(), onCreateDerived: vi.fn(),
-      onSearchChange: vi.fn(), onShowOnlyWithDataChange: vi.fn(), onChartModeChange: vi.fn(),
-    };
-    const { rerender } = render(<PreferencesProvider><ChannelSidebar {...props} theme="dark" /></PreferencesProvider>);
+    const { rerenderWith, handlers } = renderSidebar({
+      activeChannels: [{ channelId: 1, color: '#f77f00' }], derivedChannels: [], theme: 'dark',
+    });
     fireEvent.click(screen.getByRole('button', { name: 'RPM colour' }));
-    expect(props.onToggleChannel).not.toHaveBeenCalled(); // swatch doesn't toggle the channel
+    expect(handlers.onToggleChannel).not.toHaveBeenCalled(); // swatch doesn't toggle the channel
     const picker = screen.getByRole('dialog', { name: 'RPM colour' });
     fireEvent.click(within(picker).getByRole('button', { name: CHANNEL_PALETTE.dark[3] }));
     const stored = () => JSON.parse(localStorage.getItem('quickscope-preferences')!).channelColors;
     expect(stored()).toEqual({ dark: { RPM: CHANNEL_PALETTE.dark[3] }, light: {} });
 
     // Light theme keeps its own colours
-    rerender(<PreferencesProvider><ChannelSidebar {...props} theme="light" /></PreferencesProvider>);
+    rerenderWith({ theme: 'light' });
     fireEvent.click(screen.getByRole('button', { name: 'RPM colour' }));
     fireEvent.click(within(screen.getByRole('dialog', { name: 'RPM colour' })).getByRole('button', { name: 'Reset to default' }));
     expect(stored()).toEqual({ dark: { RPM: CHANNEL_PALETTE.dark[3] }, light: {} });
