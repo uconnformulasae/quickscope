@@ -375,10 +375,7 @@ function ChannelRow({ chan, color, isActive, onToggle, onColor }: ChannelRowProp
             <span className={`text-xs font-medium truncate ${isActive ? 'text-foreground' : 'text-muted-foreground'}`}>
               {chan.shortName}
             </span>
-            <ChannelUnitSelect
-              shortName={chan.shortName}
-              rawUnit={chan.units}
-            />
+            <ChannelUnitSelect shortName={chan.shortName} rawUnit={chan.units} />
           </div>
           {chan.longName && chan.longName !== chan.shortName && (
             <p className="text-xs text-muted-foreground truncate leading-tight">{chan.longName}</p>
@@ -438,10 +435,7 @@ function DerivedChannelRow({ dc, color, isActive, sampleCount, onToggle, onColor
             <span className={`text-xs font-medium truncate ${isActive ? 'text-foreground' : 'text-muted-foreground'}`}>
               {dc.name}
             </span>
-            <ChannelUnitSelect
-              shortName={dc.name}
-              rawUnit={dc.units}
-            />
+            <ChannelUnitSelect shortName={dc.name} rawUnit={dc.units} />
           </div>
           <p className="text-xs text-muted-foreground leading-tight">
             {sampleCount > 0 ? formatSampleCount(sampleCount) : 'No data'}
