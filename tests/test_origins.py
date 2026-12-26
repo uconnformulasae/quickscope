@@ -29,9 +29,33 @@ def test_cross_site_upload_is_rejected_before_it_touches_disk(api_client, origin
     assert list((isolated_data_dir / "sessions").iterdir()) == []
 
 
-@pytest.mark.parametrize("origin", ["app://quickscope", "http://localhost:5173", "http://127.0.0.1:8000"])
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "app://quickscope",
+        "http://localhost:5173",  # npm run dev, and the Docker frontend
+        "http://127.0.0.1:5173",
+        "http://localhost:4173",  # vite preview
+        "http://127.0.0.1:8000",  # the backend's own docs page
+    ],
+)
 def test_requests_from_the_ui_origins_pass(api_client, origin):
     assert api_client.get("/api/sessions", headers={"Origin": origin}).status_code == 200
+
+
+@pytest.mark.parametrize("origin", ["http://localhost:8888", "http://127.0.0.1:3000"])
+def test_another_local_server_s_page_is_not_a_ui_origin(api_client, origin):
+    """A notebook or another dev server on this machine serves pages too, and
+    they must not inherit the local UI's access to the API."""
+    assert api_client.get("/api/sessions", headers={"Origin": origin}).status_code == 403
+
+
+def test_a_site_s_originless_get_is_rejected(api_client):
+    """A no-Origin GET (an <img>, a link, a no-cors fetch) has no Origin for the
+    guard to match, but the browser still labels it cross-site."""
+    assert api_client.get("/api/sessions", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
+    assert api_client.get("/api/sessions", headers={"Sec-Fetch-Site": "same-origin"}).status_code == 200
+    assert api_client.get("/api/sessions").status_code == 200  # curl, scripts, tests
 
 
 def test_allowed_hosts_env_opts_other_machines_in(api_client, monkeypatch):
@@ -63,6 +87,7 @@ def test_cors_trusts_the_local_ui_but_not_null_or_other_sites(api_client):
     assert not allowed("null")
     assert not allowed("https://evil.example")
     assert not allowed("app://evil")
+    assert not allowed("http://localhost:8888")
 
 
 def test_cors_preflight_answers_only_the_local_ui(api_client):

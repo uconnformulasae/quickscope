@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from origins import ALLOWED_ORIGINS, ALLOWED_ORIGIN_REGEX, LocalOnlyMiddleware
+from origins import ALLOWED_ORIGINS, LocalOnlyMiddleware
 from routes import sessions, analysis, settings, live, live_layouts
 from services import session_store
 from services.aim_live_logging import setup_aim_live_file_logging
@@ -41,7 +41,6 @@ app = FastAPI(title="QuickScope Backend", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
-    allow_origin_regex=ALLOWED_ORIGIN_REGEX,
     allow_methods=["*"],
     allow_headers=["*"],
 )
