@@ -23,15 +23,6 @@ describe('colorChannelOptions', () => {
     expect(names).toEqual(['Brake Bias', 'Brake Pressure', 'RPM']);
   });
 
-  it('counts loaded samples when the backend sample count is unknown', () => {
-    const session = makeSession({
-      channels: new Map([[1, makeChannel(1, 'Throttle', { fileSampleCount: undefined })]]),
-      samples: new Map([[1, makeSamples([0, 50])]]),
-    });
-
-    expect(colorChannelOptions(session, [], new Map()).map(o => o.name)).toEqual(['Throttle']);
-  });
-
   it('skips a derived channel that shadows a session channel name', () => {
     const session = makeSession({ channels: new Map([[1, makeChannel(1, 'Brake')]]) });
     const options = colorChannelOptions(session, [derived(10001, 'Brake')], new Map([[10001, makeSamples([1])]]));

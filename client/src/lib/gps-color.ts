@@ -22,8 +22,7 @@ export function colorChannelOptions(
 ): ColorChannelOption[] {
   const out: ColorChannelOption[] = [];
   for (const c of session.channels.values()) {
-    const count = c.fileSampleCount ?? (session.samples.get(c.index)?.length ?? 0);
-    if (count > 0) out.push({ id: c.index, name: c.shortName, units: c.units, isDerived: false });
+    if (c.fileSampleCount > 0) out.push({ id: c.index, name: c.shortName, units: c.units, isDerived: false });
   }
   const sessionNames = new Set(out.map(o => o.name));
   for (const d of derivedChannels) {
