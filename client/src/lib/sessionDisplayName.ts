@@ -1,7 +1,6 @@
 import type { LocalSession } from './api';
 
-/** The log files the app reads. `ACCEPT` spells both cases because a file
- *  picker matches `accept` extensions literally. */
+/** The log files the app reads, as a predicate and an `<input accept>` list. */
 const LOG_FILE_RE = /\.(xrk|xrz)$/i;
 export const LOG_FILE_ACCEPT = '.xrk,.xrz,.XRK,.XRZ';
 export const isLogFileName = (name: string) => LOG_FILE_RE.test(name);

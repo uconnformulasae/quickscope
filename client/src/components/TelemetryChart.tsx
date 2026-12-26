@@ -392,7 +392,7 @@ export function TelemetryChart({
     resize();
 
     return () => ro.disconnect();
-  }, [requiredCanvasHeight, numVisible]); // re-run when the canvas appears (0→N channels)
+  }, [requiredCanvasHeight, numVisible]); // re-run when the canvas appears or its required height changes
 
   const getEffectiveXRange = useCallback((): [number, number] => {
     return xRangeRef.current || [0, sessionDuration];
@@ -746,6 +746,9 @@ export function TelemetryChart({
     setImageExportSpec(spec);
   }, [fileName, session, activeChannels, channelDataMap, getEffectiveXRange, sessionDuration, chartMode, compareLaps]);
 
+  // Modal re-registers its Escape listener whenever onClose changes identity.
+  const closeImageExport = useCallback(() => setImageExportSpec(null), []);
+
   if (activeChannels.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center h-full gap-3 text-muted-foreground">
@@ -880,7 +883,7 @@ export function TelemetryChart({
 
       <Presence show={!!imageExportSpec}>
         {imageExportSpec && (
-        <ImageExportDialog spec={imageExportSpec} onClose={() => setImageExportSpec(null)} />
+        <ImageExportDialog spec={imageExportSpec} onClose={closeImageExport} />
         )}
       </Presence>
     </div>
