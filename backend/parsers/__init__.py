@@ -15,8 +15,9 @@ from pathlib import Path
 
 from libxrk import aim_xrk
 from libxrk.base import LogFile
+from services.xrk_export import inflate_xrz_chunks, is_zlib_xrz_payload
 
-from . import aim_dll
+from . import aim_dll, isolated
 from .libxrk_fixup import normalize_libxrk_timestamps
 from .parse_gate import PARSE_GATE, PRIORITY_INTERACTIVE
 
@@ -72,10 +73,33 @@ def _suppress_libxrk_noise():
         warnings.filters[:] = old_filters
 
 
-def _parse_libxrk(path: Path) -> LogFile:
+def _reject_oversized_xrz(path: Path) -> None:
+    """Refuse a .xrz that inflates past the cap.
+
+    libxrk inflates .xrz itself with no ceiling, so the only way to stop a
+    decompression bomb is to measure the stream before handing the file over.
+    Measuring costs one extra inflate, which is cheap beside the parse, and
+    keeps libxrk reading the file exactly as it always has.
+    """
+    with open(path, "rb") as f:
+        if not is_zlib_xrz_payload(f.read(2)):
+            return
+        f.seek(0)
+        raw = f.read()
+    for _ in inflate_xrz_chunks(raw):
+        pass
+
+
+def libxrk_parse(path: Path) -> LogFile:
+    """The libxrk parse itself. Runs in the isolated child, never in the backend."""
+    _reject_oversized_xrz(path)
     with _suppress_libxrk_noise():
         log = aim_xrk(str(path))
     return normalize_libxrk_timestamps(log)
+
+
+def _parse_libxrk(path: Path) -> LogFile:
+    return isolated.run(path)
 
 
 def _parse_xrk_unlocked(p: Path) -> LogFile:

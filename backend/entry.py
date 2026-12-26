@@ -5,6 +5,7 @@ Reads host/port from env vars (QUICKSCOPE_HOST, QUICKSCOPE_PORT) so the
 Electron wrapper can coordinate. Defaults match the dev setup.
 """
 
+import multiprocessing
 import os
 import signal
 import sys
@@ -79,4 +80,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # First, before anything else: a frozen build re-runs this executable for
+    # each spawned child (the parse worker), and without this the child would
+    # start a second server instead of the worker.
+    multiprocessing.freeze_support()
     sys.exit(main())

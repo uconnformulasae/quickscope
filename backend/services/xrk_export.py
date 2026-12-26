@@ -5,12 +5,49 @@ from __future__ import annotations
 import re
 import zlib
 from pathlib import Path
+from typing import Iterator
 from urllib.parse import quote
+
+# Largest .xrk we will inflate out of a .xrz. The longest real session on hand
+# is a 33 MB endurance log, so this leaves ample room; XRZ compresses AiM data
+# about 1000:1 when it is all one repeated byte, and without a ceiling a 300 KB
+# file inflates to 314 MB.
+MAX_INFLATED_BYTES = 256 * 1024 * 1024
+_INFLATE_CHUNK_BYTES = 1024 * 1024
 
 
 def is_zlib_xrz_payload(raw: bytes) -> bool:
     """True when ``raw`` looks like zlib-compressed XRZ (see aim-protocol-research)."""
     return len(raw) >= 2 and raw[0] == 0x78 and raw[1] in (0x01, 0x9C, 0xDA)
+
+
+def inflate_xrz_chunks(raw: bytes) -> Iterator[bytes]:
+    """Inflate ``raw`` a chunk at a time, raising ValueError past MAX_INFLATED_BYTES.
+
+    Yielding instead of returning one buffer lets a caller that only needs the
+    size (the parser's pre-flight check) stay at one chunk of memory.
+
+    AiM loggers stop writing after a sync flush, so the stream has no final
+    block or Adler-32 trailer; strict ``zlib.decompress`` rejects every such
+    file even though all the data is present. Corrupt data still raises.
+    """
+    inflater = zlib.decompressobj()
+    data = raw
+    total = 0
+    while data:
+        try:
+            chunk = inflater.decompress(data, _INFLATE_CHUNK_BYTES)
+        except zlib.error as exc:
+            raise ValueError("Failed to decompress XRZ file") from exc
+        total += len(chunk)
+        if total > MAX_INFLATED_BYTES:
+            raise ValueError(
+                f"XRZ file inflates past {MAX_INFLATED_BYTES // (1024 * 1024)} MB"
+            )
+        yield chunk
+        if inflater.eof:
+            return
+        data = inflater.unconsumed_tail
 
 
 def quickscope_export_basename(
@@ -68,17 +105,7 @@ def read_xrk_export_bytes(
 
 
 def _decompress_xrz(raw: bytes) -> bytes:
-    """Inflate XRZ bytes, tolerating a missing end-of-stream.
-
-    AiM loggers stop writing after a sync flush, so the stream has no final
-    block or Adler-32 trailer; strict ``zlib.decompress`` rejects every such
-    file even though all the data is present. Corrupt data still raises.
-    """
-    inflater = zlib.decompressobj()
-    try:
-        data = inflater.decompress(raw)
-    except zlib.error as exc:
-        raise ValueError("Failed to decompress XRZ file") from exc
+    data = b"".join(inflate_xrz_chunks(raw))
     if not data:
         raise ValueError("Failed to decompress XRZ file: no data")
     return data

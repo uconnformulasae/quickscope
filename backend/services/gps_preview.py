@@ -190,12 +190,18 @@ def compute_preview(local_path: str | Path, session_id: str) -> Optional[GPSPrev
     if hit:
         return disk_preview
 
+    # Marked as having no preview before the parse, not after: a file that
+    # takes the whole backend down with it would otherwise be re-parsed on
+    # every launch, from the session list, forever. The cost is that quitting
+    # mid-thumbnail leaves that one session without a thumbnail until its file
+    # changes.
+    _write_disk_cache(session_id, p, None)
+
     try:
         cached = session_cache.get_valid(session_id, p)
         log = cached[0] if cached is not None else parse_file(p, priority=PRIORITY_PREVIEW)
     except Exception:
         logger.exception("Failed to parse %s for GPS preview", p)
-        _write_disk_cache(session_id, p, None)
         return None
 
     preview = _preview_from_log(log)

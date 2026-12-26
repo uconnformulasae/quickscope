@@ -135,6 +135,23 @@ def update_session(session_id: str, **fields) -> Optional[dict]:
     return None
 
 
+def sweep_upload_temp_files() -> int:
+    """Delete half-written uploads left behind by a crash. Returns how many.
+
+    An upload streams into ``.upload-<uuid>-<name>`` and is renamed over the
+    real file once it parses, so anything still named that way is dead weight.
+    Called once at startup.
+    """
+    removed = 0
+    for path in SESSIONS_DIR.glob(".upload-*"):
+        try:
+            path.unlink()
+        except OSError:
+            continue
+        removed += 1
+    return removed
+
+
 _LEGACY_KEYS = ("remote_id", "sync_status")
 
 

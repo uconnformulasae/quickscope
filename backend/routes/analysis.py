@@ -11,6 +11,7 @@ from fastapi import APIRouter, UploadFile, File, Query, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from parsers.isolated import ParseError
 from sanitize import (
     InvalidInput, clean_text, is_finite_number, sanitize_filename,
     validate_channel_payload,
@@ -116,6 +117,10 @@ async def upload_file(
         record("parse_failed", filename, size, str(exc)[:200])
         if isinstance(exc, _NotAnXrkFile):
             raise HTTPException(400, "Not a valid XRK/XRZ file")
+        if isinstance(exc, ParseError):
+            # The file beat the parser (fault, timeout, oversized .xrz): the
+            # upload is at fault, not the backend, so this is not a 500.
+            raise HTTPException(422, "Could not read this XRK/XRZ file")
         raise HTTPException(500, "Failed to parse file")
 
     info = await asyncio.to_thread(extract_session_info, log)
