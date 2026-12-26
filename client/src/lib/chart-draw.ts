@@ -138,7 +138,6 @@ export function drawStrips(dc: DrawContext): void {
     const ds = series.trace;
     const valToY = stripValToY(strip, [yMin, yMax]);
 
-    // Grid
     const yTicks = niceAxisTicks(yMin, yMax, Math.max(2, Math.floor(strip.height / 30)));
     const shouldDrawGrid = chartMode !== 'overlay' || !gridDrawnForOverlay;
 
@@ -163,7 +162,6 @@ export function drawStrips(dc: DrawContext): void {
       }
       ctx.stroke();
 
-      // Lap markers
       ctx.strokeStyle = dc.colors.lapMarker;
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 3]);
@@ -228,7 +226,7 @@ export function drawStrips(dc: DrawContext): void {
       strokeTrace(dc, ds, valToY);
     }
 
-    // Data point markers — visible when zoomed in tight (>8px between points)
+    // Data point markers — visible when zoomed in tight (>4px between points).
     const visibleCount = series.end - series.start;
     if (visibleCount > 1 && visibleCount <= plotW / 4) {
       ctx.fillStyle = strip.color;
@@ -258,10 +256,8 @@ export function drawStrips(dc: DrawContext): void {
     });
     if (chartMode !== 'overlay') drawMinMaxReadout(dc, strip, mm, def.units);
 
-    // Y-axis
     drawYAxis(dc, strip, yTicks, valToY, def, overlayAxesDrawn);
 
-    // Channel name (separate mode)
     if (chartMode !== 'overlay') {
       ctx.save();
       ctx.font = scaledFont(10, dc.fontScale, 'bold');
@@ -280,7 +276,6 @@ export function drawStrips(dc: DrawContext): void {
       ctx.restore();
     }
 
-    // Strip separator (separate mode)
     if (chartMode !== 'overlay') {
       ctx.strokeStyle = dc.colors.separator;
       ctx.lineWidth = 1;
@@ -373,7 +368,6 @@ function drawMinMaxReadout(dc: DrawContext, strip: StripLayout, mm: VisibleMinMa
   ctx.textAlign = 'right';
   // Bottom-right: the cursor value pill occupies the top-right.
   ctx.fillText(minMaxText(mm, units), w - rm - 4, strip.top + strip.height - 6);
-
 }
 
 function drawYAxis(
@@ -528,7 +522,7 @@ export function drawOverlayLegend(dc: DrawContext): void {
   });
 }
 
-/** Draw the bottom X-axis with ticks and labels */
+/** Draw the bottom X-axis; returns its canvas y. */
 export function drawXAxis(dc: DrawContext): number {
   const { ctx, w, h, lm, rm, xTicks, strips } = dc;
 

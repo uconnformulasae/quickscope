@@ -1,14 +1,5 @@
-/**
- * QuickScope Formula Engine
- * Evaluates math expressions against channel data.
- *
- * Supports:
- *   - Standard operators: +, -, *, /, ^, ()
- *   - The functions in FUNCTIONS: math (abs, sqrt, pow, min, max, ...) and
- *     signal (diff, smooth, mavg, delay)
- *   - Channel names (resolved to sample arrays)
- *   - Scalar constants (pi, e)
- */
+/** Evaluates math expressions over channel data. Operators, the FUNCTIONS
+ *  registry, channel names and the CONSTANTS are all a formula can refer to. */
 import { upperBound } from './binary-search';
 import type { ChannelData } from './xrk-parser';
 
@@ -28,7 +19,6 @@ function interpolateAt(ch: ChannelData, t: number): number {
   return ch.values[lo] + frac * (ch.values[hi] - ch.values[lo]);
 }
 
-/** Merge multiple timestamp arrays into a single sorted unique array */
 function mergeTimestamps(arrays: number[][]): number[] {
   const set = new Set<number>();
   for (const arr of arrays) for (const t of arr) set.add(t);
@@ -59,9 +49,7 @@ function applySmooth(ch: ChannelData, window: number): ChannelData {
   for (let i = 0; i < n; i++) {
     const lo = Math.max(0, i - half);
     const hi = Math.min(n - 1, i + half);
-    // Expand window right
     if (i + half < n && i > 0) sum += ch.values[i + half];
-    // Shrink window left
     if (i - half - 1 >= 0) sum -= ch.values[i - half - 1];
     values[i] = sum / (hi - lo + 1);
   }
@@ -177,7 +165,6 @@ function tokenize(expr: string): Token[] {
       continue;
     }
     if ((ch >= '0' && ch <= '9') || ch === '.') {
-      // number literal
       let j = i;
       while (j < expr.length && (expr[j] >= '0' && expr[j] <= '9' || expr[j] === '.')) j++;
       push('number', expr.slice(i, j), i, j);
@@ -323,9 +310,9 @@ class Parser {
 
     if (t.type === 'ident') {
       this.consume();
-      // Check for function call (a [quoted] name is always a channel)
+      // A [quoted] name is always a channel, never a call.
       if (!t.quoted && this.peek().type === 'lparen') {
-        const open = this.consume(); // consume '('
+        const open = this.consume();
         const args: ASTNode[] = [];
         if (this.peek().type !== 'rparen') {
           args.push(this.parseExpr());
@@ -623,10 +610,7 @@ function parseCached(expression: string): ASTNode {
   return entry.ast;
 }
 
-/**
- * Evaluate a math formula expression.
- * Returns { timestamps, values } on success, or an error string.
- */
+/** Evaluate a formula: its samples, or the error message as a string. */
 export function evaluateFormula(
   expression: string,
   channels: ChannelMap,
@@ -639,7 +623,6 @@ export function evaluateFormula(
       }
       return { timestamps: [0], values: [result] };
     }
-    // Filter NaN values
     const clean: ChannelData = { timestamps: [], values: [] };
     for (let i = 0; i < result.timestamps.length; i++) {
       if (isFinite(result.values[i])) {

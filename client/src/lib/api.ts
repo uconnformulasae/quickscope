@@ -440,7 +440,6 @@ export type LiveWSMessage =
   | { type: 'batch'; messages: LiveWSMessage[] };
 
 export function liveWebSocketUrl(): string {
-  // Replace http(s) with ws(s) for the live endpoint.
   const wsBase = API_BASE.replace(/^http/, 'ws');
   return `${wsBase}/api/live/ws`;
 }

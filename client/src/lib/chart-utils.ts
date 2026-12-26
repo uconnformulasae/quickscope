@@ -51,7 +51,6 @@ export interface ChartChannel {
   allSamples: ChannelSample[];
 }
 
-/** Shared context passed to all chart drawing functions */
 export interface DrawContext {
   ctx: CanvasRenderingContext2D;
   w: number;
@@ -190,8 +189,7 @@ export function zoomWindow(start: number, end: number, dur: number): [number, nu
   return range[1] - range[0] >= dur * 0.998 ? null : range;
 }
 
-/** Interpolate value at time `t` given sorted samples.
- *  Finds the bracketing pair that `t` falls between and lerps. */
+/** Value at time `tMs`, lerped between the bracketing samples. */
 export function interpolateValue(samples: ChannelSample[], tMs: number): number | null {
   if (samples.length === 0) return null;
   if (tMs <= samples[0].timestamp) return samples[0].value;
@@ -256,7 +254,6 @@ export function formatValue(v: number): string {
 /** Format time in seconds for the x-axis.
  *  Precision adapts to tick spacing so zoomed-in views show milliseconds. */
 export function formatTimeSec(sec: number, tickStep?: number): string {
-  // Determine decimal places from tick spacing
   let decimals = 1;
   if (tickStep !== undefined) {
     if (tickStep < 0.095) decimals = 3;
