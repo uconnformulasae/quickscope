@@ -8,6 +8,7 @@ import { makeChannel, makeSamples, makeSession } from '../test/fixtures';
 import type { DerivedChannel } from '../lib/useXRKStore';
 import { PreferencesProvider } from '../lib/usePreferences';
 import { CHANNEL_PALETTE } from '../lib/channelColors';
+import { json } from '../test/fetch';
 
 let fetchMock: ReturnType<typeof vi.fn>;
 
@@ -74,7 +75,7 @@ describe('ExportDialog', () => {
   });
 
   it('exports the selected channels and closes', async () => {
-    fetchMock.mockResolvedValue({ ok: true, status: 200, blob: async () => new Blob(['csv']) });
+    fetchMock.mockResolvedValue(json('csv'));
     const createObjectURL = vi.fn(() => 'blob:x');
     const revokeObjectURL = vi.fn();
     vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL }));

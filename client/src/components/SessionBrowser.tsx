@@ -8,6 +8,8 @@ import {
 } from '../lib/api';
 import { saveBlob } from '../lib/saveBlob';
 import {
+  isLogFileName,
+  LOG_FILE_ACCEPT,
   pathStem,
   quickscopeSessionDisplayName,
   quickscopeSessionExportFileBase,
@@ -285,7 +287,7 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
   }, [renamingId, renameValue, sessions, refreshSessions]);
 
   const handleFileUpload = useCallback(async (file: File) => {
-    if (!file.name.toLowerCase().endsWith('.xrk') && !file.name.toLowerCase().endsWith('.xrz')) return;
+    if (!isLogFileName(file.name)) return;
     if (loadBusyRef.current) return;
     loadBusyRef.current = true;
     setLoadingId('upload');
@@ -412,7 +414,7 @@ export function SessionBrowser({ onSessionLoaded, onOpenSettings, onOpenLive, th
         <input
           ref={fileInputRef}
           type="file"
-          accept=".xrk,.xrz,.XRK,.XRZ"
+          accept={LOG_FILE_ACCEPT}
           className="hidden"
           onChange={e => {
             const file = e.target.files?.[0];

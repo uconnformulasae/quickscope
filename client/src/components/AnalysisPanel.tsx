@@ -23,7 +23,7 @@ interface AnalysisPanelProps {
   onXYChannelChange: (xId: number | null, yId: number | null) => void;
   derivedChannels: DerivedChannel[];
   derivedSamplesMap: Map<number, ChannelSample[]>;
-  onNavigateToTime?: (timestampMs: number) => void;
+  onNavigateToTime: (timestampMs: number) => void;
   /** Live chart cursor; only the GPS marker subscribes to it. */
   cursorStore: CursorStore;
   theme: Theme;

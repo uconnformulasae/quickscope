@@ -282,6 +282,26 @@ describe('TelemetryChart unit menu', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
+  it('lists each unit once', () => {
+    localStorage.clear();
+    fakeLayout({ width: 1000, height: 400 });
+    renderWithPrefs();
+    fireEvent.mouseDown(screen.getByTestId('telemetry-canvas'), { clientX: 20, clientY: 60, button: 0 });
+    const menu = screen.getByRole('menu', { name: /Speed units/ });
+    const items = within(menu).getAllByRole('menuitemradio').map(b => b.textContent?.trim());
+    expect(items).toEqual(['Default (km/h)', 'mph', 'm/s']);
+  });
+
+  it('checks Default when the override is what the unit system already picks', () => {
+    localStorage.setItem('quickscope-preferences', JSON.stringify({ unitSystem: 'imperial', unitOverrides: { Speed: 'mph' } }));
+    fakeLayout({ width: 1000, height: 400 });
+    renderWithPrefs();
+    fireEvent.mouseDown(screen.getByTestId('telemetry-canvas'), { clientX: 20, clientY: 60, button: 0 });
+    const menu = screen.getByRole('menu', { name: /Speed units/ });
+    const checked = within(menu).getAllByRole('menuitemradio').filter(b => b.getAttribute('aria-checked') === 'true');
+    expect(checked.map(b => b.textContent?.trim())).toEqual(['Default (mph)']);
+  });
+
   it('does not open for a channel whose units cannot change', () => {
     fakeLayout({ width: 1000, height: 400 });
     renderWithPrefs();

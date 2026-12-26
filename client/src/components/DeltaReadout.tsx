@@ -1,10 +1,8 @@
-/**
- * DeltaReadout — the Δ table for the two delta cursors, docked under the
- * chart so it never covers the traces.
- */
 import { X } from 'lucide-react';
 import type { DeltaRow } from '../lib/chart-cursors';
 
+/** The Δ table for the two delta cursors. Docked under the chart so it never
+ *  covers the traces. */
 export function DeltaReadout({ deltaT, rows, onClose }: { deltaT: number; rows: DeltaRow[]; onClose: () => void }) {
   return (
     <div

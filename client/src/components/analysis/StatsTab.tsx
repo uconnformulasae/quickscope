@@ -14,7 +14,7 @@ export function StatsTab({ session, activeChannels, viewRange, derivedChannels, 
   viewRange: TimeRange | null;
   derivedChannels?: DerivedChannel[];
   derivedSamplesMap?: Map<number, ChannelSample[]>;
-  onNavigateToTime?: (timestampMs: number) => void;
+  onNavigateToTime: (timestampMs: number) => void;
 }) {
   const display = useDisplaySamples();
   const stats = useMemo(() => activeChannels.flatMap(ac => {
@@ -43,7 +43,6 @@ export function StatsTab({ session, activeChannels, viewRange, derivedChannels, 
       )}
       {stats.map(({ chan, color, globalStats: gs, viewStats: vs, totalSamples }) => {
         const hasData = totalSamples > 0;
-        const canNavigate = !!onNavigateToTime;
         const displayMin = viewRange ? vs.min : gs.min;
         const displayMinTs = viewRange ? vs.minTimestamp : gs.minTimestamp;
         const displayMax = viewRange ? vs.max : gs.max;
@@ -67,27 +66,25 @@ export function StatsTab({ session, activeChannels, viewRange, derivedChannels, 
             {hasData ? (
               <div className="grid grid-cols-2 gap-px bg-border">
                 <button
-                  className={`bg-card px-2.5 py-1.5 text-left group ${canNavigate ? 'cursor-pointer hover:bg-muted/30 transition-colors' : 'cursor-default'}`}
-                  onClick={canNavigate ? () => onNavigateToTime!(displayMinTs) : undefined}
-                  disabled={!canNavigate}
-                  title={canNavigate ? `Jump to min @ ${formatTime(displayMinTs)}` : undefined}
+                  className="bg-card px-2.5 py-1.5 text-left group cursor-pointer hover:bg-muted/30 transition-colors"
+                  onClick={() => onNavigateToTime(displayMinTs)}
+                  title={`Jump to min @ ${formatTime(displayMinTs)}`}
                 >
                   <div className="flex items-center justify-between">
                     <p className="text-xs text-muted-foreground leading-none mb-0.5">Min</p>
-                    {canNavigate && <Crosshair className="w-3 h-3 text-muted-foreground/30 group-hover:text-primary-text/60 transition-colors" />}
+                    <Crosshair className="w-3 h-3 text-muted-foreground/30 group-hover:text-primary-text/60 transition-colors" />
                   </div>
                   <p className="text-sm font-medium text-foreground tabular">{formatNum(displayMin)}</p>
                   <p className="text-xs text-muted-foreground leading-none mt-0.5">@ {formatTime(displayMinTs)}</p>
                 </button>
                 <button
-                  className={`bg-card px-2.5 py-1.5 text-left group ${canNavigate ? 'cursor-pointer hover:bg-muted/30 transition-colors' : 'cursor-default'}`}
-                  onClick={canNavigate ? () => onNavigateToTime!(displayMaxTs) : undefined}
-                  disabled={!canNavigate}
-                  title={canNavigate ? `Jump to max @ ${formatTime(displayMaxTs)}` : undefined}
+                  className="bg-card px-2.5 py-1.5 text-left group cursor-pointer hover:bg-muted/30 transition-colors"
+                  onClick={() => onNavigateToTime(displayMaxTs)}
+                  title={`Jump to max @ ${formatTime(displayMaxTs)}`}
                 >
                   <div className="flex items-center justify-between">
                     <p className="text-xs text-muted-foreground leading-none mb-0.5">Max</p>
-                    {canNavigate && <Crosshair className="w-3 h-3 text-muted-foreground/30 group-hover:text-primary-text/60 transition-colors" />}
+                    <Crosshair className="w-3 h-3 text-muted-foreground/30 group-hover:text-primary-text/60 transition-colors" />
                   </div>
                   <p className="text-sm font-medium text-foreground tabular">{formatNum(displayMax)}</p>
                   <p className="text-xs text-muted-foreground leading-none mt-0.5">@ {formatTime(displayMaxTs)}</p>

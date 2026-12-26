@@ -18,13 +18,13 @@ function session() {
 
 describe('StatsTab', () => {
   it('prompts to activate channels when none are active', () => {
-    render(<StatsTab session={session()} activeChannels={[]} viewRange={null} />);
+    render(<StatsTab session={session()} activeChannels={[]} viewRange={null} onNavigateToTime={() => {}} />);
     expect(screen.getByText('Activate channels to see statistics')).toBeTruthy();
   });
 
   it('shows min/max with timestamps, mean and std dev for the whole session', () => {
     render(
-      <StatsTab session={session()} activeChannels={[{ channelId: 1, color: '#f00' }]} viewRange={null} />,
+      <StatsTab session={session()} activeChannels={[{ channelId: 1, color: '#f00' }]} viewRange={null} onNavigateToTime={() => {}} />,
     );
     expect(screen.getByText('RPM')).toBeTruthy();
     expect(screen.getByText('(rpm)')).toBeTruthy();
@@ -42,6 +42,7 @@ describe('StatsTab', () => {
         session={session()}
         activeChannels={[{ channelId: 1, color: '#f00' }]}
         viewRange={{ startMs: 1000, endMs: 2000 }}
+        onNavigateToTime={() => {}}
       />,
     );
     expect(screen.getByText('Showing statistics for selected zoom range')).toBeTruthy();
@@ -49,7 +50,7 @@ describe('StatsTab', () => {
     expect(screen.getByText('@ 00:02.000')).toBeTruthy(); // min 2000 at t=2s
   });
 
-  it('jumps to the min/max timestamp when navigation is available', () => {
+  it('jumps to the min/max timestamp', () => {
     const onNavigateToTime = vi.fn();
     render(
       <StatsTab
@@ -66,7 +67,7 @@ describe('StatsTab', () => {
 
   it('labels channels without data', () => {
     render(
-      <StatsTab session={session()} activeChannels={[{ channelId: 2, color: '#0f0' }]} viewRange={null} />,
+      <StatsTab session={session()} activeChannels={[{ channelId: 2, color: '#0f0' }]} viewRange={null} onNavigateToTime={() => {}} />,
     );
     expect(screen.getByText('No data')).toBeTruthy();
     expect(screen.getByText('No data recorded for this channel in this session')).toBeTruthy();
@@ -80,6 +81,7 @@ describe('StatsTab', () => {
         viewRange={null}
         derivedChannels={[{ id: 10000, name: 'Power', units: 'kW', mode: 'formula', expression: 'x', color: '#00f' }]}
         derivedSamplesMap={new Map([[10000, makeSamples([5, 7])]])}
+        onNavigateToTime={() => {}}
       />,
     );
     expect(screen.getByText('Power')).toBeTruthy();

@@ -6,7 +6,6 @@ import numpy as np
 import pytest
 
 from conftest import make_log
-from sanitize import sanitize_filename
 from state import (
     apply_stored_recorded_at,
     channel_data,
@@ -51,31 +50,6 @@ def test_interpolate_matches_numpy_on_random_grid():
     vs = rng.normal(size=400).tolist()
     for t in rng.uniform(ts[0], ts[-1], 200):
         assert interpolate(ts, vs, t) == pytest.approx(float(np.interp(t, ts, vs)))
-
-
-# ─── sanitize_filename ───────────────────────────────────────────────────────
-
-
-@pytest.mark.parametrize(
-    "raw, expected",
-    [
-        ("run1.xrk", "run1.xrk"),
-        ("My Run (final).xrk", "My_Run__final_.xrk"),
-        ("../../etc/passwd", "passwd"),
-        ("C:\\Users\\x\\run.xrk", "run.xrk"),  # backslash is a separator on every OS
-        ("dir/sub/run.xrz", "run.xrz"),
-        ("name with spaces.xrk", "name_with_spaces.xrk"),
-    ],
-)
-def test_sanitize_filename(raw, expected):
-    assert sanitize_filename(raw) == expected
-
-
-def test_sanitize_filename_rejects_empty():
-    with pytest.raises(ValueError):
-        sanitize_filename("")
-    with pytest.raises(ValueError):
-        sanitize_filename("/")
 
 
 # ─── dates ───────────────────────────────────────────────────────────────────

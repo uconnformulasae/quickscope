@@ -7,7 +7,7 @@ import { buildTableData } from '../lib/table-data';
 import { nearestIndex } from '../lib/binary-search';
 import { useDisplaySamples } from '../lib/useDisplaySamples';
 import { formatValue } from '../lib/chart-utils';
-import { resolveChannel } from '../lib/resolve-channel';
+import { resolveChannel, resolveSamples } from '../lib/resolve-channel';
 
 interface TableViewProps {
   session: XRKSession;
@@ -48,11 +48,10 @@ export function TableView({
   const allSamplesMap = useMemo(() => {
     const merged = new Map<number, ChannelSample[]>();
     for (const c of columns) {
-      const raw = session.samples.get(c.channelId) ?? derivedSamplesMap?.get(c.channelId);
-      if (raw) merged.set(c.channelId, display(c.channelId, c.name, c.rawUnits, raw).samples);
+      merged.set(c.channelId, resolveSamples(c.channelId, session, derivedSamplesMap, display, derivedChannels));
     }
     return merged;
-  }, [columns, session.samples, derivedSamplesMap, display]);
+  }, [columns, session, derivedChannels, derivedSamplesMap, display]);
 
   const channelIds = useMemo(() => columns.map(c => c.channelId), [columns]);
   const table = useMemo(() => buildTableData(channelIds, allSamplesMap), [channelIds, allSamplesMap]);
