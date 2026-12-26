@@ -28,6 +28,14 @@ const baseProps = {
   onSetSelectedLaps: () => {},
 };
 
+const track = {
+  lat: [41.8, 41.8005, 41.801, 41.8015, 41.802],
+  lon: [-72.2, -72.2005, -72.201, -72.2015, -72.202],
+  speed: [10, 20, 30, 20, 10],
+  timestamps: [0, 1000, 2000, 3000, 4000],
+  speedUnits: 'km/h',
+};
+
 let gps: unknown;
 let data: () => unknown;
 let fetchMock: ReturnType<typeof routeFetch>;
@@ -66,14 +74,6 @@ describe('GPS tab across session changes', () => {
 });
 
 describe('GPS cursor marker', () => {
-  const track = {
-    lat: [41.8, 41.8005, 41.801, 41.8015, 41.802],
-    lon: [-72.2, -72.2005, -72.201, -72.2015, -72.202],
-    speed: [10, 20, 30, 20, 10],
-    timestamps: [0, 1000, 2000, 3000, 4000],
-    speedUnits: 'km/h',
-  };
-
   /** Leaflet pane (the stacking layer) that holds the path drawn with this fill colour. */
   function paneOfFill(fill: string): HTMLElement | null {
     const path = document.querySelector(`path[fill="${fill}"]`);
@@ -100,14 +100,6 @@ describe('GPS cursor marker', () => {
 });
 
 describe('GPS trail colour channel', () => {
-  const track = {
-    lat: [41.8, 41.8005, 41.801, 41.8015, 41.802],
-    lon: [-72.2, -72.2005, -72.201, -72.2015, -72.202],
-    speed: [10, 20, 30, 20, 10],
-    timestamps: [0, 1000, 2000, 3000, 4000],
-    speedUnits: 'km/h',
-  };
-
   beforeEach(() => {
     localStorage.clear();
     gps = track;
