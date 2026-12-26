@@ -112,6 +112,7 @@ def test_dll_to_logfile_builds_regular_and_gps_channels():
         gps=[
             ("GPS_Speed", "km/h", [0.0, 100.0], [10.0, 11.0]),
             ("GPS_Nsat", "#", [0.0], [8.0]),
+            ("GPS_LatAcc", "g", [0.0], [0.5]),
             ("GPS Latitude", "deg", [0.0], [41.8]),  # already libxrk-style → kept
         ],
         laps=[(0.0, 1.0)],
@@ -119,7 +120,9 @@ def test_dll_to_logfile_builds_regular_and_gps_channels():
 
     log = dll_to_logfile(dll, 0, "run.xrk")
 
-    assert set(log.channels) == {"RPM", "GPS Speed", "GPS Satellites", "GPS Latitude"}
+    assert set(log.channels) == {
+        "RPM", "GPS Speed", "GPS Satellites", "GPS LateralAcc", "GPS Latitude",
+    }
     assert log.channels["RPM"]["timecodes"].to_pylist() == [0, 1000]
     assert log.channels["GPS Speed"]["timecodes"].to_pylist() == [0, 100]
     assert log.laps.num_rows == 1
