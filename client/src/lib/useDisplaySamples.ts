@@ -29,15 +29,15 @@ export function useDisplaySamples(): DisplaySamplesFn {
     const unitOf = (shortName: string, rawUnit: string) =>
       getConverter(rawUnit, resolveDisplayUnit(shortName, rawUnit, { unitSystem, unitOverrides })).unit;
     const fn = (channelId: number, shortName: string, rawUnit: string, raw: ChannelSample[]) => {
-    const target = resolveDisplayUnit(shortName, rawUnit, { unitSystem, unitOverrides });
-    const conv = getConverter(rawUnit, target);
-    if (conv.identity) return { unit: rawUnit, samples: raw };
-    const key = `${channelId}|${conv.unit}`;
-    const hit = cache.get(key);
-    if (hit && hit.raw === raw) return { unit: conv.unit, samples: hit.samples };
-    const samples = raw.map(s => ({ ...s, value: conv.fn(s.value) }));
-    cache.set(key, { raw, samples });
-    return { unit: conv.unit, samples };
+      const target = resolveDisplayUnit(shortName, rawUnit, { unitSystem, unitOverrides });
+      const conv = getConverter(rawUnit, target);
+      if (conv.identity) return { unit: rawUnit, samples: raw };
+      const key = `${channelId}|${conv.unit}`;
+      const hit = cache.get(key);
+      if (hit && hit.raw === raw) return { unit: conv.unit, samples: hit.samples };
+      const samples = raw.map(s => ({ ...s, value: conv.fn(s.value) }));
+      cache.set(key, { raw, samples });
+      return { unit: conv.unit, samples };
     };
     return Object.assign(fn, { unitOf });
   }, [cache, unitSystem, unitOverrides]);
