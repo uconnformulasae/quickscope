@@ -57,10 +57,15 @@ This installs dependencies (if needed) and starts both servers. Open `http://loc
 Consistent libxrk environment on Mac, Windows, and Linux:
 
 ```bash
+# The browser reaches the container over Docker's bridge rather than loopback,
+# so the API needs a token here even though the port is published locally.
+echo "QUICKSCOPE_API_TOKEN=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" > .env
 docker compose up --build
 ```
 
-Open `http://localhost:5173` (frontend) and `http://localhost:8000` (backend API).
+Open `http://localhost:5173/#token=<the token from .env>` (frontend) and
+`http://localhost:8000` (backend API). Without the token every API call answers
+401; see [Opening QuickScope to other devices](#opening-quickscope-to-other-devices).
 
 Docker mounts `backend/data` into the container, so sessions and settings are shared with native `./start.sh` / `./start.ps1`.
 
@@ -134,7 +139,7 @@ Optional env overrides:
 | `QUICKSCOPE_DATA_DIR` | Override `backend/data` location |
 | `QUICKSCOPE_PARSER` | `libxrk` or `aim_dll` (same as start-script flags) |
 | `QUICKSCOPE_ALLOWED_HOSTS` | Comma-separated hostnames/IPs, besides this machine, that the backend and dev server answer to. Unset by default: QuickScope is local-only. See [Opening QuickScope to other devices](#opening-quickscope-to-other-devices). |
-| `QUICKSCOPE_API_TOKEN` | Secret the API requires in the `X-QuickScope-Token` header. The desktop app makes a fresh one per launch; set it yourself only when serving other devices. |
+| `QUICKSCOPE_API_TOKEN` | Secret the API requires in the `X-QuickScope-Token` header. The desktop app makes a fresh one per launch; set it yourself only when serving other devices. Use URL-safe characters (`secrets.token_urlsafe`): the live WebSocket sends it as a subprotocol, which cannot contain `=` or `/`. |
 | `AIM_XRK_DLL` | Path to `MatLabXRK-2017-64-ReleaseU.dll` |
 
 ### Opening QuickScope to other devices
