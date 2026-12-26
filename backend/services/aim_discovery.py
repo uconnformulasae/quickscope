@@ -20,6 +20,12 @@ DEFAULT_DEVICE_IP = "10.0.0.1"
 _DEFAULT_DEVICE_IPS = (DEFAULT_DEVICE_IP, "192.168.137.1", "192.168.1.1", "192.168.4.1")
 _BROADCAST_IP = "255.255.255.255"
 
+# The identity every logger puts in its reply, "AiM-<MODEL>-<SERIAL>-<VEHICLE>"
+# (docs/protocol/aim-live-protocol.md §2.2). The vehicle name is optional here
+# because only the model and serial appear in every captured reply, and a
+# filter that turned a real logger away would leave the app with no device.
+_IDENTITY_RE = re.compile(r"AiM-([A-Za-z0-9_]+)-(\d+)(?:-([^\x00]*))?")
+
 
 def configured_device_ip() -> str:
     return load_settings().get("aim_device_ip", DEFAULT_DEVICE_IP)
@@ -44,10 +50,13 @@ def remember_device(ip: str, data: bytes) -> dict:
     """Parse a discovery reply and record the device as reachable.
 
     Both discovery entry points (the session browser's and the live view's)
-    end here, so they can't disagree about who the logger is.
+    end here, so they can't disagree about who the logger is. A datagram
+    without a logger identity is somebody else's traffic on an open UDP port:
+    it is parsed for the caller but never recorded as the device.
     """
     info = parse_discovery_text(ip, data)
-    record_from_parsed(info)
+    if info["serial"]:
+        record_from_parsed(info)
     return info
 
 
@@ -111,9 +120,21 @@ def _probe_all(sock: socket.socket, candidates: list[str], timeout: float) -> tu
             logger.debug("AiM UDP: receive error: %s", exc)
             continue
         rank = candidates.index(ip) if ip in candidates else broadcast_rank
-        if data and rank < best_rank:
+        if rank < best_rank and _is_logger_reply(ip, data):
             best, best_rank = (ip, data), rank
     return best
+
+
+def _is_logger_reply(ip: str, data: bytes) -> bool:
+    """Does this datagram carry a logger's identity string?
+
+    Port 36002 is open to the whole network and anyone on it can answer the
+    broadcast, so a reply without an identity is not a device of ours.
+    """
+    if data and parse_discovery_text(ip, data)["serial"]:
+        return True
+    logger.debug("AiM UDP: ignoring %d bytes from %s with no AiM identity", len(data), ip)
+    return False
 
 
 def _send_probe(sock: socket.socket, ip: str) -> bool:
@@ -141,11 +162,11 @@ def parse_discovery_text(ip: str, data: bytes) -> dict:
     aim_match = re.search(r"(AiM-[A-Za-z0-9_-]+)", text)
     if aim_match:
         info["ssid"] = aim_match.group(1)
-    m = re.search(r"AiM-([A-Za-z0-9_]+)-(\d+)-([^\x00]+)", text)
+    m = _IDENTITY_RE.search(text)
     if m:
         info["model"] = m.group(1)
         info["serial"] = m.group(2)
-        info["vehicle"] = m.group(3).rstrip("\x00").rstrip()
+        info["vehicle"] = (m.group(3) or "").rstrip("\x00").rstrip()
     if len(data) > 0x54:
         raw_name = data[0x14:0x54].split(b"\x00")[0].decode("ascii", errors="replace")
         if raw_name and raw_name.isprintable():

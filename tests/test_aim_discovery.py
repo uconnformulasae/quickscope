@@ -65,8 +65,16 @@ def fake_socket(monkeypatch):
     return FakeSocket
 
 
-def _from(ip: str, data: bytes = b"reply") -> tuple[bytes, tuple[str, int]]:
-    return data, (ip, aim_discovery.DISCOVERY_PORT)
+def _ident(vehicle: str = "UConn-EV", serial: str = "00740") -> bytes:
+    """A reply carrying the identity string every real logger sends.
+
+    ``vehicle`` marks which probe a reply answered; ``serial`` names the device.
+    """
+    return f"AiM-EVO5-{serial}-{vehicle}".encode("ascii") + b"\x00"
+
+
+def _from(ip: str, data: bytes | None = None) -> tuple[bytes, tuple[str, int]]:
+    return (_ident() if data is None else data), (ip, aim_discovery.DISCOVERY_PORT)
 
 
 # ── candidate IPs ──────────────────────────────────────────────────────────
@@ -115,26 +123,47 @@ def test_probe_sends_magic_to_every_candidate_and_the_broadcast(fake_socket):
 
 
 def test_probe_returns_as_soon_as_the_first_candidate_replies(fake_socket):
-    fake_socket.replies = [_from("10.0.0.1", b"AiM-EVO5-00740-Car"), _from("10.1.2.3")]
+    fake_socket.replies = [_from("10.0.0.1", _ident("Car")), _from("10.1.2.3")]
 
-    assert aim_discovery.probe_device_ips() == ("10.0.0.1", b"AiM-EVO5-00740-Car")
+    assert aim_discovery.probe_device_ips() == ("10.0.0.1", _ident("Car"))
     assert fake_socket.instances[0].recv_calls == 1
 
 
 def test_probe_prefers_the_earliest_candidate_over_the_earliest_reply(fake_socket):
     fake_socket.replies = [
-        _from("192.168.4.1", b"fourth"),
-        _from("10.1.2.3", b"bcast"),
-        _from("192.168.137.1", b"second"),
+        _from("192.168.4.1", _ident("fourth")),
+        _from("10.1.2.3", _ident("bcast")),
+        _from("192.168.137.1", _ident("second")),
     ]
 
-    assert aim_discovery.probe_device_ips() == ("192.168.137.1", b"second")
+    assert aim_discovery.probe_device_ips() == ("192.168.137.1", _ident("second"))
 
 
 def test_probe_falls_back_to_the_first_broadcast_reply(fake_socket):
-    fake_socket.replies = [_from("10.1.2.3", b"bcast"), _from("10.1.2.4", b"other")]
+    fake_socket.replies = [_from("10.1.2.3", _ident("bcast")), _from("10.1.2.4", _ident("other"))]
 
-    assert aim_discovery.probe_device_ips() == ("10.1.2.3", b"bcast")
+    assert aim_discovery.probe_device_ips() == ("10.1.2.3", _ident("bcast"))
+
+
+def test_probe_ignores_a_reply_that_is_not_a_logger(fake_socket):
+    fake_socket.replies = [
+        _from("10.0.0.1", b"not an AiM reply at all\nINJECTED LOG LINE"),
+        _from("10.1.2.3", _ident("real")),
+    ]
+
+    # The junk answered first and from the configured address; dropping it
+    # leaves the real logger's broadcast reply as the one we use.
+    assert aim_discovery.probe_device_ips() == ("10.1.2.3", _ident("real"))
+
+
+def test_remember_device_ignores_a_reply_that_is_not_a_logger():
+    from services import aim_device_cache
+
+    aim_discovery.remember_device("10.0.0.9", b"not an AiM reply at all")
+    assert aim_device_cache.get_cached() is None
+
+    aim_discovery.remember_device("10.0.0.9", _ident())
+    assert aim_device_cache.get_cached().serial == "00740"
 
 
 def test_probe_returns_none_when_nothing_replies(fake_socket):
@@ -146,10 +175,10 @@ def test_probe_skips_empty_replies_and_receive_errors(fake_socket):
         _from("10.0.0.1", b""),
         ConnectionResetError("ICMP port unreachable from an earlier probe"),
         OSError("message too long"),
-        _from("10.1.2.3", b"bcast"),
+        _from("10.1.2.3", _ident("bcast")),
     ]
 
-    assert aim_discovery.probe_device_ips() == ("10.1.2.3", b"bcast")
+    assert aim_discovery.probe_device_ips() == ("10.1.2.3", _ident("bcast"))
 
 
 def test_probe_keeps_going_past_addresses_it_cannot_send_to(fake_socket):
@@ -157,7 +186,7 @@ def test_probe_keeps_going_past_addresses_it_cannot_send_to(fake_socket):
     fake_socket.replies = [_from("192.168.137.1"), _from("10.1.2.3")]
 
     # 192.168.137.1 is the best address a probe reached, so its reply ends the wait.
-    assert aim_discovery.probe_device_ips() == ("192.168.137.1", b"reply")
+    assert aim_discovery.probe_device_ips() == ("192.168.137.1", _ident())
     (sock,) = fake_socket.instances
     assert [addr[0] for _data, addr in sock.sent] == ["192.168.137.1", "192.168.4.1", "255.255.255.255"]
     assert sock.recv_calls == 1
@@ -206,6 +235,12 @@ def test_parse_discovery_text_short_reply_skips_device_name():
     assert info["device_name"] == ""
 
 
+def test_parse_discovery_text_accepts_an_identity_without_a_vehicle():
+    info = aim_discovery.parse_discovery_text("10.0.0.1", b"AiM-MXS-123\x00")
+
+    assert (info["model"], info["serial"], info["vehicle"]) == ("MXS", "123", "")
+
+
 def test_parse_discovery_text_unrecognised_payload_returns_blank_fields():
     info = aim_discovery.parse_discovery_text("1.2.3.4", b"\x01\x02garbage")
 
@@ -233,13 +268,34 @@ def test_parse_discovery_text_leaves_fields_empty_on_junk(data):
     assert info["model"] == info["serial"] == info["vehicle"] == ""
 
 
-# Shape of a real EVO5 reply: name field at 0x14..0x54, SSID text further in.
-_REPLY = (
-    b"\xec\x00\x00\x00" + b"\x00" * 16
-    + b"UConn EV".ljust(0x40, b"\x00")
-    + b"\x00" * 40
-    + b"AiM-EVO5-00740-UConn-EV" + b"\x00" * 97
+# Every distinct reply our EVO5 sent across docs/protocol/captures/live1.pcapng
+# and live2.pcapng (236 bytes each; they differ only at offsets 12..19). A
+# filter that rejected one of these would make the app useless on real
+# hardware, so each is fed through discovery below.
+#   tcpdump -r docs/protocol/captures/live1.pcapng -nn -X 'udp port 36002'
+_CAPTURED_HEAD = "ec000000020000000a000001"
+_CAPTURED_MIDS = ("000002001e000000", "000002001e210000", "000003001e0a0000")
+_CAPTURED_TAIL = (
+    "55436f6e6e2d4556000000000000000000000000000000000000000000000000000000000000000000000000"
+    "000000000000000000000000000000000000000069646e0138001103b8010000c4d44d0001190d0001202800"
+    "0000000003000000000000000000000000000000000000000000000000000000000000000000000041694d2d"
+    "45564f352d30303734302d55436f6e6e2d455600000000000000000000000000000000001000000000000000"
+    "00000000000000000000000000000000000000000000000000000000000000000000000000000000"
 )
+_CAPTURED_REPLIES = tuple(
+    bytes.fromhex(_CAPTURED_HEAD + mid + _CAPTURED_TAIL) for mid in _CAPTURED_MIDS
+)
+
+_REPLY = _CAPTURED_REPLIES[1]
+
+
+@pytest.mark.parametrize("reply", _CAPTURED_REPLIES, ids=_CAPTURED_MIDS)
+def test_every_captured_reply_is_accepted(fake_socket, reply):
+    fake_socket.replies = [_from("10.0.0.1", reply)]
+
+    assert aim_discovery.probe_device_ips() == ("10.0.0.1", reply)
+    info = aim_discovery.parse_discovery_text("10.0.0.1", reply)
+    assert (info["model"], info["serial"], info["vehicle"]) == ("EVO5", "00740", "UConn-EV")
 
 
 def test_probe_round_trip_over_a_real_socket(monkeypatch):
