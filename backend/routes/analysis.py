@@ -239,7 +239,7 @@ def get_gps(session_id: str | None = Query(None)):
         valid = (np.abs(lat) > 0.1) & (np.abs(lon) > 0.1)
     if not valid.any():
         return JSONResponse({"gps": None})
-    ts = ts[valid]
+    ts, lat, lon = ts[valid], lat[valid], lon[valid]
 
     speed = None
     if speed_name:
@@ -251,8 +251,8 @@ def get_gps(session_id: str | None = Query(None)):
 
     return JSONResponse({"gps": {
         "timestamps": ts.tolist(),
-        "lat": lat[valid].tolist(),
-        "lon": lon[valid].tolist(),
+        "lat": lat.tolist(),
+        "lon": lon.tolist(),
         # null (not zeros) when the session has no GPS speed channel; units let
         # the client convert the trail colours.
         "speed": speed,
