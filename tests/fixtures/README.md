@@ -29,8 +29,9 @@ applies if the CSV sits in the same folder as the XRK.
 tests/fixtures/endurance_CT16-EV_Standardized_a_5816.xrk
 ```
 
-XRK files are gitignored (they are large). This folder is for **local** validation only
-unless you use Git LFS.
+XRK files are gitignored because they are large; `.gitignore` makes an exception for the
+canonical `endurance_CT16-EV_Standardized_a_5816` pair, which CI uses. Any other file you
+drop here stays local.
 
 ### 2. (Optional) Export reference CSV from Race Studio 3
 
@@ -63,17 +64,12 @@ Other channels generally match when the RS units row matches the log channel uni
 
 ### 3. Run validation (from repo root)
 
-Sanity only (no Race Studio export needed):
-
 ```powershell
 .venv\Scripts\python.exe scripts\validate_dll.py tests/fixtures
 ```
 
-With a paired `_rs.csv`, compares **all 102 DLL channels** against matching RS columns by default:
-
-```powershell
-.venv\Scripts\python.exe scripts\validate_dll.py tests/fixtures
-```
+Without a `_rs.csv` this is a parse sanity check. With a paired `_rs.csv` it compares every
+DLL channel against the matching RS column.
 
 Add `-v` to print every ok/skip line. Limit to specific channels with `--channels "GPS Speed" "RPM"`.
 
@@ -97,5 +93,5 @@ See [docs/CI.md](../../docs/CI.md) for the CI jobs.
 | Purpose | Path |
 |---------|------|
 | Validation fixtures (recommended) | `tests/fixtures/` |
-| App session cache (upload/browser) | `data/sessions/` (gitignored) |
+| App session cache (upload/browser) | `backend/data/sessions/` (gitignored) |
 | DLL binary | `backend/vendor/MatLabXRK-2017-64-ReleaseU.dll` (gitignored) |

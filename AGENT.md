@@ -4,7 +4,7 @@
 
 QuickScope is a racing telemetry analysis tool for AiM XRK log files. It has a Python backend that parses files using the **AiM Race Studio 3 DLL** (primary, Windows) with **libxrk** as fallback, and a React frontend that renders channel data on a custom HTML5 Canvas chart engine.
 
-It is a local-only single-user app. The backend holds one parsed session in memory. There is no database, no auth, no multi-user support.
+It is a local-only single-user app. The backend keeps the last few parsed sessions in an in-memory LRU (`services/session_cache.py`, `MAX_ENTRIES`). There is no database, no auth, no multi-user support.
 
 ## Folder map
 
@@ -32,7 +32,7 @@ It is a local-only single-user app. The backend holds one parsed session in memo
 4. When a channel is activated (clicked in sidebar), `GET /api/data?channels=Name` fetches its samples
 5. Sample data (`{timestamps: ms[], values: float[]}`) is stored in `session.samples` Map
 6. Canvas chart reads from `session.samples` and renders on every `requestAnimationFrame`
-7. Derived channels compute client-side using fetched data from other channels
+7. Derived channels compute from other channels' fetched samples: formulas in the browser, `python` scripts on the backend
 
 ## Backend API (backend/routes/)
 
@@ -46,6 +46,7 @@ All endpoints prefixed with `/api/`. The backend keeps one *active* session (the
 | `/api/laps` | GET | Lap timing data |
 | `/api/gps` | GET | GPS lat/lon/speed (filtered for valid fixes) |
 | `/api/export?channels=A,B` | GET | CSV download with interpolated timebase |
+| `/api/derived/evaluate` | POST | Run a derived channel's Python script against supplied samples (`services/derived_eval.py`) |
 | `/api/health` | GET | `{"app": "quickscope"}`; the Electron shell waits for this before opening the window |
 
 `parse_xrk()` returns a `LogFile` with channels as a `dict[str, pyarrow.Table]` where each table has columns `timecodes` (int64 ms) and the channel value column. Metadata is a plain dict. Laps is a PyArrow table with `num`, `start_time`, `end_time`.
@@ -91,13 +92,15 @@ This is the most complex component. Key design:
 
 ### Derived channels
 
-Users can create computed channels using math expressions (`Spd1 * 0.621371`) or JavaScript code. The formula engine in `formula-engine.ts` is a recursive-descent parser supporting:
+A derived channel is either a `formula` or a `python` script (`DerivedChannel.mode`). Formulas evaluate in the browser; Python scripts POST to `/api/derived/evaluate` and run on the backend through the restricted evaluator in `services/derived_eval.py`.
+
+The formula engine in `formula-engine.ts` is a recursive-descent parser supporting:
 - Operators: `+`, `-`, `*`, `/`, `^` (right-associative)
-- Functions: `abs`, `sqrt`, `sin`, `cos`, `diff`, `smooth`, `delay`
+- Functions: the `FUNCTIONS` registry in `formula-engine.ts`; `FUNCTION_HELP` derives the picker and autocomplete list from it
 - Channel names as variables (auto-resolved to sample arrays)
 - Cross-channel interpolation for different sample rates
 
-Derived channel data lives in `derivedSamplesMap` (separate from `session.samples`). Both the chart and analysis panel check both maps when resolving channel data.
+Derived channel samples live in `derivedSamplesMap`, separate from `session.samples`. Read both through `resolveChannel` / `resolveSamples` in `lib/resolve-channel.ts` rather than indexing the two maps yourself.
 
 ### Live view (components/LiveView.tsx + components/live/)
 
@@ -121,7 +124,7 @@ The live dashboard always renders, connected or not; the header pill and a slim 
 
 1. Add the tab ID to `AnalysisTab` type in `useXRKStore.ts`
 2. Add entry to `TABS` array in `AnalysisPanel.tsx`
-3. Create the tab component in the same file
+3. Create the tab component under `components/analysis/`
 4. Pass required props from the `AnalysisPanel` render
 
 ### Adding a new channel property from libxrk
@@ -165,6 +168,8 @@ npm run build
 - AiM `MatLabXRK-2017-64-ReleaseU.dll` — primary parser on Windows (proprietary; see `backend/vendor/README.md`)
 - `fastapi` + `uvicorn` — HTTP server
 - `python-multipart` — file upload handling
+- `pyarrow` — channel tables returned by `parse_xrk()`
+- `numpy` — sample arrays, derived-channel evaluation
 
 ### Node (package.json)
 - React 18 + Vite 7 + TypeScript
@@ -172,12 +177,12 @@ npm run build
 - Leaflet for the GPS map
 - lucide-react for icons
 - react-grid-layout for the live dashboard grid
-- No charting library (custom Canvas)
+- plotly.js-dist-min for the histogram and X/Y analysis tabs (`analysis/usePlotlyChart.ts`); the strip chart is custom Canvas
 - No state management library (custom hook)
 
 ## Known limitations
 
-- Single file at a time — loading a new file replaces the current session
+- One session on screen per window (`AppState.session`); loading a file replaces it, though the backend keeps the previous parses cached
 - GPS data quality depends on GPS fix; primary DLL path uses AiM's GPS computations, fallback libxrk derives lat/lon from ECEF
 - Derived channels recompute from scratch each time (no incremental updates)
 - Export CSV interpolates all channels to the highest-rate channel's timebase, which can produce very large files

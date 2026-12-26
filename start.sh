@@ -52,7 +52,6 @@ else
     PYTHON=python3
 fi
 
-# Create venv if missing
 if [ ! -d ".venv" ]; then
     echo "Creating Python virtual environment (.venv)..."
     "$PYTHON" -m venv .venv
@@ -60,7 +59,6 @@ fi
 
 VENV_PY=".venv/bin/python"
 
-# Install Python deps if missing or requirements.txt changed since the last install
 PY_STAMP=".venv/.requirements-installed"
 if [ ! -f "$PY_STAMP" ] || [ backend/requirements.txt -nt "$PY_STAMP" ] \
     || ! "$VENV_PY" -c "import libxrk" 2>/dev/null; then
@@ -95,17 +93,14 @@ stop_listener_on_port() {
 stop_listener_on_port 8000
 stop_listener_on_port 5173
 
-# Start backend
 echo "Starting QuickScope backend on :8000 (parser: $PARSER_MODE)..."
 (cd backend && exec "../$VENV_PY" -m uvicorn main:app --host 127.0.0.1 --port 8000) &
 BACKEND_PID=$!
 
-# Start frontend dev server
 echo "Starting QuickScope frontend on :5173..."
 npm run dev &
 FRONTEND_PID=$!
 
-# Cleanup on exit
 trap "kill $BACKEND_PID $FRONTEND_PID 2>/dev/null; exit" INT TERM EXIT
 
 echo ""

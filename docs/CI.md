@@ -26,7 +26,7 @@ Desktop installers are **not** built on PRs. Use `workflow_dispatch` input `skip
 
 Run from **Actions → Release → Run workflow**. `prepare` reads the version from `package.json` and fails immediately if tag `v<version>` already exists. The `build` matrix (win-x64, mac-arm64, mac-x64-intel, linux-x64, linux-arm64) then produces installers, and `release` creates the tag on the selected commit and publishes a GitHub Release with every installer attached. Release assets never expire; the intermediate workflow artifacts are kept for one day.
 
-Parser coverage uses pytest markers (`dll`, `libxrk`) — there are no separate “regression” workflow files.
+**macOS desktop:** `desktop-build` passes a single-arch `mac.target` override per job. arm64 builds on `macos-latest`; x64 builds on `macos-15-intel` (native Intel, not cross-compile). **Linux desktop:** x64 and arm64 use `ubuntu-latest` / `ubuntu-24.04-arm`; both need `libasound2t64` (not `libasound2`). **No Windows arm64 build:** PyPI has no `pyarrow` `win_arm64` wheels ([apache/arrow#47195](https://github.com/apache/arrow/issues/47195)), and compiling Arrow C++ in CI is too slow. Windows on ARM runs the `win-x64` installer under built-in x64 emulation. Revisit once official wheels ship.
 
 ## Parser fixtures
 
@@ -35,7 +35,7 @@ DLL and libxrk tests need a real `.xrk` in `tests/fixtures/`. The canonical pair
 - `tests/fixtures/endurance_CT16-EV_Standardized_a_5816.xrk`
 - `tests/fixtures/endurance_CT16-EV_Standardized_a_5816_rs.csv`
 
-**Docker note:** Production Linux deployments use libxrk via `docker compose` (see the `docker` CI job). The AiM DLL runs only on Windows (dev machines and the `windows` job).
+**Docker note:** the `docker compose` dev stack always parses with libxrk (see the `docker` CI job). The AiM DLL runs only on Windows (dev machines and the `windows` job).
 
 The Windows job fetches the MatLabXRK DLL from [laz-/xrk](https://github.com/laz-/xrk) at a pinned commit.
 
@@ -67,12 +67,12 @@ scripts/publish_aim_streams_release.sh
 ## Required checks (to do)
 
 The `main` ruleset has no required status checks, so a red CI run does not block a merge. A repo admin
-should add `backend`, `windows`, `frontend`, `audit` and `docker` as required checks.
+should add `backend`, `windows`, `frontend`, `freeze`, `audit` and `docker` as required checks.
 
 ## Local commands
 
 ```powershell
-npm run test          # unit regression (no DLL)
+npm run test          # unit regression (no DLL, no libxrk fixtures)
 npm run test:libxrk   # libxrk parser on XRK fixtures (no DLL)
 npm run test:dll      # DLL integration (Windows + fixtures)
 npm run check         # TypeScript only
@@ -98,5 +98,3 @@ npm run check         # TypeScript only
 | Frontend | `client/src/**/*.test.ts(x)` | Vitest (`frontend` job) |
 
 Skip the slow layers while iterating: `pytest -m "not dll and not libxrk and not e2e"`.
-
-**macOS desktop:** `desktop-build` passes a single-arch `mac.target` override per job. arm64 builds on `macos-latest`; x64 builds on `macos-15-intel` (native Intel, not cross-compile). **Linux desktop:** x64 and arm64 use `ubuntu-latest` / `ubuntu-24.04-arm`; both need `libasound2t64` (not `libasound2`). **No Windows arm64 build:** PyPI has no `pyarrow` `win_arm64` wheels ([apache/arrow#47195](https://github.com/apache/arrow/issues/47195)), and compiling Arrow C++ in CI is too slow. Windows on ARM runs the `win-x64` installer under built-in x64 emulation. Revisit once official wheels ship.

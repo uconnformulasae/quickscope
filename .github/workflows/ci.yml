@@ -185,7 +185,6 @@ jobs:
         with:
           node-version: '22'
 
-      # The moderate minimatch advisories under electron-builder need a forced downgrade to fix.
       - name: npm audit
         run: npm audit --audit-level=high
 

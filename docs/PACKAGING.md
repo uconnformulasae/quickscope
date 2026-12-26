@@ -1,7 +1,7 @@
 # QuickScope — Packaging & Release Guide
 
 Turns the dev app (Python backend + React frontend) into a double-click
-installer for Mac and Windows.
+installer for Mac, Windows and Linux.
 
 ## What users get
 
@@ -45,6 +45,7 @@ QuickScope.app / QuickScope.exe
 └─ User data directory               (persists across reinstalls)
      macOS:    ~/Library/Application Support/QuickScope/data/
      Windows:  %APPDATA%/QuickScope/data/
+     Linux:    ~/.config/QuickScope/data/
 ```
 
 The Electron main process (`electron/main.cjs`) picks a free port, starts the
@@ -81,7 +82,8 @@ npm run dist:win     # Only works on Windows
 ```
 
 Cross-platform limitation: you cannot build a Windows installer from a Mac
-(and vice-versa). Use GitHub Actions — it runs all three platforms in parallel.
+(and vice-versa). Use GitHub Actions — its matrix runs every installer in
+parallel on a native runner.
 
 ## Releasing (via GitHub Actions)
 
