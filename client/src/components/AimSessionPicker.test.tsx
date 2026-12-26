@@ -106,6 +106,9 @@ describe('AimSessionPicker', () => {
   });
 
   it('reports per-file failures from the pull', async () => {
+    // Freeze the progress poll: once the pull has settled its next tick would
+    // call onDownloaded, so a slow run would otherwise see that call.
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     routes['/api/aim/sessions'] = () => ({ ok: true, sessions: deviceSessions });
     routes['/api/aim/pull'] = () => ({ ok: false, downloaded: [], errors: ['a_0002.xrk: timeout'] });
     routes['/api/aim/pull/progress'] = () => ({ active: false });
@@ -117,6 +120,7 @@ describe('AimSessionPicker', () => {
 
     expect(await screen.findByText('1 download(s) failed: a_0002.xrk: timeout')).toBeTruthy();
     expect(props.onDownloaded).not.toHaveBeenCalled();
+    vi.useRealTimers();
   });
 
   it('reports a top-level pull error', async () => {
