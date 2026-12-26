@@ -75,6 +75,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          # Nothing here talks to the remote, so the build toolchain and the
+          # signing steps never see a git token. "prepare" keeps its token for
+          # the git ls-remote tag check.
+          persist-credentials: false
 
       - name: Linux desktop dependencies
         if: matrix.platform == 'linux'
