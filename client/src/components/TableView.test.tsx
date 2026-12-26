@@ -109,6 +109,7 @@ describe('AnalysisPanel', () => {
     xyXChannelId: null,
     xyYChannelId: null,
     onXYChannelChange: () => {},
+    onNavigateToTime: () => {},
     derivedChannels: [],
     derivedSamplesMap: new Map(),
     cursorStore: createCursorStore(),
