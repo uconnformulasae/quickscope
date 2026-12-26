@@ -138,9 +138,7 @@ export function SessionHeader({
           {lapCount > 0 && (
             <MetaPill icon={<Gauge className="w-3 h-3" />} value={`${lapCount} laps`} />
           )}
-          {metadata.venue && metadata.venue !== 'Unknown' && (
-            <MetaPill icon={<MapPin className="w-3 h-3" />} value={metadata.venue} />
-          )}
+          <MetaPill icon={<MapPin className="w-3 h-3" />} value={metadata.venue} />
         </div>
       )}
 
