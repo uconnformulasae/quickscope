@@ -15,13 +15,13 @@ interface SessionHeaderProps {
   onToggleLeft: () => void;
   onToggleRight: () => void;
   onFileSelected: (file: File) => void;
-  onExportOpen?: () => void;
+  onExportOpen: () => void;
   onBack: () => void;
   theme: Theme;
   onToggleTheme: () => void;
   viewMode: 'chart' | 'table';
   onViewModeChange: (mode: 'chart' | 'table') => void;
-  onSessionInfoOpen?: () => void;
+  onSessionInfoOpen: () => void;
 }
 
 export function SessionHeader({
@@ -177,7 +177,7 @@ export function SessionHeader({
                 <Upload className="w-3.5 h-3.5" />
                 Load File
               </button>
-              {session && onExportOpen && (
+              {session && (
                 <button
                   onClick={() => { onExportOpen(); setMenuOpen(false); }}
                   className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
@@ -186,7 +186,7 @@ export function SessionHeader({
                   Export CSV
                 </button>
               )}
-              {session && onSessionInfoOpen && (
+              {session && (
                 <button
                   onClick={() => { onSessionInfoOpen(); setMenuOpen(false); }}
                   className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"

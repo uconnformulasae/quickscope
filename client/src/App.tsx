@@ -415,13 +415,13 @@ export default function App() {
         onToggleLeft={toggleLeftSidebar}
         onToggleRight={toggleRightSidebar}
         onFileSelected={handleFileSelected}
-        onExportOpen={session ? () => setExportDialogOpen(true) : undefined}
+        onExportOpen={() => setExportDialogOpen(true)}
         onBack={handleBackToBrowser}
         theme={theme}
         onToggleTheme={toggleTheme}
         viewMode={state.viewMode}
         onViewModeChange={setViewMode}
-        onSessionInfoOpen={session ? () => setSessionInfoOpen(true) : undefined}
+        onSessionInfoOpen={() => setSessionInfoOpen(true)}
       />
 
       <div className="flex flex-1 min-h-0 overflow-hidden">
