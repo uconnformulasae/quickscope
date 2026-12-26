@@ -133,8 +133,38 @@ Optional env overrides:
 |----------|---------|
 | `QUICKSCOPE_DATA_DIR` | Override `backend/data` location |
 | `QUICKSCOPE_PARSER` | `libxrk` or `aim_dll` (same as start-script flags) |
-| `QUICKSCOPE_ALLOWED_HOSTS` | Comma-separated hostnames/IPs, besides this machine, that the backend and dev server answer to. Unset by default: QuickScope is local-only. To open it from another device, set this to the host machine's LAN address and bind to it (`--host 0.0.0.0`, `HOST=0.0.0.0 npm run dev`, or `QUICKSCOPE_BIND=0.0.0.0` for Docker). |
+| `QUICKSCOPE_ALLOWED_HOSTS` | Comma-separated hostnames/IPs, besides this machine, that the backend and dev server answer to. Unset by default: QuickScope is local-only. See [Opening QuickScope to other devices](#opening-quickscope-to-other-devices). |
+| `QUICKSCOPE_API_TOKEN` | Secret the API requires in the `X-QuickScope-Token` header. The desktop app makes a fresh one per launch; set it yourself only when serving other devices. |
 | `AIM_XRK_DLL` | Path to `MatLabXRK-2017-64-ReleaseU.dll` |
+
+### Opening QuickScope to other devices
+
+By default QuickScope answers only this machine and needs no setup. Anyone who
+can reach the API can delete sessions and run derived-channel scripts, so a
+backend the network can reach is refused unless you give it a token:
+
+```bash
+export QUICKSCOPE_API_TOKEN=$(python -c 'import secrets; print(secrets.token_urlsafe(32))')
+export QUICKSCOPE_ALLOWED_HOSTS=192.168.1.50      # this machine's LAN address
+QUICKSCOPE_HOST=0.0.0.0 python backend/entry.py   # refuses to start without the token
+HOST=0.0.0.0 npm run dev
+```
+
+Open the UI on the other device with the token in the URL fragment:
+
+```
+http://192.168.1.50:5173/#token=<the token>
+```
+
+The fragment never leaves the browser, so the token stays out of server logs.
+The UI moves it into that tab's `sessionStorage` and drops it from the address
+bar, so reloads keep working and the URL is safe to show on a screen.
+
+For Docker, put `QUICKSCOPE_API_TOKEN` (and `QUICKSCOPE_ALLOWED_HOSTS`, plus
+`QUICKSCOPE_BIND=0.0.0.0` to reach it from another device) in a `.env` file
+next to `docker-compose.yml`. The container is reached over its bridge address
+rather than loopback, so the browser needs the token even when the port is
+published on `127.0.0.1` only.
 
 ## AiM Device Connection
 

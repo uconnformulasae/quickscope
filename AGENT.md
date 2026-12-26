@@ -4,7 +4,7 @@
 
 QuickScope is a racing telemetry analysis tool for AiM XRK log files. It has a Python backend that parses files using the **AiM Race Studio 3 DLL** (primary, Windows) with **libxrk** as fallback, and a React frontend that renders channel data on a custom HTML5 Canvas chart engine.
 
-It is a local-only single-user app. The backend keeps the last few parsed sessions in an in-memory LRU (`services/session_cache.py`, `MAX_ENTRIES`). There is no database, no auth, no multi-user support.
+It is a local-only single-user app. The backend keeps the last few parsed sessions in an in-memory LRU (`services/session_cache.py`, `MAX_ENTRIES`). There is no database and no multi-user support; authentication is a single per-launch token (`backend/auth.py`).
 
 ## Folder map
 
@@ -15,7 +15,7 @@ It is a local-only single-user app. The backend keeps the last few parsed sessio
 | `backend/routes/` | HTTP and WebSocket endpoints: `sessions.py`, `analysis.py`, `settings.py`, `live.py`, `live_layouts.py` |
 | `backend/parsers/` | XRK parsing: `aim_dll.py` (AiM DLL, Windows), the libxrk path with `libxrk_fixup.py`, `log_adapter.py`, `parse_gate.py` |
 | `backend/services/` | Session and settings stores, lap detection, CSV export, GPS preview, derived channels, the AiM WiFi client (`aim_*`) |
-| `backend/state.py`, `config.py`, `origins.py`, `sanitize.py`, `entry.py` | In-memory session state, data dir, local-only middleware, input validation, PyInstaller entry point |
+| `backend/state.py`, `config.py`, `origins.py`, `auth.py`, `sanitize.py`, `entry.py` | In-memory session state, data dir, local-only middleware, the API token, input validation, PyInstaller entry point |
 | `client/src/App.tsx` | Root component, view routing |
 | `client/src/lib/` | `api.ts`, the `useXRKStore.ts` store, `cursorStore.ts`, chart drawing (`chart-draw.ts`, `chart-cursors.ts`, `chart-export.ts`), `formula-engine.ts`, `units.ts`, `xrk-parser.ts` (types only) |
 | `client/src/components/` | `TelemetryChart.tsx`, `AnalysisPanel.tsx`, `ChannelSidebar.tsx`, `SessionBrowser.tsx`, `LiveView.tsx`, `GPSMapView.tsx`, dialogs; subfolders `analysis/`, `live/`, `settings/`, `formula/` |
@@ -57,7 +57,9 @@ All endpoints prefixed with `/api/`. The backend keeps one *active* session (the
 
 GPS timecodes are session time, the same clock as every other channel: libxrk's wall-clock GPS timecodes are rebased once at parse time (`parsers/libxrk_fixup.py`), and `/api/gps` and GPS lap detection return them as-is, so the map cursor and GPS-detected laps line up with the chart even when GPS gets its first fix late.
 
-**Local only:** `origins.LocalOnlyMiddleware` rejects any request whose `Host` is not this machine or whose `Origin` is not the local UI. `Origin: null` is deliberately not trusted. Set `QUICKSCOPE_ALLOWED_HOSTS` (comma-separated hostnames/IPs) to serve other machines.
+**Local only:** `origins.LocalOnlyMiddleware` rejects any request whose `Host` is not this machine or whose `Origin` is not one of the exact UI origins (the Vite ports, the backend's own port, `app://quickscope`). `Origin: null` is deliberately not trusted, and nor is a no-Origin request the browser labelled `Sec-Fetch-Site: cross-site`. Set `QUICKSCOPE_ALLOWED_HOSTS` (comma-separated hostnames/IPs) to serve other machines.
+
+**API token:** `auth.TokenMiddleware` requires `QUICKSCOPE_API_TOKEN` in the `X-QuickScope-Token` header on every `/api` call when one is configured; the live WebSocket carries it as a subprotocol, since browsers cannot set headers on a handshake. Electron makes a token per launch, passes it to the backend in the environment, and checks the backend knows it by sending `/api/health?nonce=` and verifying the HMAC. With no token the API answers only clients that reached it over loopback, which is why `npm run dev` and the tests need no setup.
 
 ## Frontend key patterns
 
