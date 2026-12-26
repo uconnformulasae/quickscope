@@ -9,7 +9,7 @@ import 'leaflet/dist/leaflet.css';
 import { usePreferences } from '../lib/usePreferences';
 import { getConverter, resolveDisplayUnit } from '../lib/units';
 import { fixedRangeIn, gradientStops, sampleGradient, speedToT } from '../lib/gradients';
-import type { ChannelSample, LapMarker, XRKSession } from '../lib/xrk-parser';
+import { toSamples, type ChannelSample, type LapMarker, type XRKSession } from '../lib/xrk-parser';
 import type { DerivedChannel } from '../lib/useXRKStore';
 import { buildLapWindows, lapColor, segmentInLaps, selectedWindows, toSessionMs } from '../lib/lap-compare';
 import { nearestIndex } from '../lib/binary-search';
@@ -215,8 +215,7 @@ export function GPSMapView({
       .then(dataMap => {
         if (cancelled) return;
         const data = dataMap.get(colorChannelName);
-        const samples = data ? data.timestamps.map((t, i) => ({ timestamp: t, value: data.values[i] })) : [];
-        setFetchedColor({ sessionKey, name: colorChannelName, samples });
+        setFetchedColor({ sessionKey, name: colorChannelName, samples: data ? toSamples(data) : [] });
       })
       .catch(err => {
         console.error(`Failed to load ${colorChannelName} for the GPS trail:`, err);
