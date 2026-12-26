@@ -166,6 +166,24 @@ describe('GPS trail colour channel', () => {
     expect(consoleError).toHaveBeenCalled();
   });
 
+  it('colours by a derived channel from its evaluated samples', async () => {
+    localStorage.setItem('quickscope-preferences', JSON.stringify({ gpsColorChannel: 'Brake Bias' }));
+    const session = makeSession({ channels: new Map([[1, makeChannel(1, 'RPM', { units: 'rpm' })]]) });
+    render(
+      <PreferencesProvider>
+        <GPSMapView
+          sessionKey={session.metadata}
+          session={session}
+          derivedChannels={[{ id: 10001, name: 'Brake Bias', units: '%', mode: 'formula', expression: '1', color: '#fff' }]}
+          derivedSamplesMap={new Map([[10001, makeSamples([20, 40, 60, 80, 100])]])}
+        />
+      </PreferencesProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('gps-speed-legend').textContent).toContain('20 – 100 %'));
+    expect(fetchesOf('/api/data')).toHaveLength(0);
+  });
+
   it('falls back to speed when the saved channel is not in this session', async () => {
     localStorage.setItem('quickscope-preferences', JSON.stringify({ gpsColorChannel: 'Steering' }));
     renderMap();

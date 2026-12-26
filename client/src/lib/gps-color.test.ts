@@ -27,8 +27,7 @@ describe('colorChannelOptions', () => {
     const session = makeSession({ channels: new Map([[1, makeChannel(1, 'Brake')]]) });
     const options = colorChannelOptions(session, [derived(10001, 'Brake')], new Map([[10001, makeSamples([1])]]));
 
-    expect(options).toHaveLength(1);
-    expect(options[0].isDerived).toBe(false);
+    expect(options).toEqual([{ id: 1, name: 'Brake', units: '' }]);
   });
 });
 

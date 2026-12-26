@@ -15,6 +15,7 @@ import { buildLapWindows, lapColor, segmentInLaps, selectedWindows, toSessionMs 
 import { nearestIndex } from '../lib/binary-search';
 import { useDisplaySamples } from '../lib/useDisplaySamples';
 import { colorChannelOptions, formatLegendValue, valuesAtTimes } from '../lib/gps-color';
+import { resolveSamples } from '../lib/resolve-channel';
 
 /** Min/max without spreading — large GPS traces exceed the argument stack limit. */
 function rangeOf(values: number[]): [number, number] {
@@ -201,10 +202,10 @@ export function GPSMapView({
   );
   const colorChannel = colorOptions.find(o => o.name === prefs.gpsColorChannel) ?? null;
   const loadedColorSamples = colorChannel && session
-    ? (colorChannel.isDerived ? derivedSamplesMap.get(colorChannel.id) : session.samples.get(colorChannel.id))
+    ? resolveSamples(colorChannel.id, session, derivedSamplesMap)
     : undefined;
   const colorChannelName = colorChannel?.name ?? null;
-  const needsColorFetch = colorChannel != null && !colorChannel.isDerived && !loadedColorSamples?.length;
+  const needsColorFetch = colorChannel != null && !loadedColorSamples?.length;
 
   const [fetchedColor, setFetchedColor] = useState<FetchedColorChannel | null>(null);
   useEffect(() => {
@@ -360,7 +361,7 @@ export function GPSMapView({
         >
           <option value="">GPS speed</option>
           {colorOptions.map(o => (
-            <option key={`${o.isDerived ? 'd' : 's'}${o.id}`} value={o.name}>
+            <option key={o.id} value={o.name}>
               {o.name}{o.units ? ` (${display.unitOf(o.name, o.units)})` : ''}
             </option>
           ))}

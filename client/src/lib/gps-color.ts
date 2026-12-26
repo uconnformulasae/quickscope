@@ -7,7 +7,6 @@ export interface ColorChannelOption {
   id: number;
   name: string;
   units: string;
-  isDerived: boolean;
 }
 
 /**
@@ -22,12 +21,12 @@ export function colorChannelOptions(
 ): ColorChannelOption[] {
   const out: ColorChannelOption[] = [];
   for (const c of session.channels.values()) {
-    if (c.fileSampleCount > 0) out.push({ id: c.index, name: c.shortName, units: c.units, isDerived: false });
+    if (c.fileSampleCount > 0) out.push({ id: c.index, name: c.shortName, units: c.units });
   }
   const sessionNames = new Set(out.map(o => o.name));
   for (const d of derivedChannels) {
     if (sessionNames.has(d.name) || !derivedSamplesMap.get(d.id)?.length) continue;
-    out.push({ id: d.id, name: d.name, units: d.units, isDerived: true });
+    out.push({ id: d.id, name: d.name, units: d.units });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
