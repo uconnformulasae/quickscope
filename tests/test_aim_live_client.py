@@ -308,6 +308,50 @@ def test_stream_pays_micro_ack_itself_when_device_sends_no_q():
     assert micro_acks >= polls - 1  # the last poll's fallback may still be pending at close
 
 
+def test_stream_pays_exactly_one_micro_ack_when_one_q_is_withheld():
+    async def scenario():
+        async with FakeAimDevice(skip_q_on_poll=2) as device:
+            client = await connected_client(device)
+            setup_frames = len(device.received)
+            snaps = await take(client, 4)
+            await client.close()
+            return device, setup_frames, snaps
+
+    device, setup_frames, snaps = run(scenario())
+
+    assert len(snaps) == 4
+    # One micro-ack per poll STNC and never two, whether the reader pays it on
+    # the device's Q or the pump pays the fallback itself.
+    kinds = [
+        "stnc" if cmd == b"STNC" else f"stcp{len(payload)}"
+        for _conn, cmd, payload in device.received[setup_frames:]
+    ]
+    pairs = len(kinds) // 2
+    assert pairs >= 3
+    assert kinds[: 2 * pairs] == ["stnc", "stcp4"] * pairs
+
+
+def test_stream_keeps_polling_while_a_snapshot_is_missing():
+    """The pump must not block on a missing snapshot (RS3 doesn't either)."""
+
+    async def scenario():
+        async with FakeAimDevice(skip_live_on_poll=2) as device:
+            client = await connected_client(device)
+            snaps = await take(client, 4)
+            await client.close()
+            return device, snaps
+
+    device, snaps = run(scenario())
+
+    assert len(snaps) == 4
+    # A pump that waited for each snapshot would stall a whole SNAPSHOT_WAIT_S
+    # on the skipped cycle; the real gaps are one PUMP_PERIOD_S apart, so this
+    # bound catches that without failing on loaded-CI scheduling noise.
+    gaps = [b - a for a, b in zip(device.poll_times, device.poll_times[1:])]
+    assert len(gaps) >= 4
+    assert all(gap < aim_live.SNAPSHOT_WAIT_S / 4 for gap in gaps), gaps
+
+
 def test_stream_answers_mid_stream_date_request_without_extra_ack():
     async def scenario():
         async with FakeAimDevice(date_request_on_poll=2) as device:
