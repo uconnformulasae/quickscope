@@ -118,6 +118,21 @@ def test_connect_uses_cached_identity_when_discovering():
     assert (client.identity.model, client.identity.serial, client.identity.vehicle) == ("EVO5", "740", "CT16")
 
 
+def test_a_completed_live_session_pins_the_logger():
+    aim_device_cache.record_from_parsed({"ip": "127.0.0.1", "model": "EVO5", "serial": "740"})
+
+    async def scenario():
+        async with FakeAimDevice() as device:
+            client = AimLiveClient(host="10.9.9.9", port=device.port)
+            await client.connect(discover_first=True, timeout=2.0)
+            await client.close()
+
+    run(scenario())
+
+    # Later discovery accepts a broadcast reply only from this logger.
+    assert aim_device_cache.pinned_serial() == "740"
+
+
 def test_connect_discovers_device_when_nothing_cached(monkeypatch):
     async def found(*_a, **_k):
         return Identity(ip="127.0.0.1", model="EVO5", serial="740", vehicle="CT16")
