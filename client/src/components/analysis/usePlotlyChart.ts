@@ -1,4 +1,4 @@
-import { useEffect, useRef, type DependencyList, type RefObject } from 'react';
+import { useEffect, type DependencyList, type RefObject } from 'react';
 import { ensurePlotly, type Plotly } from './analysis-helpers';
 
 export interface PlotlyFigure {
@@ -30,55 +30,44 @@ export function fitPlotlyToFrame(plotly: Plotly, frame: HTMLElement, plot: HTMLE
 export function usePlotlyChart(
   frameRef: RefObject<HTMLDivElement>,
   chartRef: RefObject<HTMLDivElement>,
-  figure: (() => PlotlyFigure | null) | null,
+  figure: (() => PlotlyFigure) | null,
   deps: DependencyList,
 ) {
-  const plotted = useRef<{ plotly: Plotly; el: HTMLDivElement } | null>(null);
-
-  // Plotly's `responsive` only follows window resizes; dragging a sidebar
-  // resizes the frame alone and would leave the plot at its old box.
-  useEffect(() => {
-    const frame = frameRef.current;
-    if (!frame) return;
-    let raf = 0;
-    const observer = new ResizeObserver(() => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => {
-        const p = plotted.current;
-        if (p) fitPlotlyToFrame(p.plotly, frame, p.el);
-      });
-    });
-    observer.observe(frame);
-    return () => {
-      cancelAnimationFrame(raf);
-      observer.disconnect();
-    };
-  }, [frameRef]);
-
   useEffect(() => {
     if (!chartRef.current || !figure) return;
     // Plotly loads lazily; if the tab unmounts (or deps change) before it
     // arrives, don't render into the detached node -- that leaks a chart
     // (and, for scattergl, a WebGL context) that nothing will ever purge.
     let cancelled = false;
-    let drawn: { plotly: Plotly; el: HTMLDivElement } | null = null;
+    let teardown: (() => void) | null = null;
     ensurePlotly((plotly) => {
       const el = chartRef.current;
       const fig = !cancelled && el ? figure() : null;
       if (!el || !fig) return;
       const ready = plotly.react(el, fig.data, fig.layout, CONFIG);
-      drawn = plotted.current = { plotly, el };
       const fit = () => {
         if (!cancelled && frameRef.current) fitPlotlyToFrame(plotly, frameRef.current, el);
       };
       fit();
       void Promise.resolve(ready).then(fit);
+
+      // Plotly's `responsive` only follows window resizes; dragging a sidebar
+      // resizes the frame alone and would leave the plot at its old box.
+      let raf = 0;
+      const observer = new ResizeObserver(() => {
+        cancelAnimationFrame(raf);
+        raf = requestAnimationFrame(fit);
+      });
+      if (frameRef.current) observer.observe(frameRef.current);
+      teardown = () => {
+        cancelAnimationFrame(raf);
+        observer.disconnect();
+        plotly.purge(el);
+      };
     });
     return () => {
       cancelled = true;
-      if (!drawn) return;
-      drawn.plotly.purge(drawn.el);
-      if (plotted.current === drawn) plotted.current = null;
+      teardown?.();
     };
   }, deps);
 }

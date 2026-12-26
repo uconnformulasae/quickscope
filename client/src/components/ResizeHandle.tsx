@@ -8,8 +8,7 @@ interface ResizeHandleProps {
   /** The panel element being resized. */
   panelRef: React.RefObject<HTMLDivElement | null>;
   width: number;
-  /** No `max`: the panel can grow until it meets the other side of the row. */
-  bounds: { default: number; min: number; max?: number };
+  bounds: { default: number; min: number };
   onCommit: (width: number) => void;
   label: string;
 }
@@ -26,15 +25,12 @@ const KEYBOARD_STEP = 16;
 export function ResizeHandle({ side, panelRef, width, bounds, onCommit, label }: ResizeHandleProps) {
   const dragRef = useRef<{ startX: number; startWidth: number; current: number } | null>(null);
 
-  /** Upper bound for this drag: the rest of the row. There is no fixed cap,
-   *  so a sidebar can take the whole window minus the other fixed children. */
+  /** Upper bound for this drag: the rest of the row. */
   const maxForViewport = useCallback(() => {
     const panel = panelRef.current;
-    if (!panel?.parentElement) return bounds.max;
-    const available = panel.parentElement.clientWidth - otherChildrenWidth(panel);
-    const capped = bounds.max == null ? available : Math.min(bounds.max, available);
-    return Math.max(bounds.min, capped);
-  }, [panelRef, bounds.max, bounds.min]);
+    if (!panel?.parentElement) return undefined;
+    return Math.max(bounds.min, panel.parentElement.clientWidth - otherChildrenWidth(panel));
+  }, [panelRef, bounds.min]);
 
   const applyWidth = useCallback((next: number) => {
     const clamped = clampWidth(next, { min: bounds.min, max: maxForViewport() });
@@ -72,7 +68,6 @@ export function ResizeHandle({ side, panelRef, width, bounds, onCommit, label }:
     onCommit(drag.current);
   }, [onCommit]);
 
-  /** Double-click resets to the original fixed width. */
   const handleDoubleClick = useCallback(() => {
     onCommit(applyWidth(bounds.default));
   }, [applyWidth, bounds.default, onCommit]);
@@ -101,7 +96,7 @@ export function ResizeHandle({ side, panelRef, width, bounds, onCommit, label }:
       onPointerCancel={endDrag}
       onDoubleClick={handleDoubleClick}
       onKeyDown={handleKeyDown}
-      title={`Drag to resize · double-click to reset`}
+      title="Drag to resize · double-click to reset"
       className="group relative w-1 flex-shrink-0 cursor-col-resize bg-border/60 hover:bg-primary/60 focus:bg-primary/60 focus:outline-none transition-colors"
     >
       {/* Widen the grab target without widening the visible line. */}

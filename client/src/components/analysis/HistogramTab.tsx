@@ -28,10 +28,7 @@ export function HistogramTab({ session, activeChannels, channelId, onChannelChan
   const chan = effectiveChannelId != null ? resolveChannel(effectiveChannelId, session, derivedChannels, display) : null;
   const activeChan = activeChannels.find(ac => ac.channelId === effectiveChannelId);
 
-  const sampleCount = chan ? resolveSamples(chan.index, session, derivedSamplesMap, display, derivedChannels).length : 0;
-  const hasData = sampleCount > 0;
-
-  usePlotlyChart(frameRef, chartRef, chan && activeChan && hasData ? () => {
+  usePlotlyChart(frameRef, chartRef, chan && activeChan ? () => {
     const pc = getPlotlyColors();
     const values = resolveSamples(chan.index, session, derivedSamplesMap, display, derivedChannels).map(s => s.value);
     return {
@@ -68,7 +65,7 @@ export function HistogramTab({ session, activeChannels, channelId, onChannelChan
     };
   } : null,
   // chan is rebuilt each render when units convert; key on its identity fields.
-  [session, chan?.index, chan?.units, activeChan, theme, display]);
+  [session, chan?.index, chan?.units, activeChan, derivedChannels, derivedSamplesMap, theme, display]);
 
   return (
     <div className="p-2 flex flex-col gap-2 h-full min-h-0">
@@ -90,15 +87,9 @@ export function HistogramTab({ session, activeChannels, channelId, onChannelChan
         })}
       </select>
 
-      {chan && !hasData ? (
-        <div className="flex-1 flex items-center justify-center text-muted-foreground text-xs italic">
-          No data recorded for {chan.shortName} in this session
-        </div>
-      ) : (
-        <div ref={frameRef} data-plot-frame className="relative flex-1 min-h-0 min-w-0">
-          <div ref={chartRef} className="absolute inset-0" />
-        </div>
-      )}
+      <div ref={frameRef} data-plot-frame className="relative flex-1 min-h-0 min-w-0">
+        <div ref={chartRef} className="absolute inset-0" />
+      </div>
 
       {!chan && (
         <div className="flex items-center justify-center h-32 text-muted-foreground text-xs">
