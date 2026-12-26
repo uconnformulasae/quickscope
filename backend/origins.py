@@ -105,10 +105,13 @@ class LocalOnlyMiddleware:
         host = headers.get(b"host", b"").decode("latin-1")
         origin = headers[b"origin"].decode("latin-1") if b"origin" in headers else None
         # A request a site made without an Origin -- an <img>, a link, a no-cors
-        # GET -- leaves the checks above nothing to match on, but every current
-        # browser labels it cross-site. Non-browser clients send no such header.
+        # GET -- leaves the checks above nothing to match on, but the browser
+        # says where it came from. Another server on this machine counts as
+        # "same-site", since the port is not part of a site. What stays allowed
+        # is the API's own pages (same-origin) and a typed URL ("none"); a
+        # non-browser client sends no such header at all.
         site = headers.get(b"sec-fetch-site", b"").decode("latin-1")
-        from_a_site = origin is None and site == "cross-site"
+        from_a_site = origin is None and site in ("cross-site", "same-site")
         if is_allowed_host(host) and is_allowed_request_origin(origin) and not from_a_site:
             await self.app(scope, receive, send)
             return

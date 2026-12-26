@@ -50,12 +50,22 @@ def test_another_local_server_s_page_is_not_a_ui_origin(api_client, origin):
     assert api_client.get("/api/sessions", headers={"Origin": origin}).status_code == 403
 
 
-def test_a_site_s_originless_get_is_rejected(api_client):
+@pytest.mark.parametrize("site", ["cross-site", "same-site"])
+def test_a_site_s_originless_get_is_rejected(api_client, site):
     """A no-Origin GET (an <img>, a link, a no-cors fetch) has no Origin for the
-    guard to match, but the browser still labels it cross-site."""
-    assert api_client.get("/api/sessions", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
-    assert api_client.get("/api/sessions", headers={"Sec-Fetch-Site": "same-origin"}).status_code == 200
-    assert api_client.get("/api/sessions").status_code == 200  # curl, scripts, tests
+    guard to match, but the browser still says where it came from. A page on
+    another port of this machine is "same-site": the port is not part of a site."""
+    assert api_client.get("/api/sessions", headers={"Sec-Fetch-Site": site}).status_code == 403
+
+
+@pytest.mark.parametrize("site", ["same-origin", "none"])
+def test_the_api_s_own_pages_and_typed_urls_still_work(api_client, site):
+    assert api_client.get("/api/sessions", headers={"Sec-Fetch-Site": site}).status_code == 200
+
+
+def test_a_client_that_is_not_a_browser_is_unaffected(api_client):
+    """curl, scripts and the test suite send no Sec-Fetch-Site at all."""
+    assert api_client.get("/api/sessions").status_code == 200
 
 
 def test_allowed_hosts_env_opts_other_machines_in(api_client, monkeypatch):
