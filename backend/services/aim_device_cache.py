@@ -104,6 +104,15 @@ def pinned_serial() -> str:
         return _pinned_serial
 
 
+def pin_device(serial: str) -> None:
+    """Remember ``serial`` as the logger, after a TCP session with it."""
+    serial = serial.strip()
+    if not serial:
+        return
+    with _lock:
+        _pin_serial(serial)
+
+
 def _pin_serial(serial: str) -> None:
     """Remember ``serial`` as the logger. Call with ``_lock`` held."""
     global _pinned_serial

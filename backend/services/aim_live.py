@@ -55,7 +55,7 @@ from services.aim_discovery import (
     remember_device,
     resolve_device_host,
 )
-from services.aim_device_cache import get_cached
+from services.aim_device_cache import get_cached, pin_device
 from services.aim_download_trace import AimDownloadTrace
 from services.aim_keepalive import AimKeepalive
 from services.aim_live_layout import (
@@ -496,6 +496,10 @@ class AimLiveClient:
         )
         await self._run_live_handshake(timeout=timeout)
         self._handshake_done = True
+        if self.identity is not None and self.identity.serial:
+            # A finished handshake is the user's own session with this logger:
+            # from here on, discovery accepts a broadcast reply only from it.
+            pin_device(self.identity.serial)
         self._emit_trace("handshake_complete")
         logger.info(
             "AiM live connect: handshake complete on %s:%d",

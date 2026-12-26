@@ -1,7 +1,9 @@
 """Tests for shared AiM device cache (live + session pull)."""
 
+from services import aim_device_cache
 from services.aim_device_cache import (
     forget_device,
+    pin_device,
     get_cached,
     pinned_serial,
     record_from_parsed,
@@ -53,4 +55,14 @@ def test_forget_device_keeps_the_pin() -> None:
     forget_device()
 
     assert get_cached() is None
+    assert pinned_serial() == "00740"
+
+
+def test_a_pinned_logger_survives_a_restart(monkeypatch, tmp_path):
+    monkeypatch.setattr(aim_device_cache, "PIN_FILE", tmp_path / "aim_device_pin.json")
+    pin_device("00740")
+
+    # What a fresh process sees: nothing in memory, the pin on disk.
+    monkeypatch.setattr(aim_device_cache, "_pinned_serial", None)
+
     assert pinned_serial() == "00740"

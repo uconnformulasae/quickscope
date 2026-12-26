@@ -212,7 +212,7 @@ def test_configured_address_wins_over_a_broadcast_answer(fake_socket):
 
 def test_probe_ignores_a_reply_that_is_not_a_logger(fake_socket):
     fake_socket.replies = [
-        _from("10.0.0.1", b"not an AiM reply at all\nINJECTED LOG LINE"),
+        _from("10.0.0.1", b"some other service on this network"),
         _from("10.1.2.3", _ident("real")),
     ]
 
@@ -224,7 +224,7 @@ def test_probe_ignores_a_reply_that_is_not_a_logger(fake_socket):
 def test_remember_device_ignores_a_reply_that_is_not_a_logger():
     from services import aim_device_cache
 
-    aim_discovery.remember_device("10.0.0.9", b"not an AiM reply at all")
+    aim_discovery.remember_device("10.0.0.9", b"some other service on this network")
     assert aim_device_cache.get_cached() is None
 
     aim_discovery.remember_device("10.0.0.9", _ident())
