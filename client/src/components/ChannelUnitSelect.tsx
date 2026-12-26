@@ -1,13 +1,10 @@
 import type { CSSProperties } from 'react';
-import type { UnitSystem } from '../lib/usePreferences';
+import { usePreferences } from '../lib/usePreferences';
 import { overrideUnitOptions, resolveDisplayUnit } from '../lib/units';
 
 interface ChannelUnitSelectProps {
   shortName: string;
   rawUnit: string;
-  unitSystem: UnitSystem;
-  unitOverrides: Record<string, string>;
-  onPick: (unit: string) => void;
   /** Merged into the select when convertible; ignored for the static label. */
   selectClassName?: string;
   selectStyle?: CSSProperties;
@@ -20,19 +17,17 @@ interface ChannelUnitSelectProps {
 export function ChannelUnitSelect({
   shortName,
   rawUnit,
-  unitSystem,
-  unitOverrides,
-  onPick,
   selectClassName = '',
   selectStyle,
   labelClassName = 'text-xs text-muted-foreground flex-shrink-0',
   showStaticLabel = true,
 }: ChannelUnitSelectProps) {
+  const { prefs, update } = usePreferences();
   if (!rawUnit) return null;
 
-  const defaultUnit = resolveDisplayUnit(shortName, rawUnit, { unitSystem, unitOverrides: {} });
+  const defaultUnit = resolveDisplayUnit(shortName, rawUnit, { unitSystem: prefs.unitSystem, unitOverrides: {} });
   const unitOptions = overrideUnitOptions(rawUnit, defaultUnit);
-  const override = unitOverrides[shortName];
+  const override = prefs.unitOverrides[shortName];
 
   // No options means the unit has no alias, so it is shown exactly as logged.
   if (unitOptions.length === 0) {
@@ -42,6 +37,11 @@ export function ChannelUnitSelect({
 
   // The row's whole body is a toggle button, so clicks on the select must not reach it.
   const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
+  const pick = (unit: string) => {
+    const next = { ...prefs.unitOverrides };
+    if (unit) next[shortName] = unit; else delete next[shortName];
+    update({ unitOverrides: next });
+  };
 
   return (
     <select
@@ -49,7 +49,7 @@ export function ChannelUnitSelect({
       value={override && unitOptions.includes(override) ? override : ''}
       onClick={stop}
       onPointerDown={stop}
-      onChange={e => onPick(e.target.value)}
+      onChange={e => pick(e.target.value)}
       className={`flex-shrink-0 rounded border border-border/60 bg-muted/40 px-1 py-0 text-xs outline-none cursor-pointer hover:border-muted-foreground/40 focus:ring-1 focus:ring-ring ${selectClassName}`}
       style={selectStyle}
     >
