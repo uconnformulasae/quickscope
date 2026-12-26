@@ -68,7 +68,6 @@ export function ResizeHandle({ side, panelRef, width, bounds, onCommit, label }:
     onCommit(drag.current);
   }, [onCommit]);
 
-  /** Double-click resets to the original fixed width. */
   const handleDoubleClick = useCallback(() => {
     onCommit(applyWidth(bounds.default));
   }, [applyWidth, bounds.default, onCommit]);
@@ -97,7 +96,7 @@ export function ResizeHandle({ side, panelRef, width, bounds, onCommit, label }:
       onPointerCancel={endDrag}
       onDoubleClick={handleDoubleClick}
       onKeyDown={handleKeyDown}
-      title={`Drag to resize · double-click to reset`}
+      title="Drag to resize · double-click to reset"
       className="group relative w-1 flex-shrink-0 cursor-col-resize bg-border/60 hover:bg-primary/60 focus:bg-primary/60 focus:outline-none transition-colors"
     >
       {/* Widen the grab target without widening the visible line. */}
