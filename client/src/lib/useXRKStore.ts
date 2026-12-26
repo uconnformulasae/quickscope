@@ -286,20 +286,12 @@ export function useAppState() {
   }, []);
 
   const toggleChannel = useCallback((channelId: number, color: string) => {
-    setState(prev => {
-      const existing = prev.activeChannels.find(c => c.channelId === channelId);
-      if (existing) {
-        return {
-          ...prev,
-          activeChannels: prev.activeChannels.filter(c => c.channelId !== channelId),
-        };
-      } else {
-        return {
-          ...prev,
-          activeChannels: [...prev.activeChannels, { channelId, color }],
-        };
-      }
-    });
+    setState(prev => ({
+      ...prev,
+      activeChannels: prev.activeChannels.some(c => c.channelId === channelId)
+        ? prev.activeChannels.filter(c => c.channelId !== channelId)
+        : [...prev.activeChannels, { channelId, color }],
+    }));
   }, []);
 
   /** Deselect every channel on the chart (derived channel definitions are kept). */
