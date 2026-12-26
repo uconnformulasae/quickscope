@@ -6,9 +6,13 @@
  * just enough of them for components to mount.
  */
 import { afterEach } from 'vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 
 afterEach(cleanup);
+
+// The default 1 s findBy* wait times out on a loaded CI runner with every
+// worker rendering at once; a slow first render is not a failure.
+configure({ asyncUtilTimeout: 5000 });
 
 class ResizeObserverStub {
   private cb: ResizeObserverCallback;
