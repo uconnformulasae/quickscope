@@ -80,8 +80,22 @@ def _die_with_parent() -> None:
         pass
 
 
+def _no_crash_dialog() -> None:
+    """Let a faulting child exit at once on Windows (no error-reporting dialog).
+
+    Otherwise Windows keeps the dead process open behind a dialog, and the
+    parse waits out its full timeout instead of failing straight away.
+    """
+    if sys.platform == "win32":
+        import ctypes
+
+        sem_failcriticalerrors, sem_nogpfaulterrorbox = 0x0001, 0x0002
+        ctypes.windll.kernel32.SetErrorMode(sem_failcriticalerrors | sem_nogpfaulterrorbox)
+
+
 def _child_main(conn: Connection) -> None:
     """Parse whatever the parent sends until it closes the pipe."""
+    _no_crash_dialog()
     _die_with_parent()
     if os.getppid() == 1:
         return  # the backend died in the moment before the line above
