@@ -83,10 +83,11 @@ def probe_device_ips(timeout: float = 2.0) -> tuple[str, bytes] | None:
 
     The pick is the one probing a single address at a time would make: the
     earliest candidate that answers wins, and a device found only through the
-    broadcast ranks last. The broadcast finds a logger whose DHCP address is
-    no candidate, as Race Studio's first-time discovery does
-    (docs/protocol/aim-live-protocol.md §2.1). All probes share one
-    ``timeout``, so "no device" costs one wait rather than one per address.
+    broadcast ranks last (see ``_choose_device`` for who wins there). The
+    broadcast finds a logger whose DHCP address is no candidate, as Race
+    Studio's first-time discovery does (docs/protocol/aim-live-protocol.md
+    §2.1). All probes share one ``timeout``, so "no device" costs one wait
+    rather than one per address.
     """
     candidates = candidate_device_ips()
     addressed: _Reply | None = None

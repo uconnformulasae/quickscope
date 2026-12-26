@@ -73,8 +73,9 @@ def record_tcp_device(ip: str) -> None:
             _cached = replace(_cached, updated_monotonic=now)
         else:
             _cached = CachedDevice(ip=ip, updated_monotonic=now)
-        # A TCP session on port 2000 is the one thing only the real logger can
-        # answer, so that is where the device we trust is settled.
+        # Pin here rather than at discovery: status polling probes every few
+        # seconds on its own, while a TCP session means the user went to this
+        # device to list or stream.
         if _cached.serial:
             _pin_serial(_cached.serial)
 
