@@ -916,6 +916,20 @@ def test_settings_update_persists_and_ignores_unknown_keys(
     assert "evil" not in stored
 
 
+def test_saving_a_device_ip_drops_the_remembered_address(client_with_synthetic_log):
+    from services import aim_device_cache
+    from services.aim_discovery import resolve_device_host
+
+    aim_device_cache.record_from_parsed({"ip": "10.0.0.77", "serial": "00740"})
+
+    client_with_synthetic_log.put("/api/settings", json={"aim_device_ip": "10.0.0.1"})
+
+    # The address the user just saved decides the next dial, not an address a
+    # broadcast reply left behind.
+    assert aim_device_cache.get_cached() is None
+    assert resolve_device_host() == "10.0.0.1"
+
+
 def test_settings_partial_update_keeps_other_values(client_with_synthetic_log):
     c = client_with_synthetic_log
     c.put("/api/settings", json={"aim_device_ip": "1.2.3.4"})
