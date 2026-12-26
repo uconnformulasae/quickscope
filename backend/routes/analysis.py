@@ -20,7 +20,7 @@ from services import session_store, lap_detection, upload_log, gps_preview, deri
 from services.csv_export import parse_export_query, streaming_csv_response
 from state import (
     state, logger,
-    parse_file, extract_session_info, parse_recorded_at,
+    parse_file, extract_session_info,
     channel_meta, channel_data, channel_arrays, gps_channel_names,
 )
 
@@ -126,7 +126,7 @@ async def upload_file(
         track_name=meta.get("venue", ""),
         driver_name=meta.get("driver", ""),
         vehicle_name=meta.get("vehicle", ""),
-        recorded_at=parse_recorded_at(meta.get("date", ""), meta.get("time", "")),
+        recorded_at=info["recordedAt"],
         duration_s=info["durationMs"] / 1000,
         lap_count=info["lapCount"],
     )
