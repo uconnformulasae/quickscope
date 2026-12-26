@@ -34,8 +34,7 @@ _BLOCKED_NODES = (
     ast.Import, ast.ImportFrom, ast.ClassDef, ast.Global, ast.Nonlocal,
     ast.AsyncFunctionDef, ast.Await, ast.AsyncFor, ast.AsyncWith,
     ast.Try, ast.ExceptHandler,
-    # A class pattern's keyword names (``case float(real=r)``) are attributes
-    # read off the subject, but they are plain strings in the tree rather than
+    # Class patterns name attributes as plain strings rather than as
     # ``ast.Attribute`` nodes, so the allowlist below cannot see them.
     # ``ast.pattern`` is the base of every ``Match*`` pattern node.
     ast.Match, ast.match_case, ast.pattern,

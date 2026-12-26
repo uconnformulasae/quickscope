@@ -54,9 +54,6 @@ def test_uninitialised_buffers_and_raw_ndarray_are_not_exposed(name):
         _run(f"y = np.{name}")
 
 
-# A class pattern's keyword names are attributes read off the subject, but they
-# are plain strings in the syntax tree rather than attribute nodes, so the
-# allowlist never sees them. Every match construct is rejected instead.
 @pytest.mark.parametrize("script", [
     "match 1:\n    case 1:\n        y = 1",
     "match 1:\n    case other:\n        y = other",
