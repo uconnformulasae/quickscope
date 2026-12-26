@@ -90,7 +90,7 @@ def test_a_cache_file_that_is_not_an_object_is_recomputed(isolated_gps_cache, mo
     assert gps_preview.compute_preview(xrk, session_id) == built
 
 
-def test_warm_from_log_writes_disk(isolated_gps_cache):
+def test_warm_from_log_writes_disk(isolated_gps_cache, monkeypatch):
     xrk = isolated_gps_cache / "warm.xrk"
     xrk.write_bytes(b"warm")
     session_id = "sess-warm"
@@ -100,15 +100,8 @@ def test_warm_from_log_writes_disk(isolated_gps_cache):
         "pointCount": 5,
     }
 
-    class _FakeLog:
-        pass
-
-    original = gps_preview._preview_from_log
-    gps_preview._preview_from_log = lambda _log: preview
-    try:
-        gps_preview.warm_from_log(session_id, xrk, _FakeLog())
-    finally:
-        gps_preview._preview_from_log = original
+    monkeypatch.setattr(gps_preview, "_preview_from_log", lambda _log: preview)
+    gps_preview.warm_from_log(session_id, xrk, object())
 
     hit, cached = gps_preview._try_read_disk_cache(session_id, xrk)
     assert hit is True
