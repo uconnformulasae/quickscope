@@ -984,7 +984,7 @@ def test_legacy_railway_url_is_dropped_from_settings(client_with_synthetic_log, 
     assert "railway_url" not in res.json()
 
 
-def test_gps_preview_endpoint(client_with_synthetic_log, monkeypatch):
+def test_gps_preview_endpoint(client_with_synthetic_log):
     upload(client_with_synthetic_log)
     sid = client_with_synthetic_log.get("/api/sessions").json()[0]["id"]
     res = client_with_synthetic_log.get(f"/api/sessions/{sid}/gps-preview")

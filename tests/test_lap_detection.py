@@ -9,13 +9,9 @@ from services import lap_detection as ld
 from state import state
 
 
-def _detect(log):
-    return ld.detect_laps(log)
-
-
 def test_device_laps_win_over_everything():
     log = make_log({"RPM": ([0, 10], [1.0, 2.0], "")}, laps=[(0, 1000), (1000, 2200)])
-    laps, source = _detect(log)
+    laps, source = ld.detect_laps(log)
     assert source == "device"
     assert [(l["startTime"], l["endTime"]) for l in laps] == [(0, 1000), (1000, 2200)]
 
@@ -126,16 +122,16 @@ def test_beacon_flat_signal_and_short_signal_yield_nothing():
 def test_fallback_chain_uses_gps_then_beacon_then_none():
     ts, lat, lon = circuit_samples(3, 30, 10)
     gps_log = make_log({"GPS Latitude": (ts, lat, "deg"), "GPS Longitude": (ts, lon, "deg")})
-    laps, source = _detect(gps_log)
+    laps, source = ld.detect_laps(gps_log)
     assert source == "gps_auto" and len(laps) == 3
 
     bts = [i * 1000 for i in range(100)]
     bval = [1.0 if i % 25 == 0 and i else 0.0 for i in range(100)]
     beacon_log = make_log({"Lap Beacon": (bts, bval, "")})
-    laps, source = _detect(beacon_log)
+    laps, source = ld.detect_laps(beacon_log)
     assert source == "beacon_auto" and len(laps) == 2
 
-    laps, source = _detect(make_log({"RPM": ([0, 10], [1.0, 2.0], "")}))
+    laps, source = ld.detect_laps(make_log({"RPM": ([0, 10], [1.0, 2.0], "")}))
     assert (laps, source) == ([], "none")
 
 
@@ -166,7 +162,7 @@ def test_gps_laps_stay_on_session_time_when_gps_starts_late():
     assert laps[0]["endTime"] - laps[0]["startTime"] == pytest.approx(30_000, abs=1_500)
 
 
-def test_gps_trail_uses_session_time(api_client, monkeypatch):
+def test_gps_trail_uses_session_time(api_client):
     log = _late_gps_log()
     state.activate("s1", log, "late.xrk")
 

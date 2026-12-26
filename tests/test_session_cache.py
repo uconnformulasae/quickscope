@@ -39,7 +39,7 @@ def test_get_valid_invalidates_on_file_change(tmp_path):
     assert cache.get("id1") is None
 
 
-def test_active_entry_is_never_evicted_by_lru(tmp_path):
+def test_active_entry_is_never_evicted_by_lru():
     """Pulling or exporting other sessions must not unload the one on screen."""
     cache = SessionCache(max_entries=2)
     cache.put("a", object(), "a.xrk")

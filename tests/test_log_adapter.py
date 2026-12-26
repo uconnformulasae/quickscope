@@ -8,7 +8,6 @@ from parsers.log_adapter import (
     _build_laps,
     _build_metadata,
     _make_channel_table,
-    _normalize_channel_name,
     dll_to_logfile,
 )
 
@@ -48,17 +47,6 @@ class FakeDll:
 
     def get_venue_type_name(self, _idx):
         return "Test"
-
-
-def test_normalize_channel_name_maps_gps_aliases():
-    assert _normalize_channel_name("GPS_Speed") == "GPS Speed"
-    assert _normalize_channel_name("GPS_LatAcc") == "GPS LateralAcc"
-    assert _normalize_channel_name("GPS_Nsat") == "GPS Satellites"
-
-
-def test_normalize_channel_name_passes_through_unknown_names():
-    assert _normalize_channel_name("RPM") == "RPM"
-    assert _normalize_channel_name("GPS Latitude") == "GPS Latitude"
 
 
 def test_make_channel_table_schema_and_units():
@@ -121,13 +109,20 @@ def test_dll_to_logfile_builds_regular_and_gps_channels():
             ("", "x", [0.0], [1.0]),  # unnamed → skipped
             ("Empty", "x", [], []),  # no samples → skipped
         ],
-        gps=[("GPS_Speed", "km/h", [0.0, 100.0], [10.0, 11.0])],
+        gps=[
+            ("GPS_Speed", "km/h", [0.0, 100.0], [10.0, 11.0]),
+            ("GPS_Nsat", "#", [0.0], [8.0]),
+            ("GPS_LatAcc", "g", [0.0], [0.5]),
+            ("GPS Latitude", "deg", [0.0], [41.8]),  # already libxrk-style → kept
+        ],
         laps=[(0.0, 1.0)],
     )
 
     log = dll_to_logfile(dll, 0, "run.xrk")
 
-    assert set(log.channels) == {"RPM", "GPS Speed"}
+    assert set(log.channels) == {
+        "RPM", "GPS Speed", "GPS Satellites", "GPS LateralAcc", "GPS Latitude",
+    }
     assert log.channels["RPM"]["timecodes"].to_pylist() == [0, 1000]
     assert log.channels["GPS Speed"]["timecodes"].to_pylist() == [0, 100]
     assert log.laps.num_rows == 1

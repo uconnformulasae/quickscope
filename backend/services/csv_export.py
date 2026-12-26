@@ -18,37 +18,29 @@ from services.xrk_export import content_disposition, quickscope_export_basename
 _EXPORT_CHUNK_ROWS = 5000
 
 
-def parse_conversions(convert: str | None) -> dict[str, tuple[str, float, float]]:
-    """Parse the ``convert`` query param: JSON ``{name: {"unit", "scale", "offset"}}``.
-
-    Raises ``ValueError`` when it is malformed.
-    """
-    conversions: dict[str, tuple[str, float, float]] = {}
-    if not convert:
-        return conversions
-    try:
-        parsed = json.loads(convert)
-        if not isinstance(parsed, dict):
-            raise ValueError
-        for cname, spec in parsed.items():
-            unit = clean_text(str(spec["unit"]), max_len=MAX_UNIT_LEN, truncate=True)
-            scale, offset = float(spec["scale"]), float(spec.get("offset", 0.0))
-            if not (math.isfinite(scale) and math.isfinite(offset)):
-                raise ValueError("non-finite conversion")
-            conversions[cname] = (unit, scale, offset)
-    except (ValueError, TypeError, KeyError, AttributeError) as exc:
-        raise ValueError("Malformed convert parameter") from exc
-    return conversions
-
-
 def parse_export_query(
     channels: str, convert: str | None,
 ) -> tuple[list[str], dict[str, tuple[str, float, float]]]:
     """Channel names and conversions from the export routes' ``channels``/``convert`` params.
 
-    Raises ``ValueError`` (with a user-facing message) when either is unusable.
+    ``convert`` is JSON ``{name: {"unit", "scale", "offset"}}``. Raises
+    ``ValueError`` (with a user-facing message) when either is unusable.
     """
-    conversions = parse_conversions(convert)
+    conversions: dict[str, tuple[str, float, float]] = {}
+    if convert:
+        try:
+            parsed = json.loads(convert)
+            if not isinstance(parsed, dict):
+                raise ValueError
+            for cname, spec in parsed.items():
+                unit = clean_text(str(spec["unit"]), max_len=MAX_UNIT_LEN, truncate=True)
+                scale, offset = float(spec["scale"]), float(spec.get("offset", 0.0))
+                if not (math.isfinite(scale) and math.isfinite(offset)):
+                    raise ValueError("non-finite conversion")
+                conversions[cname] = (unit, scale, offset)
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            raise ValueError("Malformed convert parameter") from exc
+
     names = [n.strip() for n in channels.split(",") if n.strip()]
     if not names:
         raise ValueError("No channels specified")

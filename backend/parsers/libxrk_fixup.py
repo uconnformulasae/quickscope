@@ -38,7 +38,7 @@ def _session_duration_ms(log: LogFile) -> float:
     return duration_ms
 
 
-def _needs_epoch_rebase(timecodes: pa.ChunkedArray, duration_ms: float) -> bool:
+def _needs_rebase(timecodes: pa.ChunkedArray, duration_ms: float) -> bool:
     if timecodes[0].as_py() >= _EPOCH_THRESHOLD_MS:
         return True
     return duration_ms > 0 and timecodes[-1].as_py() > duration_ms * 2
@@ -79,7 +79,7 @@ def normalize_libxrk_timestamps(log: LogFile) -> LogFile:
         (name, table) for name, table in log.channels.items()
         if _is_gps_channel(name)
         and table.num_rows > 0
-        and _needs_epoch_rebase(table["timecodes"], duration_ms)
+        and _needs_rebase(table["timecodes"], duration_ms)
     ]
     if not to_rebase:
         return log

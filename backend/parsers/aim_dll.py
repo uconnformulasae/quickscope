@@ -7,6 +7,7 @@ developer package or place at backend/vendor/MatLabXRK-2017-64-ReleaseU.dll.
 
 from __future__ import annotations
 
+import os
 import sys
 from ctypes import CDLL, POINTER, Structure, byref, c_char_p, c_double, c_int
 from pathlib import Path
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
 DEFAULT_DLL_NAME = "MatLabXRK-2017-64-ReleaseU.dll"
+
 
 class AimDllError(Exception):
     """Error from AIM DLL operations."""
@@ -43,8 +45,6 @@ class _TimeStruct(Structure):
 
 def resolve_dll_path() -> Path | None:
     """Return the first existing DLL path, or None."""
-    import os
-
     candidates: list[Path] = []
     env = os.environ.get("AIM_XRK_DLL")
     if env:
@@ -134,7 +134,6 @@ class AimDll:
             fn = getattr(d, name)
             fn.argtypes = [c_int]
             fn.restype = c_char_p
-
 
         d.get_date_and_time.argtypes = [c_int]
         d.get_date_and_time.restype = POINTER(_TimeStruct)

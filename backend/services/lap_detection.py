@@ -48,23 +48,18 @@ def _haversine_m(lat1, lon1, lat2, lon2):
     return 2 * EARTH_R_M * np.arcsin(np.minimum(1.0, np.sqrt(a)))
 
 
-def _count_crossings(dist_m: np.ndarray, departure_m: float, return_m: float) -> int:
+def _count_crossings(dist_m: np.ndarray) -> int:
     """How many depart-then-return passes a distance-to-reference series has."""
     # 0 = inside the return radius, 2 = beyond the departure radius; the band
     # in between never changes state, so drop it. A crossing is then a 2 -> 0.
-    codes = np.where(dist_m <= return_m, 0, np.where(dist_m > departure_m, 2, 1))
+    codes = np.where(dist_m <= RETURN_RADIUS_M, 0, np.where(dist_m > DEPARTURE_RADIUS_M, 2, 1))
     codes = codes[codes != 1]
     if len(codes) < 2:
         return 0
     return int(np.count_nonzero((codes[:-1] == 2) & (codes[1:] == 0)))
 
 
-def _pick_reference(
-    lats: np.ndarray,
-    lons: np.ndarray,
-    departure_m: float,
-    return_m: float,
-) -> tuple[float, float]:
+def _pick_reference(lats: np.ndarray, lons: np.ndarray) -> tuple[float, float]:
     """A start/finish reference point that lies on the racing line.
 
     Candidates are spaced evenly by distance driven, so time parked in the
@@ -72,7 +67,7 @@ def _pick_reference(
     depart-and-return count is computed; points on the racing line share the
     same count (one per lap), so the most common non-zero count is the lap
     count. That deliberately ignores the maximum, which belongs to spots where
-    two parts of the track run within ``return_m`` of each other and would
+    two parts of the track run within ``RETURN_RADIUS_M`` of each other and would
     split every lap in two. Among candidates with that count, the earliest
     wins -- the first track point after leaving the pits.
     """
@@ -85,10 +80,7 @@ def _pick_reference(
     marks = np.linspace(0.0, travelled[-1], MAX_REFERENCE_CANDIDATES, endpoint=False)
     candidates = np.unique(np.searchsorted(travelled, marks))
 
-    counts = [
-        _count_crossings(np.hypot(xs - xs[i], ys - ys[i]), departure_m, return_m)
-        for i in candidates
-    ]
+    counts = [_count_crossings(np.hypot(xs - xs[i], ys - ys[i])) for i in candidates]
     nonzero = [c for c in counts if c > 0]
     if not nonzero:
         return float(lats[0]), float(lons[0])
@@ -113,14 +105,7 @@ def from_device(log) -> list[dict]:
     return out
 
 
-def from_gps(
-    timestamps_ms: list[float],
-    lats: list[float],
-    lons: list[float],
-    departure_m: float = DEPARTURE_RADIUS_M,
-    return_m: float = RETURN_RADIUS_M,
-    min_lap_s: float = MIN_LAP_S,
-) -> list[dict]:
+def from_gps(timestamps_ms: list[float], lats: list[float], lons: list[float]) -> list[dict]:
     """Detect laps by close-the-loop on GPS coordinates.
 
     `timestamps_ms` are session milliseconds, the same clock as every other
@@ -139,22 +124,22 @@ def from_gps(
     times = [t for t, _, _ in valid]
     lat_arr = np.array([la for _, la, _ in valid], dtype=np.float64)
     lon_arr = np.array([lo for _, _, lo in valid], dtype=np.float64)
-    ref_lat, ref_lon = _pick_reference(lat_arr, lon_arr, departure_m, return_m)
+    ref_lat, ref_lon = _pick_reference(lat_arr, lon_arr)
     dists = _haversine_m(ref_lat, ref_lon, lat_arr, lon_arr).tolist()
 
     has_departed = False
     # Starting on the line counts as the first crossing; otherwise lap timing
     # begins at the first crossing and everything before it is the out-lap.
-    last_crossing_t: Optional[float] = times[0] if dists[0] <= return_m else None
+    last_crossing_t: Optional[float] = times[0] if dists[0] <= RETURN_RADIUS_M else None
     laps: list[dict] = []
     for t, prev_dist, dist in zip(times[1:], dists, dists[1:]):
         if not has_departed:
-            has_departed = dist > departure_m
-        elif prev_dist > return_m and dist <= return_m:
+            has_departed = dist > DEPARTURE_RADIUS_M
+        elif prev_dist > RETURN_RADIUS_M and dist <= RETURN_RADIUS_M:
             if last_crossing_t is None:
                 last_crossing_t = t
                 has_departed = False
-            elif (t - last_crossing_t) / 1000.0 >= min_lap_s:
+            elif (t - last_crossing_t) / 1000.0 >= MIN_LAP_S:
                 laps.append({
                     "lapNumber": len(laps) + 1,
                     "startTime": last_crossing_t,
@@ -166,19 +151,13 @@ def from_gps(
     return laps
 
 
-def from_beacon(
-    timestamps_ms: list[float],
-    values: list[float],
-    threshold: Optional[float] = None,
-    min_lap_s: float = MIN_LAP_S,
-) -> list[dict]:
+def from_beacon(timestamps_ms: list[float], values: list[float]) -> list[dict]:
     """Detect laps from a digital-ish beacon channel.
 
-    The channel is treated as binary around its midpoint (auto-thresholded if
-    `threshold` is None). Each rising edge that occurs at least `min_lap_s`
-    after the previous one is treated as a lap boundary. Timing starts at the
-    first edge -- the logger was usually switched on in the pits, so the time
-    before it is the out-lap, not lap 1.
+    The channel is treated as binary around its midpoint. Each rising edge that
+    occurs at least `MIN_LAP_S` after the previous one is treated as a lap
+    boundary. Timing starts at the first edge -- the logger was usually switched
+    on in the pits, so the time before it is the out-lap, not lap 1.
     """
     clean: list[tuple[float, float]] = []
     for t, v in zip(timestamps_ms, values):
@@ -186,12 +165,11 @@ def from_beacon(
             clean.append((float(t), float(v)))
     if len(clean) < 10:
         return []
-    if threshold is None:
-        c_vals = [v for _, v in clean]
-        lo, hi = min(c_vals), max(c_vals)
-        if hi - lo < 1e-6:
-            return []
-        threshold = lo + (hi - lo) * 0.5
+    c_vals = [v for _, v in clean]
+    lo, hi = min(c_vals), max(c_vals)
+    if hi - lo < 1e-6:
+        return []
+    threshold = lo + (hi - lo) * 0.5
 
     laps: list[dict] = []
     last_t: Optional[float] = None
@@ -206,7 +184,7 @@ def from_beacon(
                 prev_high = is_high
                 continue
             lap_time_s = (t - last_t) / 1000.0
-            if lap_time_s >= min_lap_s:
+            if lap_time_s >= MIN_LAP_S:
                 laps.append({
                     "lapNumber": lap_num,
                     "startTime": last_t,

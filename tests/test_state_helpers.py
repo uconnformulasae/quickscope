@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from conftest import make_log
@@ -45,7 +46,6 @@ def test_interpolate_duplicate_timestamps_do_not_divide_by_zero():
 
 
 def test_interpolate_matches_numpy_on_random_grid():
-    np = pytest.importorskip("numpy")
     rng = np.random.default_rng(1)
     ts = np.sort(rng.choice(10_000, 400, replace=False)).tolist()
     vs = rng.normal(size=400).tolist()

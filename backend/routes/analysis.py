@@ -20,7 +20,7 @@ from services import session_store, lap_detection, upload_log, gps_preview, deri
 from services.csv_export import parse_export_query, streaming_csv_response
 from state import (
     state, logger,
-    parse_file, extract_session_info, parse_recorded_at,
+    parse_file, extract_session_info,
     channel_meta, channel_data, channel_arrays, gps_channel_names,
 )
 
@@ -126,7 +126,7 @@ async def upload_file(
         track_name=meta.get("venue", ""),
         driver_name=meta.get("driver", ""),
         vehicle_name=meta.get("vehicle", ""),
-        recorded_at=parse_recorded_at(meta.get("date", ""), meta.get("time", "")),
+        recorded_at=info["recordedAt"],
         duration_s=info["durationMs"] / 1000,
         lap_count=info["lapCount"],
     )
@@ -239,7 +239,7 @@ def get_gps(session_id: str | None = Query(None)):
         valid = (np.abs(lat) > 0.1) & (np.abs(lon) > 0.1)
     if not valid.any():
         return JSONResponse({"gps": None})
-    ts = ts[valid]
+    ts, lat, lon = ts[valid], lat[valid], lon[valid]
 
     speed = None
     if speed_name:
@@ -251,8 +251,8 @@ def get_gps(session_id: str | None = Query(None)):
 
     return JSONResponse({"gps": {
         "timestamps": ts.tolist(),
-        "lat": lat[valid].tolist(),
-        "lon": lon[valid].tolist(),
+        "lat": lat.tolist(),
+        "lon": lon.tolist(),
         # null (not zeros) when the session has no GPS speed channel; units let
         # the client convert the trail colours.
         "speed": speed,

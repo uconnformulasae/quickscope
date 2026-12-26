@@ -13,7 +13,8 @@ from libxrk.base import ChannelMetadata, LogFile
 if TYPE_CHECKING:
     from .aim_dll import AimDll
 
-# Normalize DLL GPS names to libxrk-style names QuickScope already matches.
+# Normalize DLL GPS names to the libxrk-style names QuickScope already matches.
+# Anything absent is kept as-is: the DLL often uses spaces already.
 _GPS_NAME_ALIASES: dict[str, str] = {
     "GPS_Speed": "GPS Speed",
     "GPS_Latitude": "GPS Latitude",
@@ -27,24 +28,6 @@ _GPS_NAME_ALIASES: dict[str, str] = {
 }
 
 
-def _normalize_channel_name(name: str) -> str:
-    if name in _GPS_NAME_ALIASES:
-        return _GPS_NAME_ALIASES[name]
-    # DLL often uses spaces already ("GPS Latitude"); keep as-is.
-    return name
-
-
-def _to_timecodes_ms(times: list[float], *, already_ms: bool = False) -> list[int]:
-    """Convert DLL sample times to session-relative milliseconds.
-
-    Regular channels use seconds; GPS channels from get_GPS_channel_samples
-    are already in milliseconds (verified against session duration).
-    """
-    if already_ms:
-        return [int(round(t)) for t in times]
-    return [int(round(t * 1000.0)) for t in times]
-
-
 def _make_channel_table(
     name: str,
     times: list[float],
@@ -54,7 +37,10 @@ def _make_channel_table(
     source_type: int = 0,
     times_already_ms: bool = False,
 ) -> pa.Table:
-    timecodes = _to_timecodes_ms(times, already_ms=times_already_ms)
+    # Regular channels report seconds; GPS channels from get_GPS_channel_samples
+    # are already in milliseconds (verified against session duration).
+    scale = 1.0 if times_already_ms else 1000.0
+    timecodes = [int(round(t * scale)) for t in times]
     # Dropouts stay NaN: a made-up 0.0 would read as a real measurement.
     clean_values = [
         float(v) if isinstance(v, (int, float)) and math.isfinite(v) else float("nan")
@@ -126,13 +112,13 @@ def dll_to_logfile(dll: AimDll, idx: int, file_name: str) -> LogFile:
     for name, units, times, values in dll.iter_regular_channels(idx):
         if not name or not times:
             continue
-        norm = _normalize_channel_name(name)
+        norm = _GPS_NAME_ALIASES.get(name, name)
         channels[norm] = _make_channel_table(norm, times, values, units=units)
 
     for name, units, times, values in dll.iter_gps_channels(idx):
         if not name or not times:
             continue
-        norm = _normalize_channel_name(name)
+        norm = _GPS_NAME_ALIASES.get(name, name)
         channels[norm] = _make_channel_table(
             norm, times, values, units=units, source_type=5, times_already_ms=True
         )
