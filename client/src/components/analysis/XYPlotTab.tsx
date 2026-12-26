@@ -39,8 +39,6 @@ export function XYPlotTab({ session, activeChannels, xChannelId, yChannelId, onC
 
     const xSamples = resolveSamples(xChan.index, session, derivedSamplesMap, display, derivedChannels);
     const ySamples = resolveSamples(yChan.index, session, derivedSamplesMap, display, derivedChannels);
-    if (xSamples.length === 0 || ySamples.length === 0) return null;
-
     const yDuration = ySamples[ySamples.length - 1].timestamp - ySamples[0].timestamp;
     const yMeanDt = ySamples.length > 1 && yDuration > 0 ? yDuration / (ySamples.length - 1) : 1000;
     const { xs, ys } = pairByNearestTime(xSamples, ySamples, Math.max(100, yMeanDt * 2.5));
@@ -92,9 +90,6 @@ export function XYPlotTab({ session, activeChannels, xChannelId, yChannelId, onC
     return [{ id: ac.channelId, label: `${c.shortName}${c.units ? ` (${c.units})` : ''}${count === 0 ? ' \u2014 no data' : ''}`, disabled: count === 0 }];
   });
 
-  const xHasData = effectiveXId != null ? resolveSamples(effectiveXId, session, derivedSamplesMap, display, derivedChannels).length > 0 : false;
-  const yHasData = effectiveYId != null ? resolveSamples(effectiveYId, session, derivedSamplesMap, display, derivedChannels).length > 0 : false;
-
   return (
     <div className="p-2 flex flex-col gap-2 h-full min-h-0">
       <div className="grid grid-cols-2 gap-2">
@@ -122,19 +117,9 @@ export function XYPlotTab({ session, activeChannels, xChannelId, yChannelId, onC
         </div>
       </div>
 
-      {xChan && yChan && (!xHasData || !yHasData) ? (
-        <div className="flex-1 flex items-center justify-center text-muted-foreground text-xs italic">
-          {!xHasData && !yHasData
-            ? `No data for ${xChan.shortName} or ${yChan.shortName}`
-            : !xHasData
-            ? `No data for X channel: ${xChan.shortName}`
-            : `No data for Y channel: ${yChan.shortName}`}
-        </div>
-      ) : (
-        <div ref={frameRef} data-plot-frame className="relative flex-1 min-h-0 min-w-0">
-          <div ref={chartRef} className="absolute inset-0" />
-        </div>
-      )}
+      <div ref={frameRef} data-plot-frame className="relative flex-1 min-h-0 min-w-0">
+        <div ref={chartRef} className="absolute inset-0" />
+      </div>
 
       {(!xChan || !yChan) && (
         <div className="flex items-center justify-center h-32 text-muted-foreground text-xs">
