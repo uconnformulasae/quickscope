@@ -1168,7 +1168,7 @@ class AimLiveClient:
                 if csv_len:
                     csv_received += len(pl) - 4
 
-        csv_text = aim_connector._extract_session_csv(bytes(collected))
+        csv_text = aim_connector.extract_session_csv(bytes(collected))
         if csv_text is None:
             self._emit_trace("session_list_failed", reason="no_csv")
             logger.error("AiM primary: no session CSV in response (%d bytes collected)", len(collected))

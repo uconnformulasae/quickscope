@@ -150,7 +150,7 @@ def _send_and_await_frame(
     return buf
 
 
-def _extract_session_csv(raw: bytes) -> str | None:
+def extract_session_csv(raw: bytes) -> str | None:
     """Find and extract the CSV session listing from the TCP stream."""
     text = raw.decode("ascii", errors="replace")
     start = text.find("name,size,date,hour,")
