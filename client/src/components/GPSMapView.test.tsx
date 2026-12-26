@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import '../test/dom-setup';
-import { render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
-import { makeSession } from '../test/fixtures';
-import { routeFetch } from '../test/fetch';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { makeChannel, makeSamples, makeSession } from '../test/fixtures';
+import { json, routeFetch } from '../test/fetch';
 import { createCursorStore } from '../lib/cursorStore';
+import { PreferencesProvider } from '../lib/usePreferences';
 import { AnalysisPanel } from './AnalysisPanel';
 import { GPSMapView } from './GPSMapView';
 
@@ -28,13 +29,16 @@ const baseProps = {
 };
 
 let gps: unknown;
+let data: () => unknown;
 let fetchMock: ReturnType<typeof routeFetch>;
-const gpsFetches = () => fetchMock.mock.calls.filter(([url]) => new URL(url).pathname === '/api/gps').length;
+const fetchesOf = (path: string) => fetchMock.mock.calls.map(([url]) => new URL(url)).filter(u => u.pathname === path);
+const gpsFetches = () => fetchesOf('/api/gps').length;
 
 beforeEach(() => {
   // No GPS channels by default, so the panel never needs Leaflet in jsdom.
   gps = null;
-  fetchMock = routeFetch({ '/api/gps': () => ({ gps }) });
+  data = () => ({});
+  fetchMock = routeFetch({ '/api/gps': () => ({ gps }), '/api/data': () => data() });
 });
 
 describe('GPS tab across session changes', () => {
@@ -91,5 +95,84 @@ describe('GPS cursor marker', () => {
     expect(cursorPane).not.toBe(trailPane);
     // overlayPane (the trail) sits at z-index 400 in Leaflet's stylesheet.
     expect(Number(cursorPane!.style.zIndex)).toBeGreaterThan(400);
+  });
+});
+
+describe('GPS trail colour channel', () => {
+  const track = {
+    lat: [41.8, 41.8005, 41.801, 41.8015, 41.802],
+    lon: [-72.2, -72.2005, -72.201, -72.2015, -72.202],
+    speed: [10, 20, 30, 20, 10],
+    timestamps: [0, 1000, 2000, 3000, 4000],
+    speedUnits: 'km/h',
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    gps = track;
+  });
+
+  function renderMap() {
+    const session = makeSession({
+      channels: new Map([
+        [1, makeChannel(1, 'Brake', { units: 'bar' })],
+        [2, makeChannel(2, 'RPM', { units: 'rpm' })],
+      ]),
+      samples: new Map([[2, makeSamples([1000, 3000, 5000, 7000, 9000])]]),
+    });
+    return render(
+      <PreferencesProvider>
+        <GPSMapView sessionKey={session.metadata} session={session} />
+      </PreferencesProvider>,
+    );
+  }
+
+  it('colours by GPS speed until another channel is picked', async () => {
+    renderMap();
+
+    const select = await screen.findByLabelText<HTMLSelectElement>('Colour trail by');
+
+    expect(select.value).toBe('');
+    expect(screen.getByTestId('gps-speed-legend').textContent).toContain('10 – 30 km/h');
+  });
+
+  it('uses an already loaded channel without fetching it', async () => {
+    renderMap();
+
+    fireEvent.change(await screen.findByLabelText('Colour trail by'), { target: { value: 'RPM' } });
+
+    await waitFor(() => expect(screen.getByTestId('gps-speed-legend').textContent).toContain('1000 – 9000 rpm'));
+    expect(fetchesOf('/api/data')).toHaveLength(0);
+  });
+
+  it('fetches a channel that has not been loaded yet', async () => {
+    data = () => ({ Brake: { timestamps: [0, 1000, 2000, 3000, 4000], values: [0, 40, 80, 20, 0] } });
+    renderMap();
+
+    fireEvent.change(await screen.findByLabelText('Colour trail by'), { target: { value: 'Brake' } });
+
+    await waitFor(() => expect(screen.getByTestId('gps-speed-legend').textContent).toContain('0 – 80 bar'));
+    expect(fetchesOf('/api/data').map(u => u.searchParams.get('channels'))).toEqual(['Brake']);
+  });
+
+  it('reports a channel that fails to load', async () => {
+    data = () => json({ detail: 'boom' }, 500);
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    renderMap();
+
+    fireEvent.change(await screen.findByLabelText('Colour trail by'), { target: { value: 'Brake' } });
+
+    await screen.findByText("Couldn't load Brake");
+    expect(consoleError).toHaveBeenCalled();
+  });
+
+  it('falls back to speed when the saved channel is not in this session', async () => {
+    localStorage.setItem('quickscope-preferences', JSON.stringify({ gpsColorChannel: 'Steering' }));
+    renderMap();
+
+    const select = await screen.findByLabelText<HTMLSelectElement>('Colour trail by');
+
+    expect(select.value).toBe('');
+    expect(screen.getByTestId('gps-speed-legend').textContent).toContain('km/h');
   });
 });

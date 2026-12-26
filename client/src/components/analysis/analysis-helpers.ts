@@ -25,7 +25,8 @@ export function getPlotlyColors() {
 
 /** The parts of Plotly the analysis tabs call. */
 export interface Plotly {
-  react(el: HTMLElement, data: object[], layout: object, config: object): void;
+  react(el: HTMLElement, data: object[], layout: object, config: object): Promise<unknown> | void;
+  relayout(el: HTMLElement, update: { width: number; height: number }): Promise<unknown>;
   purge(el: HTMLElement): void;
 }
 

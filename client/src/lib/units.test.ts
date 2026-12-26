@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { convertibleUnits, getConverter, linearCoefficients, normalizeUnit, resolveDisplayUnit } from './units';
+import { convertibleUnits, getConverter, linearCoefficients, normalizeUnit, overrideUnitOptions, resolveDisplayUnit } from './units';
 
 const imperial = { unitSystem: 'imperial' as const, unitOverrides: {} };
 
@@ -60,6 +60,20 @@ describe('convertibleUnits', () => {
   it('lists units of the same dimension, empty for unknown', () => {
     expect(convertibleUnits('kph')).toEqual(expect.arrayContaining(['km/h', 'mph', 'm/s']));
     expect(convertibleUnits('rpm')).toEqual([]);
+  });
+});
+
+describe('overrideUnitOptions', () => {
+  it('leaves out the default unit, matching it by alias', () => {
+    const options = overrideUnitOptions('Bar', 'Bar');
+
+    expect(options).not.toContain('bar');
+    expect(options).toEqual(expect.arrayContaining(['psi', 'kPa']));
+  });
+
+  it('keeps the logged unit when the default is a converted one', () => {
+    expect(overrideUnitOptions('bar', 'psi')).toContain('bar');
+    expect(overrideUnitOptions('bar', 'psi')).not.toContain('psi');
   });
 });
 

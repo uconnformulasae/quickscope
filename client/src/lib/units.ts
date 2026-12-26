@@ -113,6 +113,13 @@ export function convertibleUnits(rawUnit: string): string[] {
   return Object.keys(UNITS).filter(k => UNITS[k].dim === dim);
 }
 
+/** Units a channel can be overridden to, leaving out `defaultUnit` so a picker
+ *  that already offers the default doesn't list it twice. */
+export function overrideUnitOptions(rawUnit: string, defaultUnit: string): string[] {
+  const defaultCanon = normalizeUnit(defaultUnit);
+  return convertibleUnits(rawUnit).filter(u => u !== defaultCanon);
+}
+
 const identityOf = (rawUnit: string): Converter => ({ unit: rawUnit, fn: v => v, identity: true });
 
 export function getConverter(rawUnit: string, target: string): Converter {

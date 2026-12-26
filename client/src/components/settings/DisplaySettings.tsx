@@ -117,7 +117,7 @@ export function DisplaySettings() {
                   aria-checked={g.rangeMode === m}
                   onClick={() => setGradient({ rangeMode: m })}
                   className={`px-2.5 py-0.5 rounded whitespace-nowrap ${g.rangeMode === m ? 'bg-primary text-white' : 'text-muted-foreground hover:text-foreground'}`}
-                  title={m === 'auto' ? 'Colours span the slowest to fastest speed in each session' : 'Colours span a speed range you set, the same for every session'}
+                  title={m === 'auto' ? 'Colours span the lowest to highest value in each session' : 'Colours span a speed range you set, the same for every session (speed only; other channels always use auto range)'}
                 >
                   {m === 'auto' ? 'Auto range' : 'Fixed range'}
                 </button>
@@ -133,6 +133,9 @@ export function DisplaySettings() {
                   onChange={e => setGradient({ fixedMax: toKmh(Number(e.target.value) || 0) })} />
                 <span>{speedUnit}</span>
               </div>
+            )}
+            {g.rangeMode === 'fixed' && (
+              <p className="text-muted-foreground">Applies when the trail is coloured by GPS speed. Other channels use auto range.</p>
             )}
           </div>
         </div>

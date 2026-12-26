@@ -2,16 +2,16 @@
 import '../../test/dom-setup';
 import { sessionWithChannels, ramp } from '../../test/fixtures';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
 
-let plotly: { react: ReturnType<typeof vi.fn>; purge: ReturnType<typeof vi.fn> };
+let plotly: { react: ReturnType<typeof vi.fn>; purge: ReturnType<typeof vi.fn>; relayout: ReturnType<typeof vi.fn> };
 let finishLoading: () => Promise<void>;
 
 // The Plotly bundle stays "downloading" until the test calls finishLoading().
 // Plotly is cached once loaded, so each test imports HistogramTab afresh.
 beforeEach(() => {
   vi.resetModules();
-  plotly = { react: vi.fn(), purge: vi.fn() };
+  plotly = { react: vi.fn(), purge: vi.fn(), relayout: vi.fn(() => Promise.resolve()) };
   let release!: () => void;
   const loaded = new Promise<void>((resolve) => { release = resolve; });
   vi.doMock('plotly.js-dist-min', async () => {
@@ -53,5 +53,27 @@ describe('HistogramTab', () => {
     unmount();
     await finishLoading();
     expect(plotly.react).not.toHaveBeenCalled();
+  });
+  it('scales the histogram to its frame when the frame is resized', async () => {
+    let notify: ResizeObserverCallback = () => {};
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(cb: ResizeObserverCallback) { notify = cb; }
+      observe() {}
+      disconnect() {}
+    });
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { cb(0); return 1; });
+    plotly.react.mockImplementation((el: HTMLElement & { _fullLayout?: object }) => {
+      el._fullLayout = { width: 100, height: 100 };
+    });
+    const { HistogramTab } = await import('./HistogramTab');
+    render(<HistogramTab session={session} activeChannels={active} channelId={1} onChannelChange={() => {}} />);
+    await finishLoading();
+
+    const frame = document.querySelector('[data-plot-frame]') as HTMLElement;
+    Object.defineProperty(frame, 'clientWidth', { value: 800 });
+    Object.defineProperty(frame, 'clientHeight', { value: 500 });
+    act(() => { notify([], {} as ResizeObserver); });
+
+    expect(plotly.relayout).toHaveBeenLastCalledWith(expect.any(HTMLElement), { width: 800, height: 500 });
   });
 });

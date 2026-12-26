@@ -17,6 +17,7 @@ export function HistogramTab({ session, activeChannels, channelId, onChannelChan
   theme?: Theme;
 }) {
   const display = useDisplaySamples();
+  const frameRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<HTMLDivElement>(null);
 
   const activeChannelIdsWithData = activeChannels
@@ -30,7 +31,7 @@ export function HistogramTab({ session, activeChannels, channelId, onChannelChan
   const sampleCount = chan ? resolveSamples(chan.index, session, derivedSamplesMap, display, derivedChannels).length : 0;
   const hasData = sampleCount > 0;
 
-  usePlotlyChart(chartRef, chan && activeChan && hasData ? () => {
+  usePlotlyChart(frameRef, chartRef, chan && activeChan && hasData ? () => {
     const pc = getPlotlyColors();
     const values = resolveSamples(chan.index, session, derivedSamplesMap, display, derivedChannels).map(s => s.value);
     return {
@@ -55,6 +56,7 @@ export function HistogramTab({ session, activeChannels, channelId, onChannelChan
           gridcolor: pc.gridcolor,
         },
         margin: { l: 45, r: 15, t: 15, b: 45 },
+        autosize: true,
         bargap: 0.05,
         font: { family: 'DM Sans', color: pc.fontColor, size: 11 },
         hoverlabel: {
@@ -69,7 +71,7 @@ export function HistogramTab({ session, activeChannels, channelId, onChannelChan
   [session, chan?.index, chan?.units, activeChan, theme, display]);
 
   return (
-    <div className="p-2 flex flex-col gap-2 h-full">
+    <div className="p-2 flex flex-col gap-2 h-full min-h-0">
       <select
         value={effectiveChannelId ?? ''}
         onChange={e => onChannelChange(e.target.value ? Number(e.target.value) : null)}
@@ -93,7 +95,9 @@ export function HistogramTab({ session, activeChannels, channelId, onChannelChan
           No data recorded for {chan.shortName} in this session
         </div>
       ) : (
-        <div ref={chartRef} className="flex-1 min-h-0" style={{ minHeight: '280px' }} />
+        <div ref={frameRef} data-plot-frame className="relative flex-1 min-h-0 min-w-0">
+          <div ref={chartRef} className="absolute inset-0" />
+        </div>
       )}
 
       {!chan && (

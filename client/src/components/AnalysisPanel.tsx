@@ -117,8 +117,8 @@ export function AnalysisPanel({
         )}
       </div>
 
-      <div className="flex-1 overflow-y-auto overscroll-contain">
-        <div key={analysisTab} className="qs-fade-in h-full">
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
+        <div key={analysisTab} className="qs-fade-in h-full min-h-0">
         {analysisTab === 'stats' && (
           <StatsTab session={session} activeChannels={activeChannels} viewRange={viewRange} derivedChannels={derivedChannels} derivedSamplesMap={derivedSamplesMap} onNavigateToTime={onNavigateToTime} />
         )}
@@ -158,7 +158,15 @@ export function AnalysisPanel({
         )}
         {analysisTab === 'gps' && (
           <Suspense fallback={null}>
-            <LiveCursorGPSMap cursorStore={cursorStore} sessionKey={session.metadata} lapMarkers={session.lapMarkers} selectedLaps={selectedLaps} />
+            <LiveCursorGPSMap
+              cursorStore={cursorStore}
+              sessionKey={session.metadata}
+              lapMarkers={session.lapMarkers}
+              session={session}
+              selectedLaps={selectedLaps}
+              derivedChannels={derivedChannels}
+              derivedSamplesMap={derivedSamplesMap}
+            />
           </Suspense>
         )}
         </div>

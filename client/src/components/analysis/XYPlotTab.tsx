@@ -19,6 +19,7 @@ export function XYPlotTab({ session, activeChannels, xChannelId, yChannelId, onC
   theme?: Theme;
 }) {
   const display = useDisplaySamples();
+  const frameRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<HTMLDivElement>(null);
 
   const activeChannelIdsWithData = activeChannels
@@ -33,7 +34,7 @@ export function XYPlotTab({ session, activeChannels, xChannelId, yChannelId, onC
   const yChan = effectiveYId != null ? resolveChannel(effectiveYId, session, derivedChannels, display) : null;
   const yAc = activeChannels.find(ac => ac.channelId === effectiveYId);
 
-  usePlotlyChart(chartRef, xChan && yChan ? () => {
+  usePlotlyChart(frameRef, chartRef, xChan && yChan ? () => {
     const pc = getPlotlyColors();
 
     const xSamples = resolveSamples(xChan.index, session, derivedSamplesMap, display, derivedChannels);
@@ -71,6 +72,7 @@ export function XYPlotTab({ session, activeChannels, xChannelId, yChannelId, onC
           zeroline: false,
         },
         margin: { l: 50, r: 15, t: 15, b: 50 },
+        autosize: true,
         font: { family: 'DM Sans', color: pc.fontColor, size: 11 },
         hoverlabel: {
           bgcolor: pc.hoverBg,
@@ -94,7 +96,7 @@ export function XYPlotTab({ session, activeChannels, xChannelId, yChannelId, onC
   const yHasData = effectiveYId != null ? resolveSamples(effectiveYId, session, derivedSamplesMap, display, derivedChannels).length > 0 : false;
 
   return (
-    <div className="p-2 flex flex-col gap-2 h-full">
+    <div className="p-2 flex flex-col gap-2 h-full min-h-0">
       <div className="grid grid-cols-2 gap-2">
         <div>
           <label className="text-xs text-muted-foreground mb-1 block">X Axis</label>
@@ -129,7 +131,9 @@ export function XYPlotTab({ session, activeChannels, xChannelId, yChannelId, onC
             : `No data for Y channel: ${yChan.shortName}`}
         </div>
       ) : (
-        <div ref={chartRef} className="flex-1 min-h-0" style={{ minHeight: '280px' }} />
+        <div ref={frameRef} data-plot-frame className="relative flex-1 min-h-0 min-w-0">
+          <div ref={chartRef} className="absolute inset-0" />
+        </div>
       )}
 
       {(!xChan || !yChan) && (
