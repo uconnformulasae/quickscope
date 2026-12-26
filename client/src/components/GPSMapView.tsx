@@ -49,8 +49,8 @@ interface GPSMapViewProps {
   cursorTime?: number | null; // seconds (lap-relative in lap compare mode)
   lapMarkers?: LapMarker[];
   selectedLaps?: number[];
-  /** Source of the channels the trail can be coloured by; without it the trail shows speed only. */
-  session?: XRKSession;
+  /** Source of the channels the trail can be coloured by. */
+  session: XRKSession;
   derivedChannels?: DerivedChannel[];
   derivedSamplesMap?: Map<number, ChannelSample[]>;
 }
@@ -197,13 +197,11 @@ export function GPSMapView({
   // current session doesn't have falls back to speed without being forgotten.
   const display = useDisplaySamples();
   const colorOptions = useMemo(
-    () => (session ? colorChannelOptions(session, derivedChannels, derivedSamplesMap) : []),
+    () => colorChannelOptions(session, derivedChannels, derivedSamplesMap),
     [session, derivedChannels, derivedSamplesMap],
   );
   const colorChannel = colorOptions.find(o => o.name === prefs.gpsColorChannel) ?? null;
-  const loadedColorSamples = colorChannel && session
-    ? resolveSamples(colorChannel.id, session, derivedSamplesMap)
-    : undefined;
+  const loadedColorSamples = colorChannel ? resolveSamples(colorChannel.id, session, derivedSamplesMap) : undefined;
   const colorChannelName = colorChannel?.name ?? null;
   const needsColorFetch = colorChannel != null && !loadedColorSamples?.length;
 

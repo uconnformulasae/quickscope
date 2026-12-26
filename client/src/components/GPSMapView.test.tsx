@@ -83,11 +83,12 @@ describe('GPS cursor marker', () => {
   it('draws the cursor above the speed trail, even after the trail is redrawn', async () => {
     gps = track;
     const sessionKey = {};
-    const { rerender } = render(<GPSMapView sessionKey={sessionKey} cursorTime={2} selectedLaps={[]} />);
+    const session = makeSession();
+    const { rerender } = render(<GPSMapView sessionKey={sessionKey} session={session} cursorTime={2} selectedLaps={[]} />);
     await waitFor(() => expect(document.querySelector('path[fill="#ffffff"]')).not.toBeNull());
 
     // A new lap selection rebuilds every trail polyline after the cursor exists.
-    rerender(<GPSMapView sessionKey={sessionKey} cursorTime={3} selectedLaps={[0]} />);
+    rerender(<GPSMapView sessionKey={sessionKey} session={session} cursorTime={3} selectedLaps={[0]} />);
 
     const cursorPane = paneOfFill('#ffffff');
     const trailPane = document.querySelector<HTMLElement>('.leaflet-overlay-pane');
