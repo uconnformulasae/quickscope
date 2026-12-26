@@ -49,10 +49,6 @@ class SessionCache:
                 self._entries.move_to_end(session_id)
             self._active_id = session_id
 
-    def clear_active(self) -> None:
-        with self._lock:
-            self._active_id = None
-
     def _fingerprint_matches(self, entry: _CacheEntry, path: Path) -> bool:
         try:
             return entry[2] == _fingerprint(path)
@@ -163,7 +159,6 @@ class SessionCache:
         with self._lock:
             self._entries.clear()
             self._active_id = None
-
 
     def keys(self) -> list[str]:
         """Cached session ids, least recently used first."""
