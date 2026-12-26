@@ -60,6 +60,21 @@ def test_an_exception_in_the_child_raises_parse_error(monkeypatch: pytest.Monkey
         isolated.run(Path("whatever.xrk"))
 
 
+def test_an_upload_that_kills_the_parser_is_rejected_and_the_api_stays_up(
+    api_client, isolated_data_dir: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _target(monkeypatch, "crash")
+
+    res = api_client.post(
+        "/api/upload", files={"file": ("bad.xrk", b"data", "application/octet-stream")}
+    )
+
+    assert res.status_code == 422
+    assert api_client.get("/api/sessions").json() == []
+    assert not list((isolated_data_dir / "sessions").iterdir())
+    assert api_client.get("/api/health").json() == {"app": "quickscope"}
+
+
 def test_an_xrz_that_inflates_past_the_cap_never_reaches_the_parser(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
