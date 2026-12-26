@@ -250,17 +250,6 @@ def delete_session(session_id: str):
     return {"ok": True}
 
 
-def _cached_device_info(cached: aim_device_cache.CachedDevice) -> dict:
-    return {
-        "ip": cached.ip,
-        "ssid": cached.ssid,
-        "device_name": cached.device_name,
-        "model": cached.model,
-        "serial": cached.serial,
-        "vehicle": cached.vehicle,
-    }
-
-
 async def _find_device(*, trust_cache: bool) -> dict | None:
     """The logger's identity, without a UDP sweep when we already know it.
 
@@ -274,7 +263,14 @@ async def _find_device(*, trust_cache: bool) -> dict | None:
     if trust_cache or hub.primary_connected:
         cached = aim_device_cache.get_cached()
         if cached is not None:
-            return _cached_device_info(cached)
+            return {
+                "ip": cached.ip,
+                "ssid": cached.ssid,
+                "device_name": cached.device_name,
+                "model": cached.model,
+                "serial": cached.serial,
+                "vehicle": cached.vehicle,
+            }
     return await asyncio.to_thread(aim_connector.discover_device)
 
 
@@ -327,9 +323,7 @@ async def list_aim_sessions():
         session_count=len(sessions),
     )
 
-    local_sessions = session_store.list_sessions()
-    local_filenames = {s["filename"] for s in local_sessions}
-
+    local_filenames = {s["filename"] for s in session_store.list_sessions()}
     for s in sessions:
         s["already_downloaded"] = s["filename"] in local_filenames
 
