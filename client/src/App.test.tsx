@@ -46,7 +46,7 @@ describe('App CSV export', () => {
     fireEvent.click(await screen.findByText('open export'));
     fireEvent.click(screen.getByText(/Export\s+1\s+channels/));
 
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/export?')));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/export?'), expect.anything()));
     const exportUrl = fetchMock.mock.calls.map(([u]) => String(u)).find(u => u.includes('/export?'));
     expect(exportUrl).toContain('/api/sessions/sid-1/export?channels=RPM');
   });
