@@ -168,6 +168,8 @@ npm run build
 - AiM `MatLabXRK-2017-64-ReleaseU.dll` — primary parser on Windows (proprietary; see `backend/vendor/README.md`)
 - `fastapi` + `uvicorn` — HTTP server
 - `python-multipart` — file upload handling
+- `pyarrow` — channel tables returned by `parse_xrk()`
+- `numpy` — sample arrays, derived-channel evaluation
 
 ### Node (package.json)
 - React 18 + Vite 7 + TypeScript
