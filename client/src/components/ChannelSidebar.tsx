@@ -310,14 +310,7 @@ export function ChannelSidebar({
                     {label}
                     <X className="w-2.5 h-2.5" />
                   </button>
-                  <ChannelUnitSelect
-                    shortName={label}
-                    rawUnit={rawUnit}
-                    selectClassName="mr-1 bg-transparent border-0 hover:border-0 focus:ring-0"
-                    selectStyle={{ color: ac.color }}
-                    labelClassName="mr-1 text-xs"
-                    showStaticLabel={false}
-                  />
+                  <ChannelUnitSelect shortName={label} rawUnit={rawUnit} chipColor={ac.color} />
                 </div>
               );
             })}

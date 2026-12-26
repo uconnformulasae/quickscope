@@ -1,27 +1,18 @@
-import type { CSSProperties } from 'react';
 import { usePreferences } from '../lib/usePreferences';
 import { overrideUnitOptions, resolveDisplayUnit } from '../lib/units';
 
 interface ChannelUnitSelectProps {
   shortName: string;
   rawUnit: string;
-  /** Merged into the select when convertible; ignored for the static label. */
-  selectClassName?: string;
-  selectStyle?: CSSProperties;
-  labelClassName?: string;
-  /** When false, shows nothing if the channel has no alternate units (active chips). */
-  showStaticLabel?: boolean;
+  /** Set on an active-channel chip: tints the select and drops the static label. */
+  chipColor?: string;
 }
 
+const SELECT_CLS = 'flex-shrink-0 rounded border border-border/60 bg-muted/40 px-1 py-0 text-xs outline-none cursor-pointer hover:border-muted-foreground/40 focus:ring-1 focus:ring-ring';
+const CHIP_CLS = 'mr-1 bg-transparent border-0 hover:border-0 focus:ring-0';
+
 /** Unit label for a channel row or chip; a dropdown when other units exist. */
-export function ChannelUnitSelect({
-  shortName,
-  rawUnit,
-  selectClassName = '',
-  selectStyle,
-  labelClassName = 'text-xs text-muted-foreground flex-shrink-0',
-  showStaticLabel = true,
-}: ChannelUnitSelectProps) {
+export function ChannelUnitSelect({ shortName, rawUnit, chipColor }: ChannelUnitSelectProps) {
   const { prefs, update } = usePreferences();
   if (!rawUnit) return null;
 
@@ -31,8 +22,8 @@ export function ChannelUnitSelect({
 
   // No options means the unit has no alias, so it is shown exactly as logged.
   if (unitOptions.length === 0) {
-    if (!showStaticLabel) return null;
-    return <span className={labelClassName}>{rawUnit}</span>;
+    if (chipColor) return null;
+    return <span className="text-xs text-muted-foreground flex-shrink-0">{rawUnit}</span>;
   }
 
   // The row's whole body is a toggle button, so clicks on the select must not reach it.
@@ -50,8 +41,8 @@ export function ChannelUnitSelect({
       onClick={stop}
       onPointerDown={stop}
       onChange={e => pick(e.target.value)}
-      className={`flex-shrink-0 rounded border border-border/60 bg-muted/40 px-1 py-0 text-xs outline-none cursor-pointer hover:border-muted-foreground/40 focus:ring-1 focus:ring-ring ${selectClassName}`}
-      style={selectStyle}
+      className={`${SELECT_CLS} ${chipColor ? CHIP_CLS : ''}`}
+      style={chipColor ? { color: chipColor } : undefined}
     >
       <option value="">{defaultUnit}</option>
       {unitOptions.map(u => <option key={u} value={u}>{u}</option>)}
