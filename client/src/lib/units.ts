@@ -78,7 +78,7 @@ const ALIASES: Record<string, string> = {
   'km/h': 'km/h', 'kph': 'km/h', 'kmh': 'km/h', 'km/hr': 'km/h',
   'mph': 'mph', 'mi/h': 'mph',
   'm/s': 'm/s', 'mps': 'm/s',
-  '°c': '°C', 'c': '°C', 'degc': '°C', 'deg c': '°C', '°f': '°F', 'f': '°F', 'degf': '°F',
+  '°c': '°C', 'c': '°C', 'degc': '°C', '°f': '°F', 'f': '°F', 'degf': '°F',
   'bar': 'bar', 'kpa': 'kPa', 'psi': 'psi',
   'm': 'm', 'km': 'km', 'ft': 'ft', 'mi': 'mi',
   'nm': 'Nm', 'n·m': 'Nm', 'n-m': 'Nm',
@@ -103,7 +103,7 @@ export interface Converter {
 export function normalizeUnit(u: string): string | null {
   const key = u.trim().toLowerCase().replace(/\s+/g, '');
   if (!key) return null;
-  return ALIASES[key] ?? ALIASES[u.trim().toLowerCase()] ?? null;
+  return ALIASES[key] ?? null;
 }
 
 export function convertibleUnits(rawUnit: string): string[] {
