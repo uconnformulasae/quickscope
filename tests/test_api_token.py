@@ -159,3 +159,24 @@ def test_the_refusal_is_readable_by_the_ui(api_client, token):
     res = api_client.get("/api/sessions", headers={"Origin": "http://localhost:5173"})
     assert res.status_code == 401
     assert res.headers["access-control-allow-origin"] == "http://localhost:5173"
+
+
+def test_a_token_header_of_any_bytes_is_refused_not_an_error(token):
+    """A header can carry any byte, and the raw value reaches the comparison.
+    Checked here rather than over HTTP: the test client's own header encoding
+    rejects non-ASCII before a request is built."""
+    from auth import token_matches
+
+    assert token_matches("café") is False
+    assert token_matches(TOKEN) is True
+
+
+def test_a_network_client_is_refused_without_a_token_even_as_localhost(monkeypatch):
+    """A backend bound to 0.0.0.0 is reached over the LAN while the Host header
+    still says localhost, so only the address it answered on gives that away."""
+    monkeypatch.delenv("QUICKSCOPE_API_TOKEN", raising=False)
+    monkeypatch.delenv("QUICKSCOPE_ALLOWED_HOSTS", raising=False)
+    from main import app
+
+    with LocalTestClient(app, base_url="http://192.168.1.50:8000") as c:
+        assert c.get("/api/sessions", headers={"Host": "localhost:8000"}).status_code == 401

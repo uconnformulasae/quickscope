@@ -50,10 +50,12 @@ def api_token() -> str | None:
 
 
 def token_matches(presented: str | None) -> bool:
+    """Constant-time comparison. Done on bytes, because ``compare_digest``
+    raises on a non-ASCII string and a header can carry any byte."""
     token = api_token()
     if token is None or not presented:
         return False
-    return hmac.compare_digest(presented, token)
+    return hmac.compare_digest(presented.encode("utf-8"), token.encode("utf-8"))
 
 
 def health_proof(nonce: str) -> str | None:
