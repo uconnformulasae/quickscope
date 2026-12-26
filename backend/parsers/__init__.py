@@ -16,7 +16,7 @@ from pathlib import Path
 from libxrk import aim_xrk
 from libxrk.base import LogFile
 
-from . import aim_dll
+from . import aim_dll, isolated
 from .libxrk_fixup import normalize_libxrk_timestamps
 from .parse_gate import PARSE_GATE, PRIORITY_INTERACTIVE
 
@@ -72,10 +72,15 @@ def _suppress_libxrk_noise():
         warnings.filters[:] = old_filters
 
 
-def _parse_libxrk(path: Path) -> LogFile:
+def libxrk_parse(path: Path) -> LogFile:
+    """The libxrk parse itself. Runs in the isolated child, never in the backend."""
     with _suppress_libxrk_noise():
         log = aim_xrk(str(path))
     return normalize_libxrk_timestamps(log)
+
+
+def _parse_libxrk(path: Path) -> LogFile:
+    return isolated.run(path)
 
 
 def _parse_xrk_unlocked(p: Path) -> LogFile:
