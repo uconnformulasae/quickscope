@@ -72,7 +72,7 @@ should add `backend`, `windows`, `frontend`, `freeze`, `audit` and `docker` as r
 ## Local commands
 
 ```powershell
-npm run test          # unit regression (no DLL)
+npm run test          # unit regression (no DLL, no libxrk fixtures)
 npm run test:libxrk   # libxrk parser on XRK fixtures (no DLL)
 npm run test:dll      # DLL integration (Windows + fixtures)
 npm run check         # TypeScript only
