@@ -601,8 +601,6 @@ export function TelemetryChart({
     requestDraw();
   }, [emitCursorNow]);
 
-  const handleDoubleClick = useCallback(() => commitXRange(null), [commitXRange]);
-
   const handleTouchStart = useCallback((e: React.TouchEvent) => {
     e.preventDefault();
     const canvas = canvasRef.current;
@@ -724,12 +722,6 @@ export function TelemetryChart({
     commitXRange(null);
   }, [commitXRange, emitCursorNow, syncCursorAttrs]);
 
-  const closeDelta = useCallback(() => setDeltaMode(false), []);
-
-  const toggleDelta = useCallback(() => {
-    setDeltaMode(prev => !prev);
-  }, []);
-
   const openImageExport = useCallback(() => {
     const spec: ChartExportSpec = {
       fileName,
@@ -753,8 +745,6 @@ export function TelemetryChart({
     };
     setImageExportSpec(spec);
   }, [fileName, session, activeChannels, channelDataMap, getEffectiveXRange, sessionDuration, chartMode, compareLaps]);
-
-  const closeImageExport = useCallback(() => setImageExportSpec(null), []);
 
   if (activeChannels.length === 0) {
     return (
@@ -805,7 +795,7 @@ export function TelemetryChart({
         </div>
         <div className="flex items-center gap-1.5">
           <button
-            onClick={toggleDelta}
+            onClick={() => setDeltaMode(prev => !prev)}
             className={`flex items-center gap-1 px-2 py-1 rounded text-xs transition-colors ${
               deltaMode
                 ? 'bg-cyan-500/15 text-cyan-400 border border-cyan-500/30'
@@ -852,7 +842,7 @@ export function TelemetryChart({
           onMouseMove={handleMouseMove}
           onMouseUp={handleMouseUp}
           onMouseLeave={handleMouseLeave}
-          onDoubleClick={handleDoubleClick}
+          onDoubleClick={() => commitXRange(null)}
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
@@ -862,7 +852,7 @@ export function TelemetryChart({
       </div>
 
       {deltaMode && (
-        <DeltaPanel store={deltaStore} channels={activeChannels} channelDataMap={channelDataMap} onClose={closeDelta} />
+        <DeltaPanel store={deltaStore} channels={activeChannels} channelDataMap={channelDataMap} onClose={() => setDeltaMode(false)} />
       )}
 
       {unitMenu && (() => {
@@ -890,7 +880,7 @@ export function TelemetryChart({
 
       <Presence show={!!imageExportSpec}>
         {imageExportSpec && (
-        <ImageExportDialog spec={imageExportSpec} onClose={closeImageExport} />
+        <ImageExportDialog spec={imageExportSpec} onClose={() => setImageExportSpec(null)} />
         )}
       </Presence>
     </div>
