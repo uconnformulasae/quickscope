@@ -17,20 +17,13 @@
     --primary-text: 232 82% 68%;      /* primary as small text: 5.0:1 on card (fill stays #4361ee) */
     --primary-foreground: 0 0% 100%;
 
-    --secondary: 230 20% 16%;         /* #1d2030 */
-    --secondary-foreground: 220 15% 75%;
-
     --muted: 230 20% 14%;             /* #191d2b */
     --muted-foreground: 220 10% 58%;  /* muted text: 5.7:1 on card, 5.1:1 on muted (HIG 4.5:1) */
-
-    --accent: 28 100% 49%;            /* #f77f00 */
-    --accent-foreground: 0 0% 100%;
 
     --destructive: 0 72% 51%;
     --destructive-foreground: 0 0% 100%;
 
     --border: 230 20% 20%;            /* #242838 */
-    --input: 230 20% 18%;
     --ring: 232 82% 59%;              /* electric blue ring */
 
     --radius: 0.5rem;
@@ -62,20 +55,13 @@
     --primary-text: 232 82% 50%;     /* 7.9:1 on white */
     --primary-foreground: 0 0% 100%;
 
-    --secondary: 220 14% 92%;
-    --secondary-foreground: 230 20% 25%;
-
     --muted: 220 14% 94%;
     --muted-foreground: 220 10% 42%;
-
-    --accent: 28 100% 45%;
-    --accent-foreground: 0 0% 100%;
 
     --destructive: 0 72% 51%;
     --destructive-foreground: 0 0% 100%;
 
     --border: 220 14% 85%;           /* #d4d7e0 */
-    --input: 220 14% 90%;
     --ring: 232 82% 50%;
 
     --chart-grid: rgba(0,0,0,0.10);
