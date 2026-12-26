@@ -186,3 +186,22 @@ def test_shutdown_leaves_no_child_behind(monkeypatch: pytest.MonkeyPatch):
 
     assert not child.is_alive()
     assert isolated._proc is None
+
+
+def test_the_child_outlives_the_request_thread_that_started_it(monkeypatch: pytest.MonkeyPatch):
+    # Server worker threads come and go; the next request's parse must still
+    # find the child alive, not killed along with an idle thread.
+    import threading
+
+    _target(monkeypatch, "echo_name")
+    starter = threading.Thread(target=isolated.run, args=(Path("a.xrk"),))
+    starter.start()
+    starter.join()
+    child = isolated._proc
+    assert child is not None
+
+    time.sleep(0.5)
+
+    assert child.is_alive()
+    assert isolated.run(Path("b.xrk")) == "b.xrk"
+    assert isolated._proc is child

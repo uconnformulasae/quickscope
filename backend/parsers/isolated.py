@@ -19,6 +19,7 @@ import os
 import signal
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from importlib import import_module
 from multiprocessing.connection import Connection, wait
 from pathlib import Path
@@ -46,6 +47,12 @@ PARSE_TARGET = "parsers:libxrk_parse"
 _lock = threading.Lock()
 _proc: mp.process.BaseProcess | None = None
 _conn: Connection | None = None
+
+# Linux delivers the parent-death signal when the *thread* that started the
+# child exits, and server worker threads exit when idle. Starting every child
+# from this one thread, which lives as long as the backend, ties the child to
+# the process instead.
+_spawner = ThreadPoolExecutor(max_workers=1, thread_name_prefix="quickscope-parse-spawner")
 
 
 def _limit_child_resources() -> None:
@@ -130,6 +137,10 @@ def _stop_child() -> None:
 
 def _start_child() -> tuple[mp.process.BaseProcess, Connection]:
     """Spawn the parse child. Caller holds ``_lock``."""
+    return _spawner.submit(_spawn_child).result()
+
+
+def _spawn_child() -> tuple[mp.process.BaseProcess, Connection]:
     global _proc, _conn
     # Spawn on every OS: fork would inherit the server's threads and sockets,
     # and a PyInstaller build has no fork at all on Windows.
