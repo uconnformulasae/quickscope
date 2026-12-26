@@ -371,31 +371,6 @@ function combine(a: EvalResult, b: EvalResult, f: (x: number, y: number) => numb
   return { timestamps: ts, values };
 }
 
-function applyBinop(op: string, a: EvalResult, b: EvalResult): EvalResult {
-  // Scalar × scalar
-  if (typeof a === 'number' && typeof b === 'number') {
-    switch (op) {
-      case '+': return a + b;
-      case '-': return a - b;
-      case '*': return a * b;
-      case '/': return b !== 0 ? a / b : NaN;
-      case '^': return Math.pow(a, b);
-    }
-  }
-
-  // At least one is a channel — interpolate onto the combined timestamps
-  return combine(a, b, (av, bv) => {
-    switch (op) {
-      case '+': return av + bv;
-      case '-': return av - bv;
-      case '*': return av * bv;
-      case '/': return bv !== 0 ? av / bv : NaN;
-      case '^': return Math.pow(av, bv);
-      default: return NaN;
-    }
-  });
-}
-
 /** A one-number function, applied to each sample of a channel. */
 function pointwise(f: (x: number) => number) {
   return ([x]: EvalResult[]): EvalResult =>
@@ -406,6 +381,15 @@ function pairwise(f: (a: number, b: number) => number) {
   return ([a, b]: EvalResult[]): EvalResult =>
     typeof a === 'number' && typeof b === 'number' ? f(a, b) : combine(a, b, f);
 }
+
+/** The binary operators the parser emits, by token. */
+const BINOPS: Record<string, (a: number, b: number) => number> = {
+  '+': (a, b) => a + b,
+  '-': (a, b) => a - b,
+  '*': (a, b) => a * b,
+  '/': (a, b) => (b !== 0 ? a / b : NaN),
+  '^': Math.pow,
+};
 
 interface FormulaFunction {
   arity: number;
@@ -421,7 +405,7 @@ interface FormulaFunction {
 const FUNCTIONS = new Map<string, FormulaFunction>(Object.entries({
   abs: { arity: 1, signature: 'abs(x)', description: 'Absolute value (drops the minus sign)', apply: pointwise(Math.abs) },
   sqrt: { arity: 1, signature: 'sqrt(x)', description: 'Square root', apply: pointwise(Math.sqrt) },
-  pow: { arity: 2, signature: 'pow(x, power)', description: 'x raised to a power (same as x ^ power)', apply: ([a, b]) => applyBinop('^', a, b) },
+  pow: { arity: 2, signature: 'pow(x, power)', description: 'x raised to a power (same as x ^ power)', apply: pairwise(Math.pow) },
   min: { arity: 2, signature: 'min(a, b)', description: 'The smaller of two values at each moment', apply: pairwise(Math.min) },
   max: { arity: 2, signature: 'max(a, b)', description: 'The larger of two values at each moment', apply: pairwise(Math.max) },
   round: { arity: 1, signature: 'round(x)', description: 'Round to the nearest whole number', apply: pointwise(Math.round) },
@@ -485,7 +469,7 @@ function evalNode(node: ASTNode, channels: ChannelMap): EvalResult {
     case 'binop': {
       const left = evalNode(node.left, channels);
       const right = evalNode(node.right, channels);
-      return applyBinop(node.op, left, right);
+      return pairwise(BINOPS[node.op])([left, right]);
     }
 
     case 'call': {
