@@ -8,8 +8,6 @@ import type { CursorStore } from './cursorStore';
 import type { Theme } from './useTheme';
 import { lowerBound, nearestSampleIndex, sampleLowerBound, sampleUpperBound } from './binary-search';
 
-// ─── Types ──────────────────────────────────────────────────────────────────
-
 export interface TelemetryChartProps {
   session: XRKSession;
   activeChannels: ActiveChannel[];
@@ -98,7 +96,6 @@ export interface ChartSeriesCacheEntry extends SeriesScan {
  */
 export type ChartFrameCache = WeakMap<ChannelSample[], ChartSeriesCacheEntry>;
 
-// ─── Light-mode color overrides ─────────────────────────────────────────────
 // Dark-mode channel colors that lack contrast on #f0f1f5 (light bg).
 // Each maps to a darker variant of the same hue (≥ 3.5:1 ratio).
 const LIGHT_COLOR_MAP: Record<string, string> = {
@@ -131,8 +128,6 @@ const DARK_COLOR_MAP: Record<string, string> = Object.fromEntries(
 export function toDarkChartColor(hex: string): string {
   return DARK_COLOR_MAP[hex.toLowerCase()] || hex;
 }
-
-// ─── Constants ──────────────────────────────────────────────────────────────
 
 export const LEFT_MARGIN = 60;
 export const RIGHT_MARGIN = 12;
@@ -176,8 +171,6 @@ export function getChartColors(el: HTMLElement): ChartColors {
     lapText: s.getPropertyValue('--chart-lap-text').trim(),
   };
 }
-
-// ─── Pure Helpers ───────────────────────────────────────────────────────────
 
 export function clamp(v: number, lo: number, hi: number) {
   return Math.max(lo, Math.min(hi, v));
@@ -400,8 +393,6 @@ export function scanSeries(
   return done(trace);
 }
 
-// ─── Min/max markers ────────────────────────────────────────────────────────
-
 /** Min and max sample with startMs <= timestamp <= endMs (finite values only),
  *  or null when the window holds none. Samples must be sorted by time. */
 export function visibleMinMax(
@@ -443,8 +434,6 @@ export function contrastText(hex: string): '#000' | '#fff' {
   const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
   return lum > 0.5 ? '#000' : '#fff';
 }
-
-// ─── Label layout ───────────────────────────────────────────────────────────
 
 /** Place legend entries left-to-right, wrapping to a new row when the next
  *  one would pass maxWidth. Returns each entry's row and x offset. */

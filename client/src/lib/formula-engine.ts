@@ -14,8 +14,6 @@ import type { ChannelData } from './xrk-parser';
 
 export type ChannelMap = Record<string, ChannelData>;
 
-// ─── Interpolation helper ─────────────────────────────────────────────────────
-
 function interpolateAt(ch: ChannelData, t: number): number {
   if (ch.timestamps.length === 0) return 0;
   if (t <= ch.timestamps[0]) return ch.values[0];
@@ -36,8 +34,6 @@ function mergeTimestamps(arrays: number[][]): number[] {
   for (const arr of arrays) for (const t of arr) set.add(t);
   return Array.from(set).sort((a, b) => a - b);
 }
-
-// ─── Signal processing functions ──────────────────────────────────────────────
 
 function applyDiff(ch: ChannelData): ChannelData {
   if (ch.timestamps.length < 2) return { timestamps: [], values: [] };
@@ -132,8 +128,6 @@ function applyDelay(ch: ChannelData, samples: number): ChannelData {
   }
 }
 
-// ─── Tokenizer ────────────────────────────────────────────────────────────────
-
 type TokenType =
   | 'number'
   | 'ident'
@@ -208,16 +202,12 @@ function tokenize(expr: string): Token[] {
   return tokens;
 }
 
-// ─── AST types ────────────────────────────────────────────────────────────────
-
 type ASTNode =
   | { kind: 'number'; value: number }
   | { kind: 'channel'; name: string; quoted?: boolean; start: number; end: number }
   | { kind: 'binop'; op: string; left: ASTNode; right: ASTNode }
   | { kind: 'unary'; op: string; arg: ASTNode }
   | { kind: 'call'; name: string; args: ASTNode[]; start: number; end: number };
-
-// ─── Parser (recursive descent) ───────────────────────────────────────────────
 
 class Parser {
   private tokens: Token[];
@@ -365,8 +355,6 @@ class Parser {
     throw new ParseError(`Unexpected token '${t.value}' at position ${t.pos}`, friendly, at.pos, at.end);
   }
 }
-
-// ─── Evaluator ────────────────────────────────────────────────────────────────
 
 /** What evaluating a node yields: a number for a constant subtree, else a channel. */
 type EvalResult = number | ChannelData;
@@ -526,8 +514,6 @@ function evalNode(node: ASTNode, channels: ChannelMap): EvalResult {
   }
 }
 
-// ─── AST helpers ──────────────────────────────────────────────────────────────
-
 function walkChannelNames(node: ASTNode, out: Set<string>): void {
   switch (node.kind) {
     case 'channel': out.add(node.name); return;
@@ -556,8 +542,6 @@ export function extractChannelNames(expression: string): string[] {
     return [];
   }
 }
-
-// ─── Editor helpers ───────────────────────────────────────────────────────────
 
 /** Plain-language reference for every function the engine supports. */
 export const FUNCTION_HELP: { name: string; signature: string; description: string }[] =
@@ -615,8 +599,6 @@ export function checkFormula(expr: string, isKnown: (name: string) => boolean): 
     return { message: err instanceof Error ? err.message : String(err), start: 0, end: expr.length };
   }
 }
-
-// ─── Public API ───────────────────────────────────────────────────────────────
 
 // Parsed formulas by source text. A live widget evaluates the same formula on
 // every snapshot (several times a second); parsing it once is enough. Evaluation

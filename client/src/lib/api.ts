@@ -40,8 +40,6 @@ function dataSessionParam(prefix: '?' | '&'): string {
   return dataSessionId ? `${prefix}session_id=${encodeURIComponent(dataSessionId)}` : '';
 }
 
-// ─── Types ──────────────────────────────────────────────────────────────────
-
 export interface SessionInfo {
   metadata: SessionMetadata;
   channels: {
@@ -114,8 +112,6 @@ export interface Settings {
   aim_device_port: number;
 }
 
-// ─── Session Management ─────────────────────────────────────────────────────
-
 export async function listSessions(): Promise<LocalSession[]> {
   const res = await fetch(`${API_BASE}/api/sessions`);
   if (!res.ok) throw new Error(`Failed to list sessions: ${res.status}`);
@@ -142,8 +138,6 @@ export async function deleteSession(sessionId: string): Promise<void> {
   const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
   if (!res.ok) throw new Error(`Delete failed: ${res.status}`);
 }
-
-// ─── AiM Device ─────────────────────────────────────────────────────────────
 
 export async function getAimStatus(): Promise<AimStatus> {
   const res = await fetch(`${API_BASE}/api/aim/status`);
@@ -222,8 +216,6 @@ export async function fetchAimPullLog(): Promise<AimPullLogEntry[]> {
   return data.entries;
 }
 
-// ─── Settings ───────────────────────────────────────────────────────────────
-
 export async function getSettings(): Promise<Settings> {
   const res = await fetch(`${API_BASE}/api/settings`);
   if (!res.ok) throw new Error(`Failed to get settings: ${res.status}`);
@@ -239,8 +231,6 @@ export async function updateSettings(settings: Partial<Settings>): Promise<Setti
   if (!res.ok) throw await detailError(res, 'Failed to update settings');
   return res.json();
 }
-
-// ─── Analysis ───────────────────────────────────────────────────────────────
 
 export interface UploadProgress {
   loaded: number;
@@ -416,8 +406,6 @@ export async function fetchGPSPreview(sessionId: string): Promise<GPSPreview | n
   return data.preview;
 }
 
-// ─── Live streaming ─────────────────────────────────────────────────────────
-
 export interface LiveDeviceInfo {
   ip: string;
   model: string;
@@ -456,8 +444,6 @@ export function liveWebSocketUrl(): string {
   const wsBase = API_BASE.replace(/^http/, 'ws');
   return `${wsBase}/api/live/ws`;
 }
-
-// ─── Live dashboard layouts ─────────────────────────────────────────────────
 // Layout bodies are opaque here; the client validates them with
 // components/live/layout-schema.ts `validateLayout`.
 

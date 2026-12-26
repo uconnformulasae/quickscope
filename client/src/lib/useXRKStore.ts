@@ -419,8 +419,6 @@ export function useAppState() {
     nextDerivedIdRef.current = 10000;
   }, [cursorStore]);
 
-  // ─── Derived channel actions ──────────────────────────────────────────────
-
   /** Lazy-fetch any channels the expression references that aren't yet
    *  loaded into session.samples. Returns the freshly-fetched samples (passed
    *  to compute), and persists them to session state so subsequent operations

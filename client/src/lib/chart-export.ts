@@ -21,8 +21,6 @@ import {
 import { sampleLowerBound as lowerBound, sampleUpperBound as upperBound } from './binary-search';
 import { sanitizeFilePart } from './sessionDisplayName';
 
-// ─── Public types ───────────────────────────────────────────────────────────
-
 export interface ChartExportChannel {
   channelId: number;
   name: string;
@@ -53,8 +51,6 @@ export interface ChartExportResult {
   height: number;
   pixelRatio: number;
 }
-
-// ─── Look ───────────────────────────────────────────────────────────────────
 
 const DPR = 2;
 const W = 1600;
@@ -118,8 +114,6 @@ const FOOTER_H = 60;
 const Y_TITLE_BAND = 30;
 const TICK_GAP = 14;
 const TRACE_INSET = 8;
-
-// ─── Small helpers ──────────────────────────────────────────────────────────
 
 const isKnown = (v: string | undefined | null): v is string =>
   !!v && v.trim() !== '' && v.trim().toLowerCase() !== 'unknown';
@@ -265,8 +259,6 @@ async function ensureFonts(): Promise<void> {
   }
 }
 
-// ─── Plot model ─────────────────────────────────────────────────────────────
-
 interface Region {
   top: number;
   height: number;
@@ -283,8 +275,6 @@ interface OverlayAxis {
   side: 'left' | 'right';
   sideIndex: number;
 }
-
-// ─── Renderer ───────────────────────────────────────────────────────────────
 
 export async function renderChartImage(spec: ChartExportSpec): Promise<ChartExportResult> {
   await ensureFonts();
