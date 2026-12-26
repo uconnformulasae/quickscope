@@ -25,6 +25,9 @@ export const WIDGET_TYPES: { type: WidgetType; label: string; description: strin
   { type: 'note',          label: 'Note',           description: 'Free text' },
 ];
 
+/** Widget types that read channel values; the others render the snapshot or their own text. */
+export const HAS_CHANNELS = new Set<WidgetType>(['stats', 'bars', 'boolGroup', 'gForce']);
+
 export type ValueFormat = 'number' | 'onoff' | 'direction';
 export type StatStyle = 'big' | 'tile' | 'compact';
 export type Tone = 'primary' | 'emerald' | 'amber' | 'red' | 'muted';
