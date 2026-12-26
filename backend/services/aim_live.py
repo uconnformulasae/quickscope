@@ -323,7 +323,6 @@ class AimLiveClient:
         # "Is a micro-ack owed for the STNC the pump most recently sent?" The
         # reader pays it the instant Q/I/E arrives; the pump pays it itself
         # as a fallback if nothing arrived within PUMP_FALLBACK_MICRO_DELAY_S.
-        self._micro_lock = asyncio.Lock()
         self._micro_owed = False
         self._snapshot_gaps_ms: deque[float] = deque(maxlen=64)
         self._last_snapshot_at: float | None = None
@@ -795,11 +794,14 @@ class AimLiveClient:
             self._last_rx_at = asyncio.get_running_loop().time()
 
     async def _pay_micro_if_owed(self) -> None:
-        """Send the micro-ack owed for the last poll STNC, if not already paid."""
-        async with self._micro_lock:
-            if not self._micro_owed:
-                return
-            self._micro_owed = False
+        """Send the micro-ack owed for the last poll STNC, if not already paid.
+
+        The flag is cleared before the first await, so the reader task and the
+        pump task can never both pay the same ack.
+        """
+        if not self._micro_owed:
+            return
+        self._micro_owed = False
         await self._send_stcp(STCP_4BYTE_ACK)
 
     async def _pump_loop(self) -> None:
@@ -815,8 +817,7 @@ class AimLiveClient:
         while True:
             cycle_start = loop.time()
             await self._send_stnc(toggle)
-            async with self._micro_lock:
-                self._micro_owed = True
+            self._micro_owed = True
             # Give the reader a chance to ack in response to the device's Q
             # (typically <10ms). Only pay it ourselves if nothing showed up.
             await asyncio.sleep(PUMP_FALLBACK_MICRO_DELAY_S)
@@ -829,8 +830,7 @@ class AimLiveClient:
         """Continuously read frames; ack Q/I/E the instant they arrive, and
         push each decoded snapshot onto `queue`. Never sends anything after a
         snapshot: an ack there makes the (1, 2) micro-ack cycles that get the
-        client dropped (working-dropped-5-55.pcapng,
-        `test_stream_impl_no_post_snapshot_micro_ack`).
+        client dropped (working-dropped-5-55.pcapng).
         """
         while True:
             frame = await self._read_one_frame()
