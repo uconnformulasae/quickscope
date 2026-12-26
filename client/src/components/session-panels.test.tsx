@@ -247,6 +247,7 @@ describe('ChannelSidebar', () => {
       </PreferencesProvider>,
     );
     const select = within(screen.getByTestId('channel-row-1')).getByLabelText('RBrakePressure unit');
+    fireEvent.click(select);
     fireEvent.change(select, { target: { value: 'psi' } });
     expect(onToggleChannel).not.toHaveBeenCalled();
     expect(JSON.parse(localStorage.getItem('quickscope-preferences')!).unitOverrides).toEqual({ RBrakePressure: 'psi' });
