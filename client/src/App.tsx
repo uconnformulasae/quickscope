@@ -257,7 +257,6 @@ export default function App() {
     setView('browser');
   }, [clearSession, persistView]);
 
-  // Lazy fetch channel data when a channel is activated
   const handleToggleChannel = useCallback(async (channelId: number, color: string) => {
     const isActive = state.activeChannels.some(c => c.channelId === channelId);
     if (isActive) {

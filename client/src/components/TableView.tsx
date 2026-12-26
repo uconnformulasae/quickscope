@@ -31,7 +31,6 @@ export function TableView({
 
   const display = useDisplaySamples();
 
-  // Build channel info for columns (units are display units)
   const columns = useMemo(() => {
     return activeChannels
       .map(ac => {
@@ -46,7 +45,6 @@ export function TableView({
       .map(c => ({ ...c, units: display.unitOf(c.name, c.rawUnits) }));
   }, [activeChannels, session, derivedChannels, display]);
 
-  // Samples for the shown columns, in display units
   const allSamplesMap = useMemo(() => {
     const merged = new Map<number, ChannelSample[]>();
     for (const c of columns) {
@@ -66,7 +64,6 @@ export function TableView({
     overscan: 20,
   });
 
-  // Ctrl+G shortcut
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'g') {
@@ -79,7 +76,6 @@ export function TableView({
     return () => document.removeEventListener('keydown', handler);
   }, []);
 
-  // Search: jump to timestamp
   const handleSearch = useCallback(() => {
     const seconds = parseFloat(searchValue);
     if (isNaN(seconds)) return;
