@@ -26,6 +26,13 @@ async function detailError(res: Response, fallback: string): Promise<Error> {
   return new Error((typeof err.detail === 'string' && err.detail) || `${fallback}: ${res.status}`);
 }
 
+/** GET `path` and read JSON, or throw `<fallback>: <status>`. */
+async function getJson<T>(path: string, fallback: string): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`);
+  if (!res.ok) throw new Error(`${fallback}: ${res.status}`);
+  return res.json();
+}
+
 /** Send `body` as JSON and read the response, or throw the server's reason. */
 async function sendJson<T>(method: 'POST' | 'PUT', path: string, body: unknown, fallback: string): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
@@ -123,10 +130,8 @@ export interface Settings {
   aim_device_port: number;
 }
 
-export async function listSessions(): Promise<LocalSession[]> {
-  const res = await fetch(`${API_BASE}/api/sessions`);
-  if (!res.ok) throw new Error(`Failed to list sessions: ${res.status}`);
-  return res.json();
+export function listSessions(): Promise<LocalSession[]> {
+  return getJson('/api/sessions', 'Failed to list sessions');
 }
 
 export async function loadSession(sessionId: string): Promise<SessionInfo> {
@@ -144,16 +149,12 @@ export async function deleteSession(sessionId: string): Promise<void> {
   if (!res.ok) throw new Error(`Delete failed: ${res.status}`);
 }
 
-export async function getAimStatus(): Promise<AimStatus> {
-  const res = await fetch(`${API_BASE}/api/aim/status`);
-  if (!res.ok) throw new Error(`Failed to get AiM status: ${res.status}`);
-  return res.json();
+export function getAimStatus(): Promise<AimStatus> {
+  return getJson('/api/aim/status', 'Failed to get AiM status');
 }
 
-export async function listAimSessions(): Promise<{ ok: boolean; sessions: AimSession[]; error?: string }> {
-  const res = await fetch(`${API_BASE}/api/aim/sessions`);
-  if (!res.ok) throw new Error(`Failed to list AiM sessions: ${res.status}`);
-  return res.json();
+export function listAimSessions(): Promise<{ ok: boolean; sessions: AimSession[]; error?: string }> {
+  return getJson('/api/aim/sessions', 'Failed to list AiM sessions');
 }
 
 export type AimIndexStatus = 'pending' | 'running' | 'ok' | 'failed';
@@ -168,10 +169,8 @@ export interface AimPullProgress {
   indexing: Record<string, AimIndexStatus>;
 }
 
-export async function fetchAimPullProgress(): Promise<AimPullProgress> {
-  const res = await fetch(`${API_BASE}/api/aim/pull/progress`);
-  if (!res.ok) throw new Error(`Failed to fetch AiM pull progress: ${res.status}`);
-  return res.json();
+export function fetchAimPullProgress(): Promise<AimPullProgress> {
+  return getJson('/api/aim/pull/progress', 'Failed to fetch AiM pull progress');
 }
 
 export function pullFromAim(filenames: string[]): Promise<AimPullResponse> {
@@ -209,16 +208,12 @@ export interface AimPullLogEntry {
 }
 
 export async function fetchAimPullLog(): Promise<AimPullLogEntry[]> {
-  const res = await fetch(`${API_BASE}/api/aim/pull/log`);
-  if (!res.ok) throw new Error(`Failed to fetch AiM pull log: ${res.status}`);
-  const data = await res.json();
-  return data.entries;
+  const { entries } = await getJson<{ entries: AimPullLogEntry[] }>('/api/aim/pull/log', 'Failed to fetch AiM pull log');
+  return entries;
 }
 
-export async function getSettings(): Promise<Settings> {
-  const res = await fetch(`${API_BASE}/api/settings`);
-  if (!res.ok) throw new Error(`Failed to get settings: ${res.status}`);
-  return res.json();
+export function getSettings(): Promise<Settings> {
+  return getJson('/api/settings', 'Failed to get settings');
 }
 
 export function updateSettings(settings: Partial<Settings>): Promise<Settings> {
@@ -317,26 +312,18 @@ export interface UploadLogEntry {
 }
 
 export async function fetchUploadLog(): Promise<UploadLogEntry[]> {
-  const res = await fetch(`${API_BASE}/api/uploads/log`);
-  if (!res.ok) throw new Error(`Failed to fetch upload log: ${res.status}`);
-  const data = await res.json();
-  return data.entries;
+  const { entries } = await getJson<{ entries: UploadLogEntry[] }>('/api/uploads/log', 'Failed to fetch upload log');
+  return entries;
 }
 
 export async function fetchChannelData(
   channels: string[],
 ): Promise<Map<string, ChannelData>> {
   if (channels.length === 0) return new Map();
-
-  const res = await fetch(
-    `${API_BASE}/api/data?channels=${encodeURIComponent(channels.join(','))}${dataSessionParam('&')}`,
+  const data = await getJson<Record<string, ChannelData>>(
+    `/api/data?channels=${encodeURIComponent(channels.join(','))}${dataSessionParam('&')}`,
+    'Failed to fetch channel data',
   );
-
-  if (!res.ok) {
-    throw new Error(`Failed to fetch channel data: ${res.status}`);
-  }
-
-  const data: Record<string, ChannelData> = await res.json();
   return new Map(Object.entries(data));
 }
 
@@ -346,12 +333,8 @@ export function evaluatePython(expression: string, channels: Record<string, Chan
 }
 
 export async function fetchGPS(): Promise<GPSData | null> {
-  const res = await fetch(`${API_BASE}/api/gps${dataSessionParam('?')}`);
-  if (!res.ok) {
-    throw new Error(`Failed to fetch GPS: ${res.status}`);
-  }
-  const data = await res.json();
-  return data.gps || null;
+  const { gps } = await getJson<{ gps: GPSData | null }>(`/api/gps${dataSessionParam('?')}`, 'Failed to fetch GPS');
+  return gps || null;
 }
 
 export interface LapsResponse {
@@ -364,12 +347,8 @@ export interface LapsResponse {
   source: LapSource;
 }
 
-export async function fetchLaps(): Promise<LapsResponse> {
-  const res = await fetch(`${API_BASE}/api/laps${dataSessionParam('?')}`);
-  if (!res.ok) {
-    throw new Error(`Failed to fetch laps: ${res.status}`);
-  }
-  return res.json();
+export function fetchLaps(): Promise<LapsResponse> {
+  return getJson(`/api/laps${dataSessionParam('?')}`, 'Failed to fetch laps');
 }
 
 export interface GPSPreview {
