@@ -374,7 +374,6 @@ export function TelemetryChart({
       const dpr = window.devicePixelRatio || 1;
       const rect = container.getBoundingClientRect();
       const w = Math.round(rect.width);
-      // In separate mode, grow canvas beyond viewport if needed
       const containerH = Math.round(rect.height);
       const h = requiredCanvasHeight > 0 ? Math.max(containerH, requiredCanvasHeight) : containerH;
       canvas.width = w * dpr;
@@ -392,7 +391,7 @@ export function TelemetryChart({
     resize();
 
     return () => ro.disconnect();
-  }, [requiredCanvasHeight, numVisible]); // re-run when canvas appears or size changes
+  }, [requiredCanvasHeight, numVisible]); // re-run when the canvas appears (0→N channels)
 
   const getEffectiveXRange = useCallback((): [number, number] => {
     return xRangeRef.current || [0, sessionDuration];
@@ -427,8 +426,6 @@ export function TelemetryChart({
     };
     set('cursorA', cursorXRef.current);
     set('cursorB', cursor2XRef.current);
-    // The Δ readout subscribes to this store, so it follows the cursors
-    // without the chart itself re-rendering.
     const a = cursorXRef.current;
     const b = cursor2XRef.current;
     const prev = deltaStore.get();
@@ -479,7 +476,6 @@ export function TelemetryChart({
     wheelDepsRef.current = { sessionDuration, getEffectiveXRange, xToTime, commitXRange, leftMargin, rightMargin };
   }, [sessionDuration, getEffectiveXRange, xToTime, commitXRange, leftMargin, rightMargin]);
 
-  // Attach native wheel listener once with { passive: false }
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -592,7 +588,6 @@ export function TelemetryChart({
     isDraggingRef.current = false;
     setCursorStyle('crosshair');
 
-    // Detect click (no significant drag)
     if (wasDragging && dragStart && canvasRef.current) {
       const rect = canvasRef.current.getBoundingClientRect();
       const mouseX = e.clientX - rect.left;
@@ -669,7 +664,6 @@ export function TelemetryChart({
     if (touches.length === 1 && dragCursorRef.current) {
       moveDraggedCursor(dragCursorRef.current, touches[0].clientX - rect.left);
     } else if (touches.length === 1 && touchStartRef.current) {
-      // Single-finger pan
       const t = touches[0];
       const x = t.clientX - rect.left;
       const dx = x - touchStartRef.current.x;
@@ -678,7 +672,6 @@ export function TelemetryChart({
       const timeDelta = -(dx / plotW) * span;
       commitXRange(clampWindow(origRange[0] + timeDelta, origRange[1] + timeDelta, sessionDuration));
     } else if (touches.length === 2 && pinchStartRef.current) {
-      // Pinch zoom
       const t1 = touches[0];
       const t2 = touches[1];
       const currentDistance = Math.hypot(t1.clientX - t2.clientX, t1.clientY - t2.clientY);
@@ -706,7 +699,6 @@ export function TelemetryChart({
       touchStartRef.current = null;
       if (cursorXRef.current !== null) onCursorTimeChange?.(cursorXRef.current);
     } else if (remainingTouches === 0) {
-      // Check for tap (no significant movement, short duration)
       if (touchStartRef.current && e.changedTouches.length > 0) {
         const touch = e.changedTouches[0];
         const rect = canvas.getBoundingClientRect();
@@ -718,7 +710,6 @@ export function TelemetryChart({
         const totalMovement = Math.hypot(dx, dy);
 
         if (totalMovement < 10 && duration < 300) {
-          // Tap → place cursor
           const plotW = canvasSizeRef.current.w - leftMargin - rightMargin;
           const xRange = getEffectiveXRange();
           placeCursorAt(clamp(xToTime(endX, xRange, plotW), xRange[0], xRange[1]), e.shiftKey);
@@ -755,7 +746,6 @@ export function TelemetryChart({
     setDeltaMode(prev => !prev);
   }, []);
 
-  // Save image: snapshot the current view for the export renderer.
   const openImageExport = useCallback(() => {
     const spec: ChartExportSpec = {
       fileName,
