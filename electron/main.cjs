@@ -1,8 +1,9 @@
-const { app, BrowserWindow, shell, dialog, Menu, protocol, screen, net: electronNet } = require('electron');
+const { app, BrowserWindow, shell, dialog, Menu, protocol, screen, ipcMain, net: electronNet } = require('electron');
 const { initialWindowBounds, fitBoundsToWorkArea } = require('./window-size.cjs');
 const path = require('node:path');
 const fs = require('node:fs');
 const net = require('node:net');
+const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const http = require('node:http');
 const { pathToFileURL } = require('node:url');
@@ -27,6 +28,10 @@ protocol.registerSchemesAsPrivileged([
 
 let backendProcess = null;
 let backendPort = null;
+// Shared only with the backend this app starts (through its environment, not
+// its command line, which every local process can read) and with our own
+// renderer. Null in the dev fallback, where ./start.sh owns the backend.
+let backendToken = null;
 let mainWindow = null;
 
 function findFreePort() {
@@ -60,12 +65,24 @@ function resolveBackendExecutable() {
   return path.join(process.resourcesPath, 'backend', exeName);
 }
 
+/** True when `body` answers `nonce` with a proof only the token holder can make.
+ *  Answering the health check at all is no evidence: any program can do that. */
+function provesItHoldsTheToken(body, nonce) {
+  if (!backendToken) return true; // dev fallback: no token to prove
+  const expected = crypto.createHmac('sha256', backendToken).update(nonce).digest('hex');
+  const proof = Buffer.from(String(body.proof ?? ''), 'utf8');
+  const want = Buffer.from(expected, 'utf8');
+  return proof.length === want.length && crypto.timingSafeEqual(proof, want);
+}
+
 /** The port was picked a moment before the backend bound it, so another
  *  program can get there first; only the backend's own answer counts. */
 function waitForBackend(port, timeoutMs = 30000) {
   const deadline = Date.now() + timeoutMs;
   return new Promise((resolve, reject) => {
     const attempt = () => {
+      // A fresh challenge each try, so a proof seen once can't be replayed.
+      const nonce = crypto.randomBytes(16).toString('hex');
       // One request can report failure twice (timeout, then the error from
       // destroying it); only the first may schedule the next try.
       let finished = false;
@@ -76,7 +93,7 @@ function waitForBackend(port, timeoutMs = 30000) {
         else setTimeout(attempt, 250);
       };
       const req = http.get(
-        { host: BACKEND_HOST, port, path: '/api/health', timeout: 1000 },
+        { host: BACKEND_HOST, port, path: `/api/health?nonce=${nonce}`, timeout: 1000 },
         (res) => {
           let body = '';
           res.setEncoding('utf8');
@@ -86,7 +103,11 @@ function waitForBackend(port, timeoutMs = 30000) {
           res.on('end', () => {
             let isBackend = false;
             try {
-              isBackend = res.statusCode === 200 && JSON.parse(body).app === 'quickscope';
+              const answer = JSON.parse(body);
+              isBackend =
+                res.statusCode === 200 &&
+                answer.app === 'quickscope' &&
+                provesItHoldsTheToken(answer, nonce);
             } catch {
               // not JSON: not ours
             }
@@ -119,6 +140,7 @@ async function startBackend() {
   }
 
   backendPort = await findFreePort();
+  backendToken = crypto.randomBytes(32).toString('base64url');
 
   const userDataDir = app.getPath('userData');
   const dataDir = path.join(userDataDir, 'data');
@@ -129,6 +151,7 @@ async function startBackend() {
     QUICKSCOPE_HOST: BACKEND_HOST,
     QUICKSCOPE_PORT: String(backendPort),
     QUICKSCOPE_DATA_DIR: dataDir,
+    QUICKSCOPE_API_TOKEN: backendToken,
     // The backend exits when this process goes away (see backend/entry.py:
     // stdin EOF on POSIX, the parent process handle on Windows). That is the
     // only signal it gets if this process dies without running any quit
@@ -221,6 +244,16 @@ function refitWindowToDisplay() {
   if (fitted) mainWindow.setBounds(fitted);
 }
 
+// How the renderer learns where its backend is and how to authenticate to it.
+// Sent over IPC rather than in `additionalArguments`, because those land in the
+// renderer's command line, which any local process can read.
+ipcMain.on('quickscope:backend', (event) => {
+  const ours = mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents;
+  event.returnValue = ours
+    ? { url: `http://${BACKEND_HOST}:${backendPort}`, token: backendToken }
+    : null;
+});
+
 function createWindow() {
   const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   const initial = initialWindowBounds(workArea);
@@ -232,8 +265,7 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: true, // preload only needs contextBridge + process.argv, both available when sandboxed
-      additionalArguments: [`--quickscope-backend=http://${BACKEND_HOST}:${backendPort}`],
+      sandbox: true, // preload only needs contextBridge + ipcRenderer, both available when sandboxed
     },
   });
 
