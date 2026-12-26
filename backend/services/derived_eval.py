@@ -34,6 +34,10 @@ _BLOCKED_NODES = (
     ast.Import, ast.ImportFrom, ast.ClassDef, ast.Global, ast.Nonlocal,
     ast.AsyncFunctionDef, ast.Await, ast.AsyncFor, ast.AsyncWith,
     ast.Try, ast.ExceptHandler,
+    # Class patterns name attributes as plain strings rather than as
+    # ``ast.Attribute`` nodes, so the allowlist below cannot see them.
+    # ``ast.pattern`` is the base of every ``Match*`` pattern node.
+    ast.Match, ast.match_case, ast.pattern,
 )
 if hasattr(ast, "TryStar"):
     _BLOCKED_NODES = _BLOCKED_NODES + (ast.TryStar,)

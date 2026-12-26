@@ -13,7 +13,7 @@ on:
         default: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release
@@ -26,7 +26,7 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # Fail before the 35-minute build matrix if this version was already released.
       - name: Resolve release tag
@@ -74,7 +74,12 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Nothing here talks to the remote, so the build toolchain and the
+          # signing steps never see a git token. "prepare" keeps its token for
+          # the git ls-remote tag check.
+          persist-credentials: false
 
       - name: Linux desktop dependencies
         if: matrix.platform == 'linux'
@@ -85,14 +90,14 @@ jobs:
             libatspi2.0-0 libdrm2 libgbm1 libasound2t64
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: backend/requirements*.txt
 
       - name: Set up Node 22
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '22'
           cache: npm
@@ -164,7 +169,7 @@ jobs:
       # Installers only. electron-builder also writes *.blockmap and latest*.yml,
       # which only electron-updater reads; the app has no auto-updater.
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: quickscope-${{ matrix.label }}
           path: |
@@ -174,17 +179,23 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # The only job that writes to the repository: it creates the tag and release.
   release:
     needs: [prepare, build]
     runs-on: ubuntu-latest
+    # Created on first run with no protection rules, so this changes nothing
+    # until an admin adds reviewers or a branch policy to it.
+    environment: release
+    permissions:
+      contents: write
     steps:
       - name: Download all artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: dist
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
           target_commitish: ${{ github.sha }}

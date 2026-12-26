@@ -52,3 +52,23 @@ def test_only_script_defined_names_are_returned():
 def test_uninitialised_buffers_and_raw_ndarray_are_not_exposed(name):
     with pytest.raises(AttributeError):
         _run(f"y = np.{name}")
+
+
+@pytest.mark.parametrize("script", [
+    "match 1:\n    case 1:\n        y = 1",
+    "match 1:\n    case other:\n        y = other",
+    "match 1.0:\n    case float(real=r):\n        y = r",
+    "match [1, 2]:\n    case [a, *rest]:\n        y = a",
+    "match {'a': 1}:\n    case {'a': v, **rest}:\n        y = v",
+    "match 1:\n    case 1 | 2:\n        y = 1",
+    "match None:\n    case None:\n        y = 1",
+    "match 1:\n    case int() as n:\n        y = n",
+    "match 1:\n    case _:\n        y = 1",
+])
+def test_match_statements_are_rejected(script):
+    with pytest.raises(derived_eval.ScriptRejected):
+        _run(script)
+
+
+def test_match_and_case_are_still_usable_as_variable_names():
+    assert _run("match = 2\ncase = 3\nresult = match * case")["result"] == 6
