@@ -68,7 +68,7 @@ export function HistogramTab({ session, activeChannels, channelId, onChannelChan
     };
   } : null,
   // chan is rebuilt each render when units convert; key on its identity fields.
-  [session, chan?.index, chan?.units, activeChan, theme, display]);
+  [session, chan?.index, chan?.units, activeChan, derivedChannels, derivedSamplesMap, theme, display]);
 
   return (
     <div className="p-2 flex flex-col gap-2 h-full min-h-0">

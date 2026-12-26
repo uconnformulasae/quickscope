@@ -83,7 +83,7 @@ export function XYPlotTab({ session, activeChannels, xChannelId, yChannelId, onC
     };
   } : null,
   // xChan/yChan are rebuilt each render when units convert; key on identity fields.
-  [session, xChan?.index, xChan?.units, yChan?.index, yChan?.units, yAc, theme, display]);
+  [session, xChan?.index, xChan?.units, yChan?.index, yChan?.units, yAc, derivedChannels, derivedSamplesMap, theme, display]);
 
   const chanOptions = activeChannels.flatMap(ac => {
     const c = resolveChannel(ac.channelId, session, derivedChannels, display);

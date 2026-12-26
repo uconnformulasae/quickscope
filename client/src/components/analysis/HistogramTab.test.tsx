@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import '../../test/dom-setup';
-import { sessionWithChannels, ramp } from '../../test/fixtures';
+import { sessionWithChannels, makeSamples, ramp } from '../../test/fixtures';
+import type { ChannelSample } from '../../lib/xrk-parser';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render } from '@testing-library/react';
 
@@ -54,6 +55,28 @@ describe('HistogramTab', () => {
     await finishLoading();
     expect(plotly.react).not.toHaveBeenCalled();
   });
+  it('redraws when a derived channel is recomputed', async () => {
+    const derivedChannels = [{ id: 10000, name: 'Power', units: 'kW', mode: 'formula' as const, expression: 'a*b', color: '#00f' }];
+    const derivedActive = [{ channelId: 10000, color: '#00f' }];
+    const { HistogramTab } = await import('./HistogramTab');
+    const draw = (samples: ChannelSample[]) => (
+      <HistogramTab
+        session={session}
+        activeChannels={derivedActive}
+        channelId={10000}
+        onChannelChange={() => {}}
+        derivedChannels={derivedChannels}
+        derivedSamplesMap={new Map([[10000, samples]])}
+      />
+    );
+    const { rerender } = render(draw(makeSamples([1, 2, 3])));
+    await finishLoading();
+    rerender(draw(makeSamples([4, 5, 6])));
+
+    expect(plotly.react).toHaveBeenCalledTimes(2);
+    expect(plotly.react.mock.lastCall?.[1][0].x).toEqual([4, 5, 6]);
+  });
+
   it('scales the histogram to its frame when the frame is resized', async () => {
     let notify: ResizeObserverCallback = () => {};
     vi.stubGlobal('ResizeObserver', class {
