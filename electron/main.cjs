@@ -1,10 +1,3 @@
-/**
- * QuickScope — Electron main process
- *
- * Spawns the PyInstaller-frozen Python backend as a sidecar, waits for it to
- * become ready, then opens a BrowserWindow loading the built Vite bundle.
- */
-
 const { app, BrowserWindow, shell, dialog, Menu, protocol, screen, net: electronNet } = require('electron');
 const { initialWindowBounds, fitBoundsToWorkArea } = require('./window-size.cjs');
 const path = require('node:path');
@@ -36,7 +29,6 @@ let backendProcess = null;
 let backendPort = null;
 let mainWindow = null;
 
-/** Find a free TCP port on localhost. */
 function findFreePort() {
   return new Promise((resolve, reject) => {
     const server = net.createServer();
@@ -49,11 +41,8 @@ function findFreePort() {
   });
 }
 
-/** Resolve the path to the frozen backend executable inside the packaged app. */
 function resolveBackendExecutable() {
   if (isDev) {
-    // Dev mode: expect a prebuilt backend in backend/dist/ (optional).
-    // If absent, the dev user should run `./start.sh` instead.
     const devDist = path.join(
       __dirname,
       '..',
@@ -71,9 +60,7 @@ function resolveBackendExecutable() {
   return path.join(process.resourcesPath, 'backend', exeName);
 }
 
-/** Poll the backend's health route until it answers as QuickScope, or the timeout elapses.
- *
- *  The port was picked a moment before the backend bound it, so another
+/** The port was picked a moment before the backend bound it, so another
  *  program can get there first; only the backend's own answer counts. */
 function waitForBackend(port, timeoutMs = 30000) {
   const deadline = Date.now() + timeoutMs;
@@ -215,7 +202,6 @@ function registerAppProtocol() {
 
 const SAFE_EXTERNAL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
 
-/** Open a URL in the system browser, but only for web/mail links (never file:, smb:, javascript:, ...). */
 function openExternalSafely(url) {
   try {
     if (SAFE_EXTERNAL_PROTOCOLS.has(new URL(url).protocol)) shell.openExternal(url);
@@ -236,7 +222,6 @@ function refitWindowToDisplay() {
 }
 
 function createWindow() {
-  // Size to the display the user is on (where the cursor is), not a fixed size.
   const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   const initial = initialWindowBounds(workArea);
   mainWindow = new BrowserWindow({
@@ -252,7 +237,6 @@ function createWindow() {
     },
   });
 
-  // External links open in the system browser, not a new Electron window
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     openExternalSafely(url);
     return { action: 'deny' };

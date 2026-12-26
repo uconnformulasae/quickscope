@@ -18,7 +18,6 @@ const fs = require('fs');
  * the bundle integrity and allows users to open it via System Settings -> "Open Anyway".
  */
 exports.default = async function (context) {
-  // Only target macOS
   if (context.electronPlatformName !== 'darwin') {
     return;
   }
