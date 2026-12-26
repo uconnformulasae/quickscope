@@ -546,14 +546,8 @@ class AimLiveClient:
 
     async def _send_stcp(self, payload: bytes) -> None:
         assert self._writer is not None
-        if len(payload) == 68:
-            logger.debug("AiM live TX: STCP enum date follow-up (68 bytes)")
-        elif len(payload) == 8:
-            logger.debug("AiM live TX: STCP hello (8 bytes)")
-        elif len(payload) == 4:
-            logger.debug("AiM live TX: STCP micro-ack (4 bytes)")
-        else:
-            logger.debug("AiM live TX: STCP payload len=%d", len(payload))
+        # Length identifies the frame: 8 hello, 68 enum date follow-up, 4 micro-ack.
+        logger.debug("AiM live TX: STCP payload len=%d", len(payload))
         async with self._write_lock:
             self._writer.write(encode_frame(b"STCP", payload))
             await self._writer.drain()
