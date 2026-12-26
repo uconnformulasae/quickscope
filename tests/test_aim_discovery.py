@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from services import aim_discovery, settings_store
+from services import aim_device_cache, aim_discovery, settings_store
 
 
 class FakeSocket:
@@ -160,6 +160,44 @@ def test_probe_refuses_two_addresses_answering_for_one_serial(fake_socket):
     fake_socket.replies = [_from("10.1.2.3", _ident("copy")), _from("10.1.2.4", _ident("real"))]
 
     assert aim_discovery.probe_device_ips() is None
+
+
+def _pin(serial: str = "00740") -> None:
+    """Pin a logger the way a successful connect does, then let its address go."""
+    aim_device_cache.record_from_parsed({"ip": "10.0.0.1", "serial": serial})
+    aim_device_cache.record_tcp_device("10.0.0.1")
+    aim_device_cache.forget_device()
+
+
+def test_a_pinned_logger_is_accepted_from_a_new_address(fake_socket):
+    _pin()
+    fake_socket.replies = [_from("10.1.2.3", _ident("moved"))]
+
+    # DHCP moves the logger; its serial is what makes it ours.
+    assert aim_discovery.probe_device_ips() == ("10.1.2.3", _ident("moved"))
+
+
+def test_another_logger_is_refused_once_one_is_pinned(fake_socket):
+    _pin()
+    fake_socket.replies = [_from("10.1.2.3", _ident("other", serial="00999"))]
+
+    assert aim_discovery.probe_device_ips() is None
+
+
+def test_two_addresses_claiming_the_pinned_logger_are_refused(fake_socket):
+    _pin()
+    fake_socket.replies = [_from("10.1.2.3", _ident("copy")), _from("10.1.2.4", _ident("real"))]
+
+    assert aim_discovery.probe_device_ips() is None
+
+
+def test_a_second_logger_is_reachable_through_its_address_in_settings(fake_socket):
+    _pin()
+    settings_store.update({"aim_device_ip": "192.168.4.1"})
+    fake_socket.replies = [_from("192.168.4.1", _ident("second", serial="00999"))]
+
+    # Settings is how the user switches cars without being locked out.
+    assert aim_discovery.probe_device_ips() == ("192.168.4.1", _ident("second", serial="00999"))
 
 
 def test_configured_address_wins_over_a_broadcast_answer(fake_socket):

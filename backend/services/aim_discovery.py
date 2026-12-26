@@ -8,7 +8,7 @@ import socket
 import time
 from typing import NamedTuple
 
-from services.aim_device_cache import get_cached, record_from_parsed
+from services.aim_device_cache import get_cached, pinned_serial, record_from_parsed
 from services.settings_store import load as load_settings
 
 logger = logging.getLogger(__name__)
@@ -112,12 +112,32 @@ def _choose_device(addressed: _Reply | None, strangers: list[_Reply]) -> _Reply 
     """Which answer to trust, when more than one host claims to be the logger.
 
     An address we dialled ourselves comes first, because it is the one in
-    Settings or an AiM default. Otherwise only an unmistakable answer counts:
-    guessing between strangers on the Wi-Fi is how the app ends up streaming
-    somebody else's data.
+    Settings or an AiM default; that is also how the user reaches a second
+    logger. Then the logger this install has connected to, wherever DHCP has
+    since put it. Otherwise only an unmistakable answer counts: guessing
+    between strangers on the Wi-Fi is how the app ends up streaming somebody
+    else's data.
     """
     if addressed is not None:
         return addressed
+    pinned = pinned_serial()
+    if pinned:
+        ours = [reply for reply in strangers if reply.serial == pinned]
+        if len(ours) == 1:
+            return ours[0]
+        if ours:
+            logger.warning(
+                "AiM UDP discovery: %d addresses answered for serial %s; ignoring all of them",
+                len(ours),
+                pinned,
+            )
+        elif strangers:
+            logger.warning(
+                "AiM UDP discovery: only other loggers answered (serial %s expected);"
+                " set the device IP in Settings to use one",
+                pinned,
+            )
+        return None
     if len(strangers) == 1:
         return strangers[0]
     if strangers:
