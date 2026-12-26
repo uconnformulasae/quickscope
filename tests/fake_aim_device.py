@@ -58,9 +58,11 @@ SESSIONS_CSV = (
 )
 
 
-def control_frame(op: str, hint: int = 0) -> bytes:
-    """64 B STCP control payload: opcode at [24], next-length hint at [16:20]."""
+def control_frame(op: str, hint: int = 0, *, sub_cmd: int = 0) -> bytes:
+    """64 B STCP control payload: STNC sub-cmd at [8:12], next-length hint at
+    [16:20], opcode at [24]."""
     payload = bytearray(64)
+    struct.pack_into("<I", payload, 8, sub_cmd)
     struct.pack_into("<I", payload, 16, hint)
     payload[24] = ord(op)
     return encode_frame(b"STCP", bytes(payload))

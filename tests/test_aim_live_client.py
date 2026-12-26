@@ -13,7 +13,7 @@ import struct
 import pytest
 
 from conftest import FakeKeepalive
-from fake_aim_device import FakeAimDevice, expected_channels
+from fake_aim_device import FakeAimDevice, control_frame, expected_channels
 from services import aim_device_cache, aim_live
 from services.aim_live import AimLiveClient, Identity
 from services.aim_protocol import (
@@ -518,21 +518,13 @@ class _NullWriter:
         return False
 
 
-def _control(sub_cmd: int, op: str, size: int = 0) -> bytes:
-    payload = bytearray(64)
-    payload[8:12] = struct.pack("<I", sub_cmd)
-    payload[16:20] = struct.pack("<I", size)
-    payload[24] = ord(op)
-    return encode_frame(b"STCP", bytes(payload))
-
-
 def test_session_list_block_offsets_are_not_read_as_text():
     """Each block starts with its u32 offset. 0x4241 is the bytes "AB": left in,
     they would land in the middle of whichever row crossed the block boundary."""
     first = b"name,size,date,hour,nlap,veicolo,device\r\na_0001.xrk,1000,19/10/2026,10:0"
     second = b"0:00,3,CT16,EVO5\r\na_0002.xrk,2000,19/10/2026,11:00:00,0,CT16,EVO5\r\n"
     server = (
-        _control(STNC_GET_SESSIONS, "Q", len(first) + len(second))
+        control_frame("Q", len(first) + len(second), sub_cmd=STNC_GET_SESSIONS)
         + encode_frame(b"STCP", struct.pack("<I", 0) + first)
         + encode_frame(b"STCP", struct.pack("<I", 0x4241) + second)
     )
