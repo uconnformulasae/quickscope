@@ -139,10 +139,37 @@ def test_probe_prefers_the_earliest_candidate_over_the_earliest_reply(fake_socke
     assert aim_discovery.probe_device_ips() == ("192.168.137.1", _ident("second"))
 
 
-def test_probe_falls_back_to_the_first_broadcast_reply(fake_socket):
-    fake_socket.replies = [_from("10.1.2.3", _ident("bcast")), _from("10.1.2.4", _ident("other"))]
+def test_probe_takes_a_single_broadcast_answer(fake_socket):
+    fake_socket.replies = [_from("10.1.2.3", _ident("bcast")), _from("10.1.2.3", _ident("bcast"))]
 
     assert aim_discovery.probe_device_ips() == ("10.1.2.3", _ident("bcast"))
+
+
+def test_probe_refuses_to_choose_between_two_devices_on_the_broadcast(fake_socket):
+    fake_socket.replies = [
+        _from("10.1.2.3", _ident("one", serial="11")),
+        _from("10.1.2.4", _ident("two", serial="22")),
+    ]
+
+    assert aim_discovery.probe_device_ips() is None
+
+
+def test_probe_refuses_two_addresses_answering_for_one_serial(fake_socket):
+    # A stranger copying the logger's identity is indistinguishable from it,
+    # so neither address can be trusted.
+    fake_socket.replies = [_from("10.1.2.3", _ident("copy")), _from("10.1.2.4", _ident("real"))]
+
+    assert aim_discovery.probe_device_ips() is None
+
+
+def test_configured_address_wins_over_a_broadcast_answer(fake_socket):
+    settings_store.update({"aim_device_ip": "192.168.4.1"})
+    fake_socket.replies = [
+        _from("10.1.2.3", _ident("stranger", serial="9")),
+        _from("192.168.4.1", _ident("mine")),
+    ]
+
+    assert aim_discovery.probe_device_ips() == ("192.168.4.1", _ident("mine"))
 
 
 def test_probe_ignores_a_reply_that_is_not_a_logger(fake_socket):
