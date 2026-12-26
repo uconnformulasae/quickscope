@@ -32,7 +32,7 @@ It is a local-only single-user app. The backend keeps the last few parsed sessio
 4. When a channel is activated (clicked in sidebar), `GET /api/data?channels=Name` fetches its samples
 5. Sample data (`{timestamps: ms[], values: float[]}`) is stored in `session.samples` Map
 6. Canvas chart reads from `session.samples` and renders on every `requestAnimationFrame`
-7. Derived channels compute client-side using fetched data from other channels
+7. Derived channels compute from other channels' fetched samples: formulas in the browser, `python` scripts on the backend
 
 ## Backend API (backend/routes/)
 
@@ -100,7 +100,7 @@ The formula engine in `formula-engine.ts` is a recursive-descent parser supporti
 - Channel names as variables (auto-resolved to sample arrays)
 - Cross-channel interpolation for different sample rates
 
-Derived channel samples live in `derivedSamplesMap`, separate from `session.samples`; `lib/resolve-channel.ts` is the one place that looks in both.
+Derived channel samples live in `derivedSamplesMap`, separate from `session.samples`. Read both through `resolveChannel` / `resolveSamples` in `lib/resolve-channel.ts` rather than indexing the two maps yourself.
 
 ### Live view (components/LiveView.tsx + components/live/)
 
@@ -180,6 +180,7 @@ npm run build
 
 ## Known limitations
 
+- One session on screen per window (`AppState.session`); loading a file replaces it, though the backend keeps the previous parses cached
 - GPS data quality depends on GPS fix; primary DLL path uses AiM's GPS computations, fallback libxrk derives lat/lon from ECEF
 - Derived channels recompute from scratch each time (no incremental updates)
 - Export CSV interpolates all channels to the highest-rate channel's timebase, which can produce very large files
