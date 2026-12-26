@@ -871,8 +871,6 @@ class AimLiveClient:
         self._last_snapshot_at = now
 
     def _log_rate(self) -> None:
-        """Phase-0 measurement hook: snapshot rate + gap percentiles, so a car
-        test can be checked against the plan's targets without Wireshark."""
         gaps = sorted(self._snapshot_gaps_ms)
         if not gaps:
             return

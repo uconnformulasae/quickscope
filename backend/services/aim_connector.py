@@ -2,8 +2,7 @@
 AiM datalogger connector for QuickScope.
 
 Uses the reverse-engineered AiM binary TCP protocol (port 2000) and
-UDP discovery (port 36002). Adapted from Data-Development's
-host_agent/aim_protocol.py.
+UDP discovery (port 36002).
 
 The AiM device does NOT have an HTTP server — all communication is
 via a custom binary protocol over raw TCP sockets.
@@ -279,8 +278,8 @@ def _drain_download_frames_incremental(
     frame_counts: dict[str, int] | None = None,
 ) -> bytes:
     """Parse complete frames out of `frame_buffer`, feeding file-data blocks
-    into `reassembler` as they're decoded instead of re-parsing the whole
-    stream from byte 0 on every `recv()` in `_receive_file_data`.
+    into `reassembler` as they are decoded.
+
     Download mode never ACKs control frames inline (only batch/stall ACKs),
     so this never touches the socket.
 
@@ -700,16 +699,14 @@ def download_aim_session(
         logger.info("Downloading %s from %s:%d (trace: %s)", filepath, device_ip, port, trace.path)
         trace.log("connect", device_ip=device_ip, port=port, filepath=filepath)
 
-        # Step 1: Handshake
         _send_and_await_frame(s, _HANDSHAKE, "handshake", timeout=_HANDSHAKE_REPLY_TIMEOUT_S)
         trace.log("handshake_ok")
 
-        # Step 2: File request
         request = build_download_request(filename)
         s.sendall(request)
         trace.log("file_request_sent", request_bytes=len(request))
 
-        # Step 3: Receive two info responses (168 bytes total)
+        # The device answers a file request with two info responses, 168 B in all.
         s.settimeout(5)
         info_data = b""
         try:
@@ -723,7 +720,6 @@ def download_aim_session(
 
         trace.log("info_responses", bytes_received=len(info_data))
 
-        # Extract total file size from second info response
         total_file_size = 0
         if len(info_data) >= 168:
             total_file_size = file_size_from_info_payload(info_data[84 + 12 : 84 + 12 + 64])
@@ -735,11 +731,10 @@ def download_aim_session(
             total_file_size = expected_size
             trace.log("file_size_from_session_list", total_file_size=total_file_size)
 
-        # Step 4: ACK triggers data transmission
+        # The ACK is what makes the device start streaming the file.
         s.sendall(_ACK)
         trace.log("initial_ack_sent")
 
-        # Step 5: Receive data blocks
         file_data = _receive_file_data(s, total_file_size, trace, on_progress=on_progress)
 
         try:

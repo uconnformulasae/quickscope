@@ -198,7 +198,7 @@ async def _stream_session(
 
     def _enqueue(item: dict) -> None:
         if queue.full():
-            queue.drop_oldest()  # keep the newest
+            queue.drop_oldest()
         queue.put_nowait(item)
 
     # Channel names seen this session, cached for the offline layout editor.
