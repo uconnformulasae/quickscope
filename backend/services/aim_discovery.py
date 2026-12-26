@@ -25,7 +25,9 @@ _BROADCAST_IP = "255.255.255.255"
 # (docs/protocol/aim-live-protocol.md §2.2). The vehicle name is optional here
 # because only the model and serial appear in every captured reply, and a
 # filter that turned a real logger away would leave the app with no device.
-_IDENTITY_RE = re.compile(r"AiM-([A-Za-z0-9_]+)-(\d+)(?:-([^\x00]*))?")
+# For the same reason the model may hold any character: only one model has
+# been captured, and the serial is the first all-digit field after it.
+_IDENTITY_RE = re.compile(r"AiM-([^\x00]+?)-(\d+)(?:-([^\x00]*))?(?:\x00|$)")
 
 
 class _Reply(NamedTuple):

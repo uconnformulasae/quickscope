@@ -306,6 +306,16 @@ def test_parse_discovery_text_accepts_an_identity_without_a_vehicle():
     assert (info["model"], info["serial"], info["vehicle"]) == ("MXS", "123", "")
 
 
+@pytest.mark.parametrize("model", ["MXL2-Pista", "MyChron5 2T"])
+def test_a_model_name_with_a_hyphen_or_space_is_still_a_logger(fake_socket, model):
+    reply = f"AiM-{model}-00740-UConn-EV".encode("ascii") + b"\x00"
+    fake_socket.replies = [_from("10.0.0.1", reply)]
+
+    assert aim_discovery.probe_device_ips() == ("10.0.0.1", reply)
+    info = aim_discovery.parse_discovery_text("10.0.0.1", reply)
+    assert (info["model"], info["serial"], info["vehicle"]) == (model, "00740", "UConn-EV")
+
+
 def test_parse_discovery_text_unrecognised_payload_returns_blank_fields():
     info = aim_discovery.parse_discovery_text("1.2.3.4", b"\x01\x02garbage")
 
