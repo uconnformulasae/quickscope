@@ -30,7 +30,7 @@ export function fitPlotlyToFrame(plotly: Plotly, frame: HTMLElement, plot: HTMLE
 export function usePlotlyChart(
   frameRef: RefObject<HTMLDivElement>,
   chartRef: RefObject<HTMLDivElement>,
-  figure: (() => PlotlyFigure | null) | null,
+  figure: (() => PlotlyFigure) | null,
   deps: DependencyList,
 ) {
   const plotted = useRef<{ plotly: Plotly; el: HTMLDivElement } | null>(null);
@@ -61,13 +61,12 @@ export function usePlotlyChart(
     // arrives, don't render into the detached node -- that leaks a chart
     // (and, for scattergl, a WebGL context) that nothing will ever purge.
     let cancelled = false;
-    let drawn: { plotly: Plotly; el: HTMLDivElement } | null = null;
     ensurePlotly((plotly) => {
       const el = chartRef.current;
       const fig = !cancelled && el ? figure() : null;
       if (!el || !fig) return;
       const ready = plotly.react(el, fig.data, fig.layout, CONFIG);
-      drawn = plotted.current = { plotly, el };
+      plotted.current = { plotly, el };
       const fit = () => {
         if (!cancelled && frameRef.current) fitPlotlyToFrame(plotly, frameRef.current, el);
       };
@@ -76,9 +75,10 @@ export function usePlotlyChart(
     });
     return () => {
       cancelled = true;
+      const drawn = plotted.current;
       if (!drawn) return;
+      plotted.current = null;
       drawn.plotly.purge(drawn.el);
-      if (plotted.current === drawn) plotted.current = null;
     };
   }, deps);
 }
