@@ -671,21 +671,6 @@ class AimLiveClient:
             )
             raise TimeoutError(f"enumeration pass 0x{sub_cmd:08x} did not receive device blob")
 
-    def _ingest_stcp_control_frame(self, frame: Frame) -> bool:
-        """Consume a Q/I/E/4B control frame during handshake drains without
-        acking it (`_autorespond_drain(respond_stcp_control=False)`: the setup
-        STNCs and the aux enum pass). Steady-state polling uses
-        `_reader_loop`/`_pay_micro_if_owed` instead; this is handshake-only.
-        """
-        if frame.cmd != b"STCP":
-            return False
-        pl = frame.payload
-        if len(pl) == 4:
-            return True
-        if len(pl) == 64:
-            return pl[24] in (STCP_OP_Q, STCP_OP_I, STCP_OP_E)
-        return False
-
     async def _autorespond_drain(
         self,
         *,
@@ -694,7 +679,12 @@ class AimLiveClient:
         label: str,
         respond_stcp_control: bool = True,
     ) -> None:
-        """Read and auto-ack server frames until the stream goes idle."""
+        """Read server frames until the stream goes idle, acking as RS3 does.
+
+        The handshake drains pass ``respond_stcp_control=False``: the setup
+        STNCs and the aux enum pass swallow Q/I/E/4 B control frames instead of
+        acking them. Steady-state polling acks through ``_reader_loop``.
+        """
         loop = asyncio.get_running_loop()
         deadline = loop.time() + overall_timeout
         last_frame_at = loop.time()
@@ -721,22 +711,12 @@ class AimLiveClient:
             if frame.cmd != b"STCP":
                 continue
             pl = frame.payload
-            if not respond_stcp_control:
-                if self._ingest_stcp_control_frame(frame):
-                    continue
-                if is_layout_blob(pl):
-                    self._ingest_channel_layout(pl, phase=label)
-                elif len(pl) >= _ENUM_BLOB_MIN_LEN or len(pl) in (
-                    LIVE_FRAME_SIZE_113CH,
-                    324,
-                    68,
-                ):
-                    logger.debug("AiM live drain [%s]: absorbed blob len=%d", label, len(pl))
-                continue
             if len(pl) == 4:
-                await self._send_stcp(STCP_4BYTE_ACK)
+                if respond_stcp_control:
+                    await self._send_stcp(STCP_4BYTE_ACK)
             elif len(pl) == 64:
-                await self._respond_stcp64(pl, phase=label)
+                if respond_stcp_control:
+                    await self._respond_stcp64(pl, phase=label)
             elif is_layout_blob(pl):
                 self._ingest_channel_layout(pl, phase=label)
             elif len(pl) >= _ENUM_BLOB_MIN_LEN:
