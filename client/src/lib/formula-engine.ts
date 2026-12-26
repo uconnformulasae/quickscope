@@ -1,20 +1,9 @@
-/**
- * QuickScope Formula Engine
- * Evaluates math expressions against channel data.
- *
- * Supports:
- *   - Standard operators: +, -, *, /, ^, ()
- *   - The functions in FUNCTIONS: math (abs, sqrt, pow, min, max, ...) and
- *     signal (diff, smooth, mavg, delay)
- *   - Channel names (resolved to sample arrays)
- *   - Scalar constants (pi, e)
- */
+/** Evaluates math expressions over channel data. Operators, the FUNCTIONS
+ *  registry, channel names and the CONSTANTS are all a formula can refer to. */
 import { upperBound } from './binary-search';
 import type { ChannelData } from './xrk-parser';
 
 export type ChannelMap = Record<string, ChannelData>;
-
-// ─── Interpolation helper ─────────────────────────────────────────────────────
 
 function interpolateAt(ch: ChannelData, t: number): number {
   if (ch.timestamps.length === 0) return 0;
@@ -30,14 +19,11 @@ function interpolateAt(ch: ChannelData, t: number): number {
   return ch.values[lo] + frac * (ch.values[hi] - ch.values[lo]);
 }
 
-/** Merge multiple timestamp arrays into a single sorted unique array */
 function mergeTimestamps(arrays: number[][]): number[] {
   const set = new Set<number>();
   for (const arr of arrays) for (const t of arr) set.add(t);
   return Array.from(set).sort((a, b) => a - b);
 }
-
-// ─── Signal processing functions ──────────────────────────────────────────────
 
 function applyDiff(ch: ChannelData): ChannelData {
   if (ch.timestamps.length < 2) return { timestamps: [], values: [] };
@@ -63,9 +49,7 @@ function applySmooth(ch: ChannelData, window: number): ChannelData {
   for (let i = 0; i < n; i++) {
     const lo = Math.max(0, i - half);
     const hi = Math.min(n - 1, i + half);
-    // Expand window right
     if (i + half < n && i > 0) sum += ch.values[i + half];
-    // Shrink window left
     if (i - half - 1 >= 0) sum -= ch.values[i - half - 1];
     values[i] = sum / (hi - lo + 1);
   }
@@ -132,8 +116,6 @@ function applyDelay(ch: ChannelData, samples: number): ChannelData {
   }
 }
 
-// ─── Tokenizer ────────────────────────────────────────────────────────────────
-
 type TokenType =
   | 'number'
   | 'ident'
@@ -183,7 +165,6 @@ function tokenize(expr: string): Token[] {
       continue;
     }
     if ((ch >= '0' && ch <= '9') || ch === '.') {
-      // number literal
       let j = i;
       while (j < expr.length && (expr[j] >= '0' && expr[j] <= '9' || expr[j] === '.')) j++;
       push('number', expr.slice(i, j), i, j);
@@ -208,16 +189,12 @@ function tokenize(expr: string): Token[] {
   return tokens;
 }
 
-// ─── AST types ────────────────────────────────────────────────────────────────
-
 type ASTNode =
   | { kind: 'number'; value: number }
   | { kind: 'channel'; name: string; quoted?: boolean; start: number; end: number }
   | { kind: 'binop'; op: string; left: ASTNode; right: ASTNode }
   | { kind: 'unary'; op: string; arg: ASTNode }
   | { kind: 'call'; name: string; args: ASTNode[]; start: number; end: number };
-
-// ─── Parser (recursive descent) ───────────────────────────────────────────────
 
 class Parser {
   private tokens: Token[];
@@ -333,9 +310,9 @@ class Parser {
 
     if (t.type === 'ident') {
       this.consume();
-      // Check for function call (a [quoted] name is always a channel)
+      // A [quoted] name is always a channel, never a call.
       if (!t.quoted && this.peek().type === 'lparen') {
-        const open = this.consume(); // consume '('
+        const open = this.consume();
         const args: ASTNode[] = [];
         if (this.peek().type !== 'rparen') {
           args.push(this.parseExpr());
@@ -366,8 +343,6 @@ class Parser {
   }
 }
 
-// ─── Evaluator ────────────────────────────────────────────────────────────────
-
 /** What evaluating a node yields: a number for a constant subtree, else a channel. */
 type EvalResult = number | ChannelData;
 
@@ -396,31 +371,6 @@ function combine(a: EvalResult, b: EvalResult, f: (x: number, y: number) => numb
   return { timestamps: ts, values };
 }
 
-function applyBinop(op: string, a: EvalResult, b: EvalResult): EvalResult {
-  // Scalar × scalar
-  if (typeof a === 'number' && typeof b === 'number') {
-    switch (op) {
-      case '+': return a + b;
-      case '-': return a - b;
-      case '*': return a * b;
-      case '/': return b !== 0 ? a / b : NaN;
-      case '^': return Math.pow(a, b);
-    }
-  }
-
-  // At least one is a channel — interpolate onto the combined timestamps
-  return combine(a, b, (av, bv) => {
-    switch (op) {
-      case '+': return av + bv;
-      case '-': return av - bv;
-      case '*': return av * bv;
-      case '/': return bv !== 0 ? av / bv : NaN;
-      case '^': return Math.pow(av, bv);
-      default: return NaN;
-    }
-  });
-}
-
 /** A one-number function, applied to each sample of a channel. */
 function pointwise(f: (x: number) => number) {
   return ([x]: EvalResult[]): EvalResult =>
@@ -431,6 +381,15 @@ function pairwise(f: (a: number, b: number) => number) {
   return ([a, b]: EvalResult[]): EvalResult =>
     typeof a === 'number' && typeof b === 'number' ? f(a, b) : combine(a, b, f);
 }
+
+/** The binary operators the parser emits, by token. */
+const BINOPS: Record<string, (a: number, b: number) => number> = {
+  '+': (a, b) => a + b,
+  '-': (a, b) => a - b,
+  '*': (a, b) => a * b,
+  '/': (a, b) => (b !== 0 ? a / b : NaN),
+  '^': Math.pow,
+};
 
 interface FormulaFunction {
   arity: number;
@@ -446,7 +405,7 @@ interface FormulaFunction {
 const FUNCTIONS = new Map<string, FormulaFunction>(Object.entries({
   abs: { arity: 1, signature: 'abs(x)', description: 'Absolute value (drops the minus sign)', apply: pointwise(Math.abs) },
   sqrt: { arity: 1, signature: 'sqrt(x)', description: 'Square root', apply: pointwise(Math.sqrt) },
-  pow: { arity: 2, signature: 'pow(x, power)', description: 'x raised to a power (same as x ^ power)', apply: ([a, b]) => applyBinop('^', a, b) },
+  pow: { arity: 2, signature: 'pow(x, power)', description: 'x raised to a power (same as x ^ power)', apply: pairwise(Math.pow) },
   min: { arity: 2, signature: 'min(a, b)', description: 'The smaller of two values at each moment', apply: pairwise(Math.min) },
   max: { arity: 2, signature: 'max(a, b)', description: 'The larger of two values at each moment', apply: pairwise(Math.max) },
   round: { arity: 1, signature: 'round(x)', description: 'Round to the nearest whole number', apply: pointwise(Math.round) },
@@ -510,7 +469,7 @@ function evalNode(node: ASTNode, channels: ChannelMap): EvalResult {
     case 'binop': {
       const left = evalNode(node.left, channels);
       const right = evalNode(node.right, channels);
-      return applyBinop(node.op, left, right);
+      return pairwise(BINOPS[node.op])([left, right]);
     }
 
     case 'call': {
@@ -525,8 +484,6 @@ function evalNode(node: ASTNode, channels: ChannelMap): EvalResult {
     }
   }
 }
-
-// ─── AST helpers ──────────────────────────────────────────────────────────────
 
 function walkChannelNames(node: ASTNode, out: Set<string>): void {
   switch (node.kind) {
@@ -556,8 +513,6 @@ export function extractChannelNames(expression: string): string[] {
     return [];
   }
 }
-
-// ─── Editor helpers ───────────────────────────────────────────────────────────
 
 /** Plain-language reference for every function the engine supports. */
 export const FUNCTION_HELP: { name: string; signature: string; description: string }[] =
@@ -616,8 +571,6 @@ export function checkFormula(expr: string, isKnown: (name: string) => boolean): 
   }
 }
 
-// ─── Public API ───────────────────────────────────────────────────────────────
-
 // Parsed formulas by source text. A live widget evaluates the same formula on
 // every snapshot (several times a second); parsing it once is enough. Evaluation
 // never changes the tree, and a formula that fails to parse fails the same way
@@ -641,10 +594,7 @@ function parseCached(expression: string): ASTNode {
   return entry.ast;
 }
 
-/**
- * Evaluate a math formula expression.
- * Returns { timestamps, values } on success, or an error string.
- */
+/** Evaluate a formula: its samples, or the error message as a string. */
 export function evaluateFormula(
   expression: string,
   channels: ChannelMap,
@@ -657,7 +607,6 @@ export function evaluateFormula(
       }
       return { timestamps: [0], values: [result] };
     }
-    // Filter NaN values
     const clean: ChannelData = { timestamps: [], values: [] };
     for (let i = 0; i < result.timestamps.length; i++) {
       if (isFinite(result.values[i])) {

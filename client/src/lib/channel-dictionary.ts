@@ -65,8 +65,7 @@ const e = (category: ChannelCategory, label: string, description: string, extra:
 const fault = (label: string, description: string, extra: Partial<Entry> = {}) => e('Faults & Alarms', label, description, extra);
 const alarm = (what: string) => fault(`${what} Alarm`, `Logger alarm that turns on when the "${what}" fault is active`);
 
-// ─── EV (and shared logger / IMU / GPS) channels ────────────────────────────
-
+// Starts with the EV (and shared logger / IMU / GPS) channels.
 const ENTRIES: Record<string, Entry> = {
   // Driver inputs
   Throttle_Pos: e('Driver Inputs', 'Throttle Position', 'Accelerator pedal position used by the car (%)', { role: 'throttle' }),
@@ -224,7 +223,7 @@ const ENTRIES: Record<string, Entry> = {
   StartRec: e('Logger', 'Recording', 'Logger is recording'),
   loggingActive: e('Logger', 'Logging Active', 'Logger is logging'),
 
-  // ─── IC car: ECU block from the live layout (S8_*) ────────────────────────
+  // IC car: ECU block from the live layout (S8_*)
   S8_RPM: e('Engine', 'Engine RPM', 'Engine speed from the ECU', { role: 'engine_rpm' }),
   S8_gear: e('Engine', 'Gear', 'Current gear from the ECU', { role: 'gear' }),
   S8_tps1: e('Driver Inputs', 'Throttle Position', 'Throttle position from the ECU (%)', { role: 'throttle' }),
@@ -251,7 +250,7 @@ const ENTRIES: Record<string, Entry> = {
   '0TC03': e('Temperatures', 'Tire Temp 3', 'Tire temperature, thermocouple 3 (corner not known)', { uncertain: true }),
   '0TC04': e('Temperatures', 'Tire Temp 4', 'Tire temperature, thermocouple 4 (corner not known)', { uncertain: true }),
 
-  // ─── IC car: common AiM / ECU names (matched loosely) ─────────────────────
+  // IC car: common AiM / ECU names (matched loosely)
   'Engine RPM': e('Engine', 'Engine RPM', 'Engine speed', { role: 'engine_rpm', aliases: ['EngineSpeed', 'Engine Speed', 'ERPM'] }),
   Lambda: e('Fuel', 'Lambda', 'Air-fuel mixture (1.0 = ideal; below is rich, above is lean)', { role: 'lambda', aliases: ['Lambda1', 'Lambda 1', 'Lam1', 'LambdaAvg'] }),
   AFR: e('Fuel', 'Air-Fuel Ratio', 'Mass of air per mass of fuel (about 14.7 is ideal for gasoline)', { aliases: ['AirFuelRatio', 'AFR1'] }),

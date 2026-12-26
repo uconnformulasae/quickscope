@@ -1,7 +1,4 @@
-/**
- * QuickScope Global State Store
- * Manages parsed XRK session data and UI state
- */
+/** The app's session data and UI state. */
 import { useState, useCallback, useMemo, useRef } from 'react';
 import { toColumns, toSamples, type XRKSession, type ChannelSample, type ChannelData, type ParseProgress } from './xrk-parser';
 import { evaluateFormula, extractChannelNames, type ChannelMap } from './formula-engine';
@@ -34,38 +31,25 @@ export interface DerivedChannel {
 }
 
 export interface AppState {
-  // Session data
   session: XRKSession | null;
   isLoading: boolean;
   loadError: string | null;
   parseProgress: ParseProgress | null;
   fileName: string | null;
-
-  // Active channels
   activeChannels: ActiveChannel[];
-
-  // Derived channels
   derivedChannels: DerivedChannel[];
 
   // Time viewport (milliseconds)
   viewRange: TimeRange | null;
-
-  // Analysis panel
   analysisTab: AnalysisTab;
   histogramChannelId: number | null;
   xyXChannelId: number | null;
   xyYChannelId: number | null;
-
-  // Chart display mode
   chartMode: ChartMode;
 
   // Laps selected in the Laps tab (indices into lap windows), in selection order
   selectedLaps: number[];
-
-  // View mode (chart vs table)
   viewMode: ViewMode;
-
-  // UI state
   leftSidebarOpen: boolean;
   rightSidebarOpen: boolean;
   channelSearch: string;
@@ -178,7 +162,6 @@ function pythonReferencedNames(expression: string, names: Iterable<string>): str
   return out;
 }
 
-/** Evaluate a Python expression via the backend */
 async function computePythonSamples(
   expression: string,
   channelData: ChannelMap,
@@ -197,7 +180,7 @@ async function computePythonSamples(
   }
 }
 
-/** Convert DerivedChannel definition to samples — async to support Python mode */
+/** Samples for a derived channel. Async because Python mode runs on the backend. */
 async function computeDerivedSamples(
   def: DerivedChannel,
   session: XRKSession,
@@ -303,20 +286,12 @@ export function useAppState() {
   }, []);
 
   const toggleChannel = useCallback((channelId: number, color: string) => {
-    setState(prev => {
-      const existing = prev.activeChannels.find(c => c.channelId === channelId);
-      if (existing) {
-        return {
-          ...prev,
-          activeChannels: prev.activeChannels.filter(c => c.channelId !== channelId),
-        };
-      } else {
-        return {
-          ...prev,
-          activeChannels: [...prev.activeChannels, { channelId, color }],
-        };
-      }
-    });
+    setState(prev => ({
+      ...prev,
+      activeChannels: prev.activeChannels.some(c => c.channelId === channelId)
+        ? prev.activeChannels.filter(c => c.channelId !== channelId)
+        : [...prev.activeChannels, { channelId, color }],
+    }));
   }, []);
 
   /** Deselect every channel on the chart (derived channel definitions are kept). */
@@ -419,8 +394,6 @@ export function useAppState() {
     nextDerivedIdRef.current = 10000;
   }, [cursorStore]);
 
-  // ─── Derived channel actions ──────────────────────────────────────────────
-
   /** Lazy-fetch any channels the expression references that aren't yet
    *  loaded into session.samples. Returns the freshly-fetched samples (passed
    *  to compute), and persists them to session state so subsequent operations
@@ -513,9 +486,7 @@ export function useAppState() {
     return { id };
   }, [state.session, state.derivedChannels, evaluateDerived]);
 
-  /**
-   * Preview derived channel (evaluate but don't commit to state)
-   */
+  /** Evaluate a derived channel without committing it to state. */
   const previewDerivedChannel = useCallback(async (
     def: Omit<DerivedChannel, 'id' | 'color'>,
     existingId?: number,

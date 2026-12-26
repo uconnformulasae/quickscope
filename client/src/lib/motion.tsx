@@ -27,7 +27,7 @@ export function Presence({ show, exitMs = 150, children }: { show: boolean; exit
   const wasShown = useRef(show);
   const [lingering, setLingering] = useState(false);
   // Bumped on every closed→open transition so a reopen (even mid-exit) mounts
-  // fresh children, exactly as the old `cond && <Dialog/>` did. The closing
+  // fresh children, exactly as a plain `cond && <Dialog/>` would. The closing
   // copy keeps the open copy's key, so it doesn't remount on close.
   const generation = useRef(0);
   const renderedShow = useRef(false);

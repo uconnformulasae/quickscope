@@ -33,7 +33,6 @@ export function buildTableData(
 ): TableData {
   if (channelIds.length === 0) return EMPTY_TABLE;
 
-  // Find the channel with the most samples (highest frequency) to use as master timeline
   let master: ChannelSample[] = [];
   for (const id of channelIds) {
     const samples = samplesMap.get(id);
