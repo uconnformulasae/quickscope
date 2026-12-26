@@ -14,7 +14,7 @@ import type { ChartExportSpec } from '../lib/chart-export';
 import { ImageExportDialog } from './ImageExportDialog';
 import { Presence } from '../lib/motion';
 import { usePreferences } from '../lib/usePreferences';
-import { convertibleUnits, resolveDisplayUnit } from '../lib/units';
+import { convertibleUnits, overrideUnitOptions, resolveDisplayUnit } from '../lib/units';
 import { ChartUnitMenu } from './ChartUnitMenu';
 import { useDisplaySamples } from '../lib/useDisplaySamples';
 import { resolveChannel, resolveSamples } from '../lib/resolve-channel';
@@ -898,14 +898,13 @@ export function TelemetryChart({
         });
         if (chans.length === 0) return null;
         const first = chans[0];
-        const sysOnly = { unitSystem: prefs.unitSystem, unitOverrides: {} };
+        const defaultUnit = resolveDisplayUnit(first.shortName, first.rawUnit, { unitSystem: prefs.unitSystem, unitOverrides: {} });
         return (
           <ChartUnitMenu
             channels={chans}
-            options={convertibleUnits(first.rawUnit)}
+            options={overrideUnitOptions(first.rawUnit, defaultUnit)}
             current={resolveDisplayUnit(first.shortName, first.rawUnit, prefs)}
-            defaultUnit={resolveDisplayUnit(first.shortName, first.rawUnit, sysOnly)}
-            overridden={chans.some(c => prefs.unitOverrides[c.shortName] !== undefined)}
+            defaultUnit={defaultUnit}
             x={Math.min(unitMenu.x + 4, Math.max(0, canvasSizeRef.current.w - 180))}
             y={unitMenu.y + 4 + (toolbarRef.current?.offsetHeight ?? 0) - (containerRef.current?.scrollTop ?? 0)}
             onPick={unit => {
