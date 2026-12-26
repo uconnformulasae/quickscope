@@ -9,6 +9,9 @@ services:
       - "${QUICKSCOPE_BIND:-127.0.0.1}:8000:8000"
     environment:
       QUICKSCOPE_ALLOWED_HOSTS: ${QUICKSCOPE_ALLOWED_HOSTS:-}
+      # The browser reaches the container over the bridge, not loopback, so the
+      # UI needs this token even on a 127.0.0.1 publish (see the README).
+      QUICKSCOPE_API_TOKEN: ${QUICKSCOPE_API_TOKEN:-}
     volumes:
       - ./backend/data:/data
     healthcheck:

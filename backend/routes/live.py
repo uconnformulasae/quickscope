@@ -11,6 +11,7 @@ import logging
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from auth import ws_subprotocol
 from origins import is_allowed_request_origin
 
 from services.aim_primary_hub import get_aim_primary_hub
@@ -43,7 +44,8 @@ async def live_ws(websocket: WebSocket) -> None:
         logger.warning("Live WS: rejected connection from origin %r", origin)
         await websocket.close(code=1008)
         return
-    await websocket.accept()
+    # The token travels as a subprotocol, so the handshake has to name one back.
+    await websocket.accept(subprotocol=ws_subprotocol(websocket.headers.get("sec-websocket-protocol")))
     host = resolve_device_host()
     logger.info("Live WS: client connected (host=%s)", host)
     trace = AimLiveTrace(configured_host=host)

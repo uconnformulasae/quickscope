@@ -5,11 +5,13 @@ import type { ChannelData, LapSource, SessionMetadata } from './xrk-parser';
 
 export type { LapSource };
 
-// In packaged Electron builds, preload.js injects window.__QUICKSCOPE_BACKEND__.
+// In packaged Electron builds, preload.cjs injects window.__QUICKSCOPE_BACKEND__
+// and window.__QUICKSCOPE_TOKEN__.
 // In browser dev (`npm run dev`), fall back to the current hostname on port 8000.
 declare global {
   interface Window {
     __QUICKSCOPE_BACKEND__?: string;
+    __QUICKSCOPE_TOKEN__?: string;
   }
 }
 
@@ -18,6 +20,37 @@ const isHttps = typeof window !== 'undefined' && window.location.protocol === 'h
 export const API_BASE =
   (typeof window !== 'undefined' && window.__QUICKSCOPE_BACKEND__) ||
   `${isHttps ? 'https' : 'http'}://${typeof window !== 'undefined' ? window.location.hostname : 'localhost'}:8000`;
+
+const TOKEN_HEADER = 'X-QuickScope-Token';
+/** Named alongside the token in the WebSocket handshake; see backend/auth.py. */
+const WS_SUBPROTOCOL = 'quickscope';
+const TOKEN_STORAGE_KEY = 'quickscope.apiToken';
+
+/** This launch's API token, when the backend was started with one.
+ *
+ * The desktop shell hands it to the preload. A browser reaching a LAN backend
+ * gets it from a `#token=...` fragment, which browsers never send to a server:
+ * it is moved straight into this tab's sessionStorage and out of the URL.
+ */
+function readToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  if (window.__QUICKSCOPE_TOKEN__) return window.__QUICKSCOPE_TOKEN__;
+  const fromFragment = new URLSearchParams(window.location.hash.slice(1)).get('token');
+  if (fromFragment) {
+    window.sessionStorage?.setItem(TOKEN_STORAGE_KEY, fromFragment);
+    window.history?.replaceState(null, '', window.location.pathname + window.location.search);
+    return fromFragment;
+  }
+  return window.sessionStorage?.getItem(TOKEN_STORAGE_KEY) ?? null;
+}
+
+const API_TOKEN = readToken();
+
+/** Every HTTP call to the backend goes through here, so each one is authorized. */
+function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const headers = { ...init.headers, ...(API_TOKEN ? { [TOKEN_HEADER]: API_TOKEN } : {}) };
+  return fetch(`${API_BASE}${path}`, { ...init, headers });
+}
 
 /** The server's own explanation (`detail`) when it sent one, else `<fallback>: <status>`.
  *  FastAPI's validation errors put a list in `detail`, which is not a message. */
@@ -28,14 +61,14 @@ async function detailError(res: Response, fallback: string): Promise<Error> {
 
 /** GET `path` and read JSON, or throw `<fallback>: <status>`. */
 async function getJson<T>(path: string, fallback: string): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`);
+  const res = await apiFetch(path);
   if (!res.ok) throw new Error(`${fallback}: ${res.status}`);
   return res.json();
 }
 
 /** Send `body` as JSON and read the response, or throw the server's reason. */
 async function sendJson<T>(method: 'POST' | 'PUT', path: string, body: unknown, fallback: string): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await apiFetch(path, {
     method,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -135,7 +168,7 @@ export function listSessions(): Promise<LocalSession[]> {
 }
 
 export async function loadSession(sessionId: string): Promise<SessionInfo> {
-  const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/load`, { method: 'POST' });
+  const res = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/load`, { method: 'POST' });
   if (!res.ok) throw await detailError(res, 'Load failed');
   return res.json();
 }
@@ -145,7 +178,7 @@ export function renameSession(sessionId: string, filename: string): Promise<Loca
 }
 
 export async function deleteSession(sessionId: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
+  const res = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
   if (!res.ok) throw new Error(`Delete failed: ${res.status}`);
 }
 
@@ -244,6 +277,8 @@ export async function uploadFile(
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `${API_BASE}/api/upload`, true);
+    // The one call that isn't `fetch`, so it needs the token set by hand.
+    if (API_TOKEN) xhr.setRequestHeader(TOKEN_HEADER, API_TOKEN);
 
     let lastSampleTime = performance.now();
     let lastSampleBytes = 0;
@@ -363,7 +398,7 @@ export interface GPSPreview {
 }
 
 export async function fetchGPSPreview(sessionId: string): Promise<GPSPreview | null> {
-  const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/gps-preview`);
+  const res = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/gps-preview`);
   if (!res.ok) {
     if (res.status === 404) return null;
     throw new Error(`Failed to fetch GPS preview: ${res.status}`);
@@ -409,6 +444,12 @@ export function liveWebSocketUrl(): string {
   const wsBase = API_BASE.replace(/^http/, 'ws');
   return `${wsBase}/api/live/ws`;
 }
+
+/** Subprotocols to open the live socket with: a browser cannot put a header on
+ *  a WebSocket handshake, so the token rides along here. */
+export function liveWebSocketProtocols(): string[] {
+  return API_TOKEN ? [WS_SUBPROTOCOL, API_TOKEN] : [];
+}
 // Layout bodies are opaque here; the client validates them with
 // components/live/layout-schema.ts `validateLayout`.
 
@@ -434,7 +475,7 @@ export interface LiveChannelCache {
 }
 
 export async function fetchLiveLayouts(): Promise<LiveLayoutsResponse> {
-  const res = await fetch(`${API_BASE}/api/live/layouts`);
+  const res = await apiFetch(`/api/live/layouts`);
   if (!res.ok) throw await detailError(res, 'Failed to load layouts');
   return res.json();
 }
@@ -444,7 +485,7 @@ export function saveLiveLayout(layout: { id: string }): Promise<unknown> {
 }
 
 export async function deleteLiveLayout(id: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/live/layouts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  const res = await apiFetch(`/api/live/layouts/${encodeURIComponent(id)}`, { method: 'DELETE' });
   if (!res.ok && res.status !== 404) throw await detailError(res, 'Failed to delete layout');
 }
 
@@ -453,7 +494,7 @@ export function saveLiveLayoutSelection(selection: LiveLayoutSelectionDTO): Prom
 }
 
 export async function fetchLiveChannels(vehicle: 'ev' | 'ic'): Promise<LiveChannelCache> {
-  const res = await fetch(`${API_BASE}/api/live/channels?vehicle=${vehicle}`);
+  const res = await apiFetch(`/api/live/channels?vehicle=${vehicle}`);
   if (!res.ok) throw await detailError(res, 'Failed to load cached channels');
   return res.json();
 }
@@ -468,8 +509,8 @@ export async function exportSessionCSV(
 ): Promise<Blob> {
   const params = new URLSearchParams({ channels: channels.join(',') });
   if (convert && Object.keys(convert).length > 0) params.set('convert', JSON.stringify(convert));
-  const res = await fetch(
-    `${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/export?${params.toString()}`,
+  const res = await apiFetch(
+    `/api/sessions/${encodeURIComponent(sessionId)}/export?${params.toString()}`,
   );
   if (!res.ok) {
     throw new Error(`Export failed: ${res.status}`);
@@ -483,7 +524,7 @@ export interface SessionFileDownload {
 }
 
 export async function fetchSessionFile(sessionId: string): Promise<SessionFileDownload> {
-  const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/file`);
+  const res = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/file`);
   if (!res.ok) {
     throw new Error(`Download failed: ${res.status}`);
   }

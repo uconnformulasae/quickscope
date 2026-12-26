@@ -15,7 +15,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import make_log
+from conftest import LocalTestClient, make_log
 from services import session_store
 from services.session_cache import session_cache
 from state import state
@@ -717,7 +717,7 @@ def test_load_session_after_backend_restart_reparses_from_disk(
     monkeypatch.setattr("routes.analysis.parse_file", lambda *a, **k: synthetic_log)
     monkeypatch.setattr("routes.sessions.parse_file", lambda *a, **k: synthetic_log)
 
-    with TestClient(app) as c:
+    with LocalTestClient(app) as c:
         upload(c)
         session_id = c.get("/api/sessions").json()[0]["id"]
 
@@ -725,7 +725,7 @@ def test_load_session_after_backend_restart_reparses_from_disk(
     session_cache.clear()
     state.clear()
 
-    with TestClient(app) as c:
+    with LocalTestClient(app) as c:
         assert [s["id"] for s in c.get("/api/sessions").json()] == [session_id]
         assert c.get("/api/channels").status_code == 400  # nothing active yet
         res = c.post(f"/api/sessions/{session_id}/load")
@@ -977,7 +977,7 @@ def test_startup_migrates_cloud_sync_era_index(isolated_data_dir):
     ]
     session_store.SESSIONS_FILE.write_text(json.dumps(entries))
 
-    with TestClient(app) as c:
+    with LocalTestClient(app) as c:
         sessions = {s["id"]: s for s in c.get("/api/sessions").json()}
 
     assert set(sessions) == {"keep", "plain"}  # ghost had no file and can never be opened

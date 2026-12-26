@@ -43,7 +43,7 @@ describe('session endpoints', () => {
   it('lists sessions', async () => {
     fetchMock.mockResolvedValue(json([{ id: 'a' }]));
     await expect(listSessions()).resolves.toEqual([{ id: 'a' }]);
-    expect(fetchMock).toHaveBeenCalledWith(`${BASE}/api/sessions`);
+    expect(fetchMock).toHaveBeenCalledWith(`${BASE}/api/sessions`, expect.anything());
   });
 
   it('throws with the status code when listing fails', async () => {
@@ -54,7 +54,7 @@ describe('session endpoints', () => {
   it('loads a session with POST', async () => {
     fetchMock.mockResolvedValue(json({ durationMs: 1 }));
     await expect(loadSession('abc')).resolves.toEqual({ durationMs: 1 });
-    expect(fetchMock).toHaveBeenCalledWith(`${BASE}/api/sessions/abc/load`, { method: 'POST' });
+    expect(fetchMock).toHaveBeenCalledWith(`${BASE}/api/sessions/abc/load`, expect.objectContaining({ method: 'POST' }));
   });
 
   it('surfaces the backend detail when loading fails', async () => {
@@ -90,7 +90,7 @@ describe('session endpoints', () => {
   it('deletes with DELETE and throws on failure', async () => {
     fetchMock.mockResolvedValueOnce(json(null));
     await deleteSession('abc');
-    expect(fetchMock).toHaveBeenCalledWith(`${BASE}/api/sessions/abc`, { method: 'DELETE' });
+    expect(fetchMock).toHaveBeenCalledWith(`${BASE}/api/sessions/abc`, expect.objectContaining({ method: 'DELETE' }));
 
     fetchMock.mockResolvedValueOnce(json(null, 404));
     await expect(deleteSession('abc')).rejects.toThrow('Delete failed: 404');
@@ -149,7 +149,7 @@ describe('analysis endpoints', () => {
       RPM: { timestamps: [0], values: [2] },
     }));
     const result = await fetchChannelData(['GPS Speed', 'RPM']);
-    expect(fetchMock).toHaveBeenCalledWith(`${BASE}/api/data?channels=GPS%20Speed%2CRPM`);
+    expect(fetchMock).toHaveBeenCalledWith(`${BASE}/api/data?channels=GPS%20Speed%2CRPM`, expect.anything());
     expect([...result.keys()]).toEqual(['GPS Speed', 'RPM']);
     expect(result.get('RPM')).toEqual({ timestamps: [0], values: [2] });
   });
@@ -169,7 +169,7 @@ describe('analysis endpoints', () => {
   it('returns null for a missing GPS preview but throws on other errors', async () => {
     fetchMock.mockResolvedValueOnce(json({ preview: { pointCount: 3 } }));
     await expect(fetchGPSPreview('s1')).resolves.toEqual({ pointCount: 3 });
-    expect(fetchMock).toHaveBeenLastCalledWith(`${BASE}/api/sessions/s1/gps-preview`);
+    expect(fetchMock).toHaveBeenLastCalledWith(`${BASE}/api/sessions/s1/gps-preview`, expect.anything());
 
     fetchMock.mockResolvedValueOnce(json({}, 404));
     await expect(fetchGPSPreview('s1')).resolves.toBeNull();
@@ -187,7 +187,7 @@ describe('analysis endpoints', () => {
     fetchMock.mockResolvedValue(json('a,b'));
     const blob = await exportSessionCSV('sid-1', ['RPM']);
     expect(blob).toBeInstanceOf(Blob);
-    expect(fetchMock).toHaveBeenCalledWith(`${BASE}/api/sessions/sid-1/export?channels=RPM`);
+    expect(fetchMock).toHaveBeenCalledWith(`${BASE}/api/sessions/sid-1/export?channels=RPM`, expect.anything());
   });
 
   it('downloads the session file as a blob with filename from Content-Disposition', async () => {
@@ -200,7 +200,7 @@ describe('analysis endpoints', () => {
     const { blob, filename } = await fetchSessionFile('sid-2');
     expect(blob).toBeInstanceOf(Blob);
     expect(filename).toBe('run.xrk');
-    expect(fetchMock).toHaveBeenCalledWith(`${BASE}/api/sessions/sid-2/file`);
+    expect(fetchMock).toHaveBeenCalledWith(`${BASE}/api/sessions/sid-2/file`, expect.anything());
   });
 });
 
@@ -237,5 +237,128 @@ describe('data session', () => {
     await fetchLaps();
 
     expect(fetchMock.mock.calls.map(c => c[0])).toEqual([`${BASE}/api/gps`, `${BASE}/api/laps`]);
+  });
+});
+
+describe('API token', () => {
+  const HEADER = 'X-QuickScope-Token';
+
+  /** api.ts reads the token once, at import, so each case needs a fresh module. */
+  async function importApiIn(windowOverrides: Record<string, unknown>) {
+    const store = new Map<string, string>(
+      (windowOverrides.storedToken as [string, string][]) ?? [],
+    );
+    const replaced: string[] = [];
+    vi.resetModules();
+    vi.stubGlobal('window', {
+      location: { protocol: 'http:', hostname: 'localhost', pathname: '/app', search: '', hash: '' },
+      sessionStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => void store.set(k, v),
+      },
+      history: { replaceState: (_s: unknown, _t: string, url: string) => void replaced.push(url) },
+      ...windowOverrides,
+    });
+    return { api: await import('./api'), store, replaced };
+  }
+
+  it('sends the token the desktop shell handed it on every call', async () => {
+    const { api } = await importApiIn({ __QUICKSCOPE_TOKEN__: 'tok-1' });
+    fetchMock.mockResolvedValue(json([]));
+
+    await api.listSessions();
+    await api.deleteSession('abc');
+
+    for (const [, init] of fetchMock.mock.calls) {
+      expect((init as RequestInit).headers).toMatchObject({ [HEADER]: 'tok-1' });
+    }
+  });
+
+  it('sends no token when the backend was started without one', async () => {
+    const { api } = await importApiIn({});
+    fetchMock.mockResolvedValue(json([]));
+
+    await api.listSessions();
+
+    expect((fetchMock.mock.calls[0][1] as RequestInit).headers).toEqual({});
+  });
+
+  it('offers the token to the live socket as a subprotocol', async () => {
+    const { api } = await importApiIn({ __QUICKSCOPE_TOKEN__: 'tok-2' });
+    expect(api.liveWebSocketProtocols()).toEqual(['quickscope', 'tok-2']);
+
+    const { api: tokenless } = await importApiIn({});
+    expect(tokenless.liveWebSocketProtocols()).toEqual([]);
+  });
+
+  it('takes a token from the URL fragment and keeps it out of the address bar', async () => {
+    const { api, store, replaced } = await importApiIn({
+      location: { protocol: 'http:', hostname: '192.168.1.50', pathname: '/app', search: '', hash: '#token=lan-tok' },
+    });
+    fetchMock.mockResolvedValue(json([]));
+
+    await api.listSessions();
+
+    expect((fetchMock.mock.calls[0][1] as RequestInit).headers).toMatchObject({ [HEADER]: 'lan-tok' });
+    expect(store.get('quickscope.apiToken')).toBe('lan-tok');
+    expect(replaced).toEqual(['/app']);
+  });
+
+  it('reuses the token this tab already stored', async () => {
+    const { api } = await importApiIn({ storedToken: [['quickscope.apiToken', 'kept']] });
+    fetchMock.mockResolvedValue(json([]));
+
+    await api.listSessions();
+
+    expect((fetchMock.mock.calls[0][1] as RequestInit).headers).toMatchObject({ [HEADER]: 'kept' });
+  });
+});
+
+describe('API token on the upload', () => {
+  /** Uploads use XMLHttpRequest for its progress events, so the token is set
+   *  by hand there rather than by the shared fetch helper. */
+  class FakeXHR {
+    static last: FakeXHR;
+    static headers: Record<string, string> = {};
+    upload = {} as XMLHttpRequest['upload'];
+    status = 0;
+    responseText = '';
+    timeout = 0;
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    ontimeout: (() => void) | null = null;
+    onabort: (() => void) | null = null;
+    constructor() { FakeXHR.last = this; FakeXHR.headers = {}; }
+    open() {}
+    setRequestHeader(name: string, value: string) { FakeXHR.headers[name] = value; }
+    send() {}
+  }
+
+  async function upload(token?: string) {
+    vi.resetModules();
+    vi.stubGlobal('window', {
+      location: { protocol: 'http:', hostname: 'localhost', pathname: '/', search: '', hash: '' },
+      sessionStorage: { getItem: () => null, setItem: () => {} },
+      history: { replaceState: () => {} },
+      ...(token ? { __QUICKSCOPE_TOKEN__: token } : {}),
+    });
+    vi.stubGlobal('XMLHttpRequest', FakeXHR);
+    vi.stubGlobal('performance', { now: () => 0 });
+    vi.stubGlobal('FormData', class { append() {} });
+    const api = await import('./api');
+    const done = api.uploadFile(new File(['x'], 'run.xrk'));
+    FakeXHR.last.status = 200;
+    FakeXHR.last.responseText = '{"sessionId":"s1"}';
+    FakeXHR.last.onload?.();
+    await done;
+    return FakeXHR.headers;
+  }
+
+  it('sets the token header on the upload', async () => {
+    expect(await upload('tok-up')).toMatchObject({ 'X-QuickScope-Token': 'tok-up' });
+  });
+
+  it('sets no token header when there is none', async () => {
+    expect(await upload()).toEqual({});
   });
 });
