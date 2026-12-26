@@ -313,3 +313,52 @@ describe('API token', () => {
     expect((fetchMock.mock.calls[0][1] as RequestInit).headers).toMatchObject({ [HEADER]: 'kept' });
   });
 });
+
+describe('API token on the upload', () => {
+  /** Uploads use XMLHttpRequest for its progress events, so the token is set
+   *  by hand there rather than by the shared fetch helper. */
+  class FakeXHR {
+    static last: FakeXHR;
+    static headers: Record<string, string> = {};
+    upload = {} as XMLHttpRequest['upload'];
+    status = 0;
+    responseText = '';
+    timeout = 0;
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    ontimeout: (() => void) | null = null;
+    onabort: (() => void) | null = null;
+    constructor() { FakeXHR.last = this; FakeXHR.headers = {}; }
+    open() {}
+    setRequestHeader(name: string, value: string) { FakeXHR.headers[name] = value; }
+    send() {}
+  }
+
+  async function upload(token?: string) {
+    vi.resetModules();
+    vi.stubGlobal('window', {
+      location: { protocol: 'http:', hostname: 'localhost', pathname: '/', search: '', hash: '' },
+      sessionStorage: { getItem: () => null, setItem: () => {} },
+      history: { replaceState: () => {} },
+      ...(token ? { __QUICKSCOPE_TOKEN__: token } : {}),
+    });
+    vi.stubGlobal('XMLHttpRequest', FakeXHR);
+    vi.stubGlobal('performance', { now: () => 0 });
+    vi.stubGlobal('FormData', class { append() {} });
+    const api = await import('./api');
+    const done = api.uploadFile(new File(['x'], 'run.xrk'));
+    FakeXHR.last.status = 200;
+    FakeXHR.last.responseText = '{"sessionId":"s1"}';
+    FakeXHR.last.onload?.();
+    await done;
+    return FakeXHR.headers;
+  }
+
+  it('sets the token header on the upload', async () => {
+    expect(await upload('tok-up')).toMatchObject({ 'X-QuickScope-Token': 'tok-up' });
+  });
+
+  it('sets no token header when there is none', async () => {
+    expect(await upload()).toEqual({});
+  });
+});
