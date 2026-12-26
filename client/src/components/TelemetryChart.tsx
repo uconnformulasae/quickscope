@@ -216,17 +216,25 @@ export function TelemetryChart({
     if (el && el.style.cursor !== style) el.style.cursor = style;
   }, []);
 
+  /** Publish the placed cursors: to the Δ store, and onto the canvas as
+   *  data-cursor-a/b for tests and debugging — DOM only, no React state. */
+  const syncCursorAttrs = useCallback(() => {
+    const a = cursorXRef.current;
+    const b = cursor2XRef.current;
+    const prev = deltaStore.get();
+    if (a === null || b === null) deltaStore.set(null);
+    else if (!prev || prev.a !== a || prev.b !== b) deltaStore.set({ a, b });
+    const c = canvasRef.current;
+    if (!c) return;
+    if (a === null) delete c.dataset.cursorA; else c.dataset.cursorA = a.toFixed(3);
+    if (b === null) delete c.dataset.cursorB; else c.dataset.cursorB = b.toFixed(3);
+  }, [deltaStore]);
+
   // Compare mode keeps its own lap-relative zoom; on entering/leaving it the
   // cursors reset and the x-range goes to the full lap / the session viewRange.
   const inCompare = compareLaps !== null;
   useEffect(() => {
-    if (inCompare) {
-      xRangeRef.current = null;
-    } else if (!viewRange) {
-      xRangeRef.current = null;
-    } else {
-      xRangeRef.current = [viewRange.startMs / 1000, viewRange.endMs / 1000];
-    }
+    xRangeRef.current = inCompare || !viewRange ? null : [viewRange.startMs / 1000, viewRange.endMs / 1000];
     requestDraw();
   }, [viewRange, inCompare]);
 
@@ -235,11 +243,7 @@ export function TelemetryChart({
     cursor2XRef.current = null;
     clickedXRef.current = null;
     hoverXRef.current = null;
-    if (canvasRef.current) {
-      delete canvasRef.current.dataset.cursorA;
-      delete canvasRef.current.dataset.cursorB;
-    }
-    deltaStore.set(null);
+    syncCursorAttrs();
     requestDraw();
   }, [inCompare]);
 
@@ -248,8 +252,7 @@ export function TelemetryChart({
     if (!deltaMode) {
       cursor2XRef.current = null;
       dragCursorRef.current = null;
-      if (canvasRef.current) delete canvasRef.current.dataset.cursorB;
-      deltaStore.set(null);
+      syncCursorAttrs();
       requestDraw();
     }
   }, [deltaMode]);
@@ -304,16 +307,14 @@ export function TelemetryChart({
     if (w === 0 || h === 0) return;
 
     const xRange: [number, number] = xRangeRef.current || [0, sessionDuration];
-    const lm = leftMargin;
-    const rm = rightMargin;
-    const plotW = w - lm - rm;
+    const plotW = w - leftMargin - rightMargin;
     const strips = computeStripLayouts(h);
     const xTicks = niceAxisTicks(xRange[0], xRange[1], Math.max(5, Math.floor(plotW / 80)));
     const sharedYRanges = new Map<string, [number, number]>();
     const colors = getChartColors(canvas);
 
     const dc: DrawContext = {
-      ctx, w, h, lm, rm, plotW, xRange, xTicks, strips,
+      ctx, w, h, lm: leftMargin, rm: rightMargin, plotW, xRange, xTicks, strips,
       channelDataMap, chartMode, sharedYRanges,
       timeToX: t => timeToX(t, xRange, plotW), overlayAxisLayout, session,
       smoothedYRanges: smoothedYRanges.current,
@@ -347,7 +348,7 @@ export function TelemetryChart({
     }, axisY);
 
     ctx.restore();
-  }, [session, sessionDuration, channelDataMap, activeChannels, computeStripLayouts, timeToX, leftMargin, rightMargin, chartMode, overlayAxisLayout, fontScale, compareLaps, compareSeries]);
+  }, [session, sessionDuration, channelDataMap, computeStripLayouts, timeToX, leftMargin, rightMargin, chartMode, overlayAxisLayout, fontScale, compareLaps, compareSeries]);
 
   useEffect(() => {
     drawRef.current = draw;
@@ -415,23 +416,6 @@ export function TelemetryChart({
     }
     onCursorTimeChange?.(t);
   }, [onCursorTimeChange]);
-
-  /** Mirror placed cursor times onto the canvas (data-cursor-a/b) for tests
-   *  and debugging — DOM only, no React state. */
-  const syncCursorAttrs = useCallback(() => {
-    const c = canvasRef.current;
-    if (!c) return;
-    const set = (k: 'cursorA' | 'cursorB', v: number | null) => {
-      if (v === null) delete c.dataset[k]; else c.dataset[k] = v.toFixed(3);
-    };
-    set('cursorA', cursorXRef.current);
-    set('cursorB', cursor2XRef.current);
-    const a = cursorXRef.current;
-    const b = cursor2XRef.current;
-    const prev = deltaStore.get();
-    if (a === null || b === null) deltaStore.set(null);
-    else if (!prev || prev.a !== a || prev.b !== b) deltaStore.set({ a, b });
-  }, [deltaStore]);
 
   /** Delta cursor under the given canvas x, if any. */
   const cursorAtX = useCallback((mouseX: number): 'A' | 'B' | null => {
