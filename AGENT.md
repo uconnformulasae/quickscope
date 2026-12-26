@@ -96,7 +96,7 @@ A derived channel is either a `formula` or a `python` script (`DerivedChannel.mo
 
 The formula engine in `formula-engine.ts` is a recursive-descent parser supporting:
 - Operators: `+`, `-`, `*`, `/`, `^` (right-associative)
-- Functions: the `FUNCTIONS` registry in `formula-engine.ts` (the UI's function help reads the same registry)
+- Functions: the `FUNCTIONS` registry in `formula-engine.ts`; `FUNCTION_HELP` derives the picker and autocomplete list from it
 - Channel names as variables (auto-resolved to sample arrays)
 - Cross-channel interpolation for different sample rates
 
