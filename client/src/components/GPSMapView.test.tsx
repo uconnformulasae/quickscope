@@ -28,6 +28,14 @@ const baseProps = {
   onSetSelectedLaps: () => {},
 };
 
+const track = {
+  lat: [41.8, 41.8005, 41.801, 41.8015, 41.802],
+  lon: [-72.2, -72.2005, -72.201, -72.2015, -72.202],
+  speed: [10, 20, 30, 20, 10],
+  timestamps: [0, 1000, 2000, 3000, 4000],
+  speedUnits: 'km/h',
+};
+
 let gps: unknown;
 let data: () => unknown;
 let fetchMock: ReturnType<typeof routeFetch>;
@@ -66,14 +74,6 @@ describe('GPS tab across session changes', () => {
 });
 
 describe('GPS cursor marker', () => {
-  const track = {
-    lat: [41.8, 41.8005, 41.801, 41.8015, 41.802],
-    lon: [-72.2, -72.2005, -72.201, -72.2015, -72.202],
-    speed: [10, 20, 30, 20, 10],
-    timestamps: [0, 1000, 2000, 3000, 4000],
-    speedUnits: 'km/h',
-  };
-
   /** Leaflet pane (the stacking layer) that holds the path drawn with this fill colour. */
   function paneOfFill(fill: string): HTMLElement | null {
     const path = document.querySelector(`path[fill="${fill}"]`);
@@ -83,11 +83,12 @@ describe('GPS cursor marker', () => {
   it('draws the cursor above the speed trail, even after the trail is redrawn', async () => {
     gps = track;
     const sessionKey = {};
-    const { rerender } = render(<GPSMapView sessionKey={sessionKey} cursorTime={2} selectedLaps={[]} />);
+    const session = makeSession();
+    const { rerender } = render(<GPSMapView sessionKey={sessionKey} session={session} cursorTime={2} selectedLaps={[]} />);
     await waitFor(() => expect(document.querySelector('path[fill="#ffffff"]')).not.toBeNull());
 
     // A new lap selection rebuilds every trail polyline after the cursor exists.
-    rerender(<GPSMapView sessionKey={sessionKey} cursorTime={3} selectedLaps={[0]} />);
+    rerender(<GPSMapView sessionKey={sessionKey} session={session} cursorTime={3} selectedLaps={[0]} />);
 
     const cursorPane = paneOfFill('#ffffff');
     const trailPane = document.querySelector<HTMLElement>('.leaflet-overlay-pane');
@@ -99,14 +100,6 @@ describe('GPS cursor marker', () => {
 });
 
 describe('GPS trail colour channel', () => {
-  const track = {
-    lat: [41.8, 41.8005, 41.801, 41.8015, 41.802],
-    lon: [-72.2, -72.2005, -72.201, -72.2015, -72.202],
-    speed: [10, 20, 30, 20, 10],
-    timestamps: [0, 1000, 2000, 3000, 4000],
-    speedUnits: 'km/h',
-  };
-
   beforeEach(() => {
     localStorage.clear();
     gps = track;
@@ -164,6 +157,24 @@ describe('GPS trail colour channel', () => {
 
     await screen.findByText("Couldn't load Brake");
     expect(consoleError).toHaveBeenCalled();
+  });
+
+  it('colours by a derived channel from its evaluated samples', async () => {
+    localStorage.setItem('quickscope-preferences', JSON.stringify({ gpsColorChannel: 'Brake Bias' }));
+    const session = makeSession({ channels: new Map([[1, makeChannel(1, 'RPM', { units: 'rpm' })]]) });
+    render(
+      <PreferencesProvider>
+        <GPSMapView
+          sessionKey={session.metadata}
+          session={session}
+          derivedChannels={[{ id: 10001, name: 'Brake Bias', units: '%', mode: 'formula', expression: '1', color: '#fff' }]}
+          derivedSamplesMap={new Map([[10001, makeSamples([20, 40, 60, 80, 100])]])}
+        />
+      </PreferencesProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('gps-speed-legend').textContent).toContain('20 – 100 %'));
+    expect(fetchesOf('/api/data')).toHaveLength(0);
   });
 
   it('falls back to speed when the saved channel is not in this session', async () => {

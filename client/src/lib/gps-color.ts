@@ -7,7 +7,6 @@ export interface ColorChannelOption {
   id: number;
   name: string;
   units: string;
-  isDerived: boolean;
 }
 
 /**
@@ -22,28 +21,29 @@ export function colorChannelOptions(
 ): ColorChannelOption[] {
   const out: ColorChannelOption[] = [];
   for (const c of session.channels.values()) {
-    const count = c.fileSampleCount ?? (session.samples.get(c.index)?.length ?? 0);
-    if (count > 0) out.push({ id: c.index, name: c.shortName, units: c.units, isDerived: false });
+    if (c.fileSampleCount > 0) out.push({ id: c.index, name: c.shortName, units: c.units });
   }
   const sessionNames = new Set(out.map(o => o.name));
   for (const d of derivedChannels) {
     if (sessionNames.has(d.name) || !derivedSamplesMap.get(d.id)?.length) continue;
-    out.push({ id: d.id, name: d.name, units: d.units, isDerived: true });
+    out.push({ id: d.id, name: d.name, units: d.units });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+const MAX_GAP_MS = 2000;
+
 /**
  * The channel value nearest in time to each of `times` (ms). Points further
- * than `maxGapMs` from any sample are NaN, so a channel that only logged part
+ * than `MAX_GAP_MS` from any sample are NaN, so a channel that only logged part
  * of the session doesn't smear its edge values over the rest of the track.
  */
-export function valuesAtTimes(samples: ChannelSample[], times: number[], maxGapMs = 2000): number[] {
+export function valuesAtTimes(samples: ChannelSample[], times: number[]): number[] {
   return times.map(t => {
     const i = nearestSampleIndex(samples, t);
     if (i < 0) return NaN;
     const s = samples[i];
-    return Math.abs(s.timestamp - t) <= maxGapMs ? s.value : NaN;
+    return Math.abs(s.timestamp - t) <= MAX_GAP_MS ? s.value : NaN;
   });
 }
 
