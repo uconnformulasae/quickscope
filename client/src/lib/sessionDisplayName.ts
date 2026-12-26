@@ -1,5 +1,11 @@
 import type { LocalSession } from './api';
 
+/** The log files the app reads. `ACCEPT` spells both cases because a file
+ *  picker matches `accept` extensions literally. */
+const LOG_FILE_RE = /\.(xrk|xrz)$/i;
+export const LOG_FILE_ACCEPT = '.xrk,.xrz,.XRK,.XRZ';
+export const isLogFileName = (name: string) => LOG_FILE_RE.test(name);
+
 /** Filename without extension. */
 export function pathStem(filename: string): string {
   const dot = filename.lastIndexOf('.');
@@ -19,7 +25,7 @@ export function quickscopeSessionDisplayName(
 export function quickscopeSessionExportBaseName(displayName: string): string {
   const trimmed = displayName.trim();
   if (!trimmed) return 'export';
-  return trimmed.replace(/\.(xrk|xrz)$/i, '') || trimmed;
+  return trimmed.replace(LOG_FILE_RE, '') || trimmed;
 }
 
 /** `s` with runs of characters unsafe in file names turned into single

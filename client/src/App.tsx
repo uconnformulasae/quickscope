@@ -4,7 +4,7 @@ import { useSessionViewPersistence } from './lib/useSessionViewPersistence';
 import { applyChannelColors } from './lib/channelColors';
 import { usePreferences } from './lib/usePreferences';
 import { uploadFile, fetchChannelData, fetchLaps, setDataSession, type SessionInfo, type AimStatus, type LocalSession } from './lib/api';
-import { pathStem, quickscopeSessionExportBaseName, sanitizeExportFilePart } from './lib/sessionDisplayName';
+import { isLogFileName, pathStem, quickscopeSessionExportBaseName, sanitizeExportFilePart } from './lib/sessionDisplayName';
 import { useAppState } from './lib/useXRKStore';
 import { useTheme } from './lib/useTheme';
 import { useSidebarWidths, LEFT_SIDEBAR, RIGHT_SIDEBAR } from './lib/useSidebarWidths';
@@ -359,7 +359,7 @@ export default function App() {
     e.stopPropagation();
     setIsDragOver(false);
     const file = e.dataTransfer.files?.[0];
-    if (file && (file.name.toLowerCase().endsWith('.xrk') || file.name.toLowerCase().endsWith('.xrz'))) {
+    if (file && isLogFileName(file.name)) {
       handleFileSelected(file);
     }
   }, [handleFileSelected]);

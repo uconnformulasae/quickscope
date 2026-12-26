@@ -2,6 +2,7 @@ import { useRef, useState, useEffect } from 'react';
 import { Car, User, Calendar, Clock, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Gauge, Activity, ArrowLeft, MoreVertical, MapPin, Upload, Download, Info } from 'lucide-react';
 import type { XRKSession } from '../lib/xrk-parser';
 import { formatTime } from '../lib/xrk-parser';
+import { LOG_FILE_ACCEPT } from '../lib/sessionDisplayName';
 import { QuickScopeLogo } from './QuickScopeLogo';
 import { ThemeToggle } from './ThemeToggle';
 import { Presence } from '../lib/motion';
@@ -204,7 +205,7 @@ export function SessionHeader({
         <input
           ref={fileInputRef}
           type="file"
-          accept=".xrk,.xrz,.XRK,.XRZ"
+          accept={LOG_FILE_ACCEPT}
           className="hidden"
           onChange={handleFileChange}
           data-testid="input-file-hidden"
