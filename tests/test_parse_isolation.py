@@ -10,6 +10,8 @@ import pytest
 from conftest import fixture_xrk
 from parsers import isolated, libxrk_parse, parse_xrk
 from parsers.isolated import ParseError
+from services.xrk_export import MAX_INFLATED_BYTES
+from test_xrk_export import zeros_xrz
 
 
 @pytest.fixture(autouse=True)
@@ -56,6 +58,21 @@ def test_an_exception_in_the_child_raises_parse_error(monkeypatch: pytest.Monkey
 
     with pytest.raises(ParseError):
         isolated.run(Path("whatever.xrk"))
+
+
+def test_an_xrz_that_inflates_past_the_cap_never_reaches_the_parser(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("QUICKSCOPE_PARSER", "libxrk")
+    xrz = tmp_path / "zeros.xrz"
+    xrz.write_bytes(zeros_xrz(MAX_INFLATED_BYTES + 1024 * 1024))
+
+    started = time.monotonic()
+    with pytest.raises(ParseError, match="inflates past"):
+        parse_xrk(xrz)
+
+    # Rejected on the stream, not left to the wall-clock timeout.
+    assert time.monotonic() - started < isolated.PARSE_TIMEOUT_S / 2
 
 
 def _ipc_bytes(table) -> bytes:
