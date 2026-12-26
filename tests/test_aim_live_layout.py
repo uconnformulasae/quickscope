@@ -55,7 +55,7 @@ def test_707b_snapshot_recovers_trailing_channels() -> None:
     # A 691 B cap loses these tail channels...
     for name in ("Pack_Voltage", "Pack_Current", "Min_Cell_Voltage", "BMS_LV_input"):
         assert name not in channels_691
-    # ...but the 707 B cap (matching services.aim_live.LIVE_FRAME_SIZE_113CH) must.
+    # ...but the 707 B cap, the real 113-channel frame size, must keep them.
     for name in ("Pack_Voltage", "Pack_Current", "Min_Cell_Voltage", "BMS_LV_input"):
         assert name in channels_707
 

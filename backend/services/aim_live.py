@@ -92,8 +92,6 @@ from services.aim_protocol import (
 
 logger = logging.getLogger(__name__)
 
-# 113-channel UConn EVO5 (RS3-5-47 / live_pedal use Q:703 → 707 B).
-LIVE_FRAME_SIZE_113CH = 707
 # Layout-parse bound only (a field wider/further than this is corrupt); effectively unlimited.
 LIVE_FRAME_LAYOUT_CAP = 1 << 16
 # RS3 sends its next steady-poll STNC every 150-190 ms without waiting for a

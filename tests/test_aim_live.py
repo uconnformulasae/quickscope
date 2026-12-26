@@ -13,7 +13,6 @@ import struct
 from pathlib import Path
 
 from services.aim_live import (
-    LIVE_FRAME_SIZE_113CH,
     _is_live_snapshot_payload,
     _stcp_date_followup,
     parse_live_snapshot,
@@ -167,7 +166,7 @@ def test_12_byte_kkk_heartbeat_not_live_snapshot() -> None:
 
 def test_707_syst_is_live_snapshot() -> None:
     """RS3-5-47 / 113ch EVO5: steady telemetry is 707 B (Q hint 703), not 691."""
-    payload = bytearray(LIVE_FRAME_SIZE_113CH)
+    payload = bytearray(707)
     payload[4:8] = b"Syst"
     assert _is_live_snapshot_payload(bytes(payload))
 

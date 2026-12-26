@@ -82,7 +82,7 @@ def parse_inner_records(stream: bytes, start_at: int = LIVE_FRAME_HEADER) -> lis
     return out
 
 
-def parse_channel_layout(blob: bytes, *, live_frame_len: int = 691) -> list[ChannelField]:
+def parse_channel_layout(blob: bytes, *, live_frame_len: int) -> list[ChannelField]:
     """Build decode map from the ~15 KB layout frame delivered during live setup."""
     fields: list[ChannelField] = []
     for record in parse_inner_records(blob):
