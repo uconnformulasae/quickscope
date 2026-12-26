@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from origins import ALLOWED_ORIGINS, ALLOWED_ORIGIN_REGEX, LocalOnlyMiddleware
+from parsers import isolated
 from routes import sessions, analysis, settings, live, live_layouts
 from services import session_store
 from services.aim_live_logging import setup_aim_live_file_logging
@@ -32,7 +33,11 @@ async def lifespan(app: FastAPI):
             result["pruned"],
             result["cleaned"],
         )
+    stale_uploads = session_store.sweep_upload_temp_files()
+    if stale_uploads:
+        logger.info("Removed %d unfinished upload file(s)", stale_uploads)
     yield
+    isolated.shutdown()
 
 
 app = FastAPI(title="QuickScope Backend", lifespan=lifespan)

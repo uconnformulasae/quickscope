@@ -83,6 +83,9 @@ def _run() -> None:
 def index_one(job: IndexJob) -> bool:
     """Parse ``job.path`` and fill in the session's metadata. Returns parse success."""
     aim_pull_progress.set_index_status(job.filename, "running")
+    # Recorded as failed before the parse: a file that takes the whole backend
+    # down with it must not come back as "pending" work on the next launch.
+    session_store.update_session(job.session_id, index_status="failed")
     try:
         log = parse_file(job.path, PRIORITY_PREVIEW)
         info = extract_session_info(log)
