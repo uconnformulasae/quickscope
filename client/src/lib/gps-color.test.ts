@@ -37,7 +37,7 @@ describe('valuesAtTimes', () => {
   });
 
   it('is NaN beyond the max gap and for an empty channel', () => {
-    const [inside, outside] = valuesAtTimes(makeSamples([10, 20]), [1500, 5000], 1000);
+    const [inside, outside] = valuesAtTimes(makeSamples([10, 20]), [1500, 5000]);
     expect(inside).toBe(20);
     expect(outside).toBeNaN();
     expect(valuesAtTimes([], [0])[0]).toBeNaN();

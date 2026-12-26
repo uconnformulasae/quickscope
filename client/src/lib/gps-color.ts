@@ -31,17 +31,20 @@ export function colorChannelOptions(
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** Past this, a track point counts as having no sample of the channel. */
+const MAX_GAP_MS = 2000;
+
 /**
  * The channel value nearest in time to each of `times` (ms). Points further
- * than `maxGapMs` from any sample are NaN, so a channel that only logged part
+ * than `MAX_GAP_MS` from any sample are NaN, so a channel that only logged part
  * of the session doesn't smear its edge values over the rest of the track.
  */
-export function valuesAtTimes(samples: ChannelSample[], times: number[], maxGapMs = 2000): number[] {
+export function valuesAtTimes(samples: ChannelSample[], times: number[]): number[] {
   return times.map(t => {
     const i = nearestSampleIndex(samples, t);
     if (i < 0) return NaN;
     const s = samples[i];
-    return Math.abs(s.timestamp - t) <= maxGapMs ? s.value : NaN;
+    return Math.abs(s.timestamp - t) <= MAX_GAP_MS ? s.value : NaN;
   });
 }
 
