@@ -78,6 +78,10 @@ export interface DrawContext {
   /** Per-series results kept between frames (see ChartFrameCache). Optional:
    *  without it every frame recomputes, which is what the tests rely on. */
   cache?: ChartFrameCache;
+  /** Canvas y range the user can actually see, when the strips overflow the
+   *  scroll container. Set only on draws that go straight to the visible
+   *  canvas: strips outside it are skipped, which is most of the cost. */
+  visibleBand?: [number, number];
 }
 
 /** What one frame worked out for one sample array at one zoom. */

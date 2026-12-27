@@ -142,7 +142,11 @@ export function drawStrips(dc: DrawContext): void {
     const { allSamples, def } = data;
     const series = seriesOf(dc, allSamples);
 
+    // Always ease the y-range, even out of view: skipping it would leave the
+    // strip lagging, and it would still be easing when it next gets drawn.
     const [yMin, yMax] = computeStripYRange(dc, strip, allSamples, def.units);
+    const band = dc.visibleBand;
+    if (band && (strip.top + strip.height < band[0] || strip.top > band[1])) continue;
     const ds = series.trace;
     const valToY = stripValToY(strip, [yMin, yMax]);
 

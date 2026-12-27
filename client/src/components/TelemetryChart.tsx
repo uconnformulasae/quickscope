@@ -397,7 +397,15 @@ export function TelemetryChart({
       lctx.setTransform(ctx.getTransform());
     }
 
+    // The settled layer always holds every strip, so scrolling it needs no
+    // redraw; only the throwaway mid-gesture draws skip what is out of view.
     const sdc: DrawContext = { ...dc, ctx: lctx };
+    if (!lc) {
+      const scroller = containerRef.current;
+      if (scroller && scroller.clientHeight > 0 && h > scroller.clientHeight) {
+        sdc.visibleBand = [scroller.scrollTop, scroller.scrollTop + scroller.clientHeight];
+      }
+    }
     // Overlay: the legend gets its own band above the plot so it never sits
     // on traces, lap labels or the delta panel.
     const legendBand = overlayLegendHeight(sdc);
@@ -448,6 +456,16 @@ export function TelemetryChart({
     cancelAnimationFrame(rafIdRef.current);
     rafIdRef.current = 0;
   }, []);
+
+  // Scrolling reveals strips a mid-gesture draw skipped, so it needs a frame to
+  // put the full layer back up.
+  useEffect(() => {
+    const scroller = containerRef.current;
+    if (!scroller) return;
+    const onScroll = () => requestDraw();
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    return () => scroller.removeEventListener('scroll', onScroll);
+  }, [requestDraw, activeChannels.length]);
 
   const numVisible = activeChannels.length;
   const requiredCanvasHeight = useMemo(() => {
