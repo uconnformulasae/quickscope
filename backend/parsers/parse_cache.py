@@ -79,11 +79,6 @@ def bundle_path(path: Path) -> Path | None:
         return None
 
 
-def discard(bundle: Path) -> None:
-    """Delete a bundle from :func:`bundle_path` once nothing maps it any more."""
-    _unlink(bundle)
-
-
 def load(path: Path) -> LogFile | None:
     """``path``'s parsed session from the cache, or None if it is not there.
 
@@ -99,7 +94,7 @@ def load(path: Path) -> LogFile | None:
     except bundle.BundleError:
         # A bundle that cannot be read is worse than no bundle: left alone it
         # would be found, rejected and re-parsed on every launch.
-        _unlink(dest)
+        discard(dest)
         return None
     except OSError:
         return None
@@ -124,22 +119,24 @@ def sweep(keep: Path | None = None) -> None:
     cold: list[tuple[Path, int]] = []
     for p, st in entries:
         if p.suffix == bundle.PARTIAL_SUFFIX:
-            _unlink(p)
+            discard(p)
         elif p.suffix == _SUFFIX:
             total += st.st_size
             if p != keep:
                 cold.append((p, st.st_size))
     while total > MAX_CACHE_BYTES and cold:
         victim, size = cold.pop(0)
-        if _unlink(victim):
+        if discard(victim):
             total -= size
 
 
-def _unlink(path: Path) -> bool:
+def discard(path: Path) -> bool:
+    """Delete a cache file. False when Windows refuses because a live session
+    still maps it; a later sweep takes it then."""
     try:
         path.unlink(missing_ok=True)
     except OSError:
-        return False  # mapped by a live session on Windows; it goes next time
+        return False
     return True
 
 
