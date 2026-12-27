@@ -23,13 +23,14 @@ import json
 import struct
 
 import numpy as np
+from fastapi import Request
 from fastapi.responses import Response
 
 MEDIA_TYPE = "application/vnd.quickscope.arrays+binary"
 FORMAT_VERSION = 1
 
 
-def wants_binary(request) -> bool:
+def wants_binary(request: Request) -> bool:
     """True when the caller named ``MEDIA_TYPE`` in its ``Accept`` header."""
     accept = request.headers.get("accept", "")
     return any(part.split(";")[0].strip() == MEDIA_TYPE for part in accept.split(","))
