@@ -145,9 +145,7 @@ def _spawn_child() -> tuple[mp.process.BaseProcess, Connection]:
     ctx = mp.get_context("spawn")
     parent_conn, child_conn = ctx.Pipe()
     # daemon: multiprocessing kills it if the backend exits without shutdown().
-    _proc = ctx.Process(
-        target=_child_main, args=(child_conn,), name="quickscope-parse", daemon=True
-    )
+    _proc = ctx.Process(target=_child_main, args=(child_conn,), name="quickscope-parse", daemon=True)
     _proc.start()
     child_conn.close()
     _conn = parent_conn
@@ -180,13 +178,11 @@ def run(path: Path, *, dest: Path | None = None, timeout_s: float = PARSE_TIMEOU
 
 
 def prewarm() -> None:
-    """Start the child now, so the first parse does not wait for it.
+    """Start the child now, so the first parse does not wait for it to spawn.
 
-    Spawning re-runs the executable and loads pyarrow and libxrk again, which
-    a packaged build otherwise pays for when the user opens their first file:
-    1.06 s to upload one against 0.55 s when the child is already there. It
-    costs about 0.1 s of startup and 118 MB resident whether or not anything
-    is parsed. Returns once the child is started, not once it can parse.
+    Spawning re-runs the executable and imports pyarrow and libxrk again. The
+    idle child stays resident whether or not anything is parsed. Returns once
+    the child is started, not once it can parse.
     """
     with _lock:
         if _proc is None or not _proc.is_alive():

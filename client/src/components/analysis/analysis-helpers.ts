@@ -35,8 +35,8 @@ let plotly: Plotly | null = null;
 let plotlyPromise: Promise<Plotly> | null = null;
 
 /** Fetches the prebuilt Plotly bundle with a script tag. Importing the package
- *  instead would send 4.5 MB of already-minified UMD through Rollup, which
- *  costs 20 s of every `vite build` and emits the same bytes. */
+ *  instead sends the already-minified UMD through Rollup, which dominates
+ *  `vite build` time and emits the same bytes. */
 function loadPlotly(): Promise<Plotly> {
   const win = window as Window & { Plotly?: Plotly };
   if (win.Plotly) return Promise.resolve(win.Plotly);

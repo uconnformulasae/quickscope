@@ -1,8 +1,7 @@
 """Opt-in binary encoding for the sample arrays the analysis routes return.
 
-Encoding the 67 MB JSON body of a whole session costs 1.6 s in ``json.dumps``,
-almost all of it turning float64s into decimal text the client turns straight
-back into float64s. A client that asks for this format instead gets the same
+Encoding a whole session as JSON spends almost all its time turning float64s
+into decimal text that the client turns straight back into float64s. A client that asks for this format instead gets the same
 numbers as raw buffers, which costs no formatting at all.
 
 Layout:

@@ -1,9 +1,8 @@
 """Parsed sessions kept on disk as Arrow bundles, keyed by the file they came from.
 
-The parse itself costs about a quarter of a second plus a child process, and
-nothing about a session file changes between launches, so a backend restart
-used to re-parse every session the user reopened. A bundle written once turns
-that into a memory map.
+Nothing about a session file changes between launches, so without this a
+backend restart re-parses every session the user reopens. A bundle written once
+turns that into a memory map.
 
 The same file is also how the parse child hands its result back: the backend
 names the bundle, the child writes it, the backend maps it, and the bundle

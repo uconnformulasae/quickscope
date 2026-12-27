@@ -166,8 +166,8 @@ npm run build
 ### Tests
 
 ```bash
-# Whole Python suite, split across cores (~25 s instead of ~65 s); `npm test`
-# runs the same minus the libxrk-marked tests
+# Whole Python suite, split across cores; `npm test` runs the same minus the
+# libxrk-marked tests
 python -m pytest -m "not dll" -n auto --dist loadfile
 
 # One file or one test: plain pytest is faster
@@ -177,11 +177,9 @@ python -m pytest tests/test_sanitize.py
 npm run test:client
 ```
 
-`--dist loadfile` keeps each file's tests in one worker. Use it rather than
-xdist's default `--dist load`, which splits a file across workers and measured
-slower here (36 s vs 25 s). The flag is deliberately not in `pytest.ini`
-addopts: with `loadfile` a single-file run gets no parallelism but still pays
-for spawning a worker per core, which doubles its wall time.
+`--dist loadfile` keeps each file's tests in one worker, which is faster here
+than xdist's default `--dist load`. The flag is not in `pytest.ini` addopts
+because a single-file run would gain nothing and still spawn a worker per core.
 
 ## Dependencies
 

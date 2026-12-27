@@ -2,8 +2,8 @@
 
 :func:`format_rows` is byte-for-byte equal to joining ``"%.*f" % (prec, value)``
 with commas and CRLF, with NaN written as an empty cell. It gets there by
-scaling each value to an integer and assembling the digits with table lookups,
-measured at 140 ns per cell against 238 ns for one ``%`` conversion each.
+scaling each value to an integer and assembling the digits with vectorised
+table lookups instead of one ``%`` conversion per value.
 
 :func:`reference_rows` is that ``%`` path. It stays as the oracle the tests
 compare against and as the fallback for blocks :func:`formattable` rejects.

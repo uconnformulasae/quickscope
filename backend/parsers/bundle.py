@@ -57,8 +57,7 @@ def serialize(log: LogFile) -> pa.Buffer:
     """``log`` as bundle bytes.
 
     Built in memory and written out in one go: an IPC writer aimed straight at
-    a file emits many small writes, which costs several times more than the
-    whole 47 MB write does.
+    a file emits many small writes, which are far slower than one large one.
     """
     sink = pa.BufferOutputStream()
     sink.write(_MAGIC)
