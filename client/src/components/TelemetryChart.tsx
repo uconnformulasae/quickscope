@@ -363,16 +363,18 @@ export function TelemetryChart({
       Object.values(colors).join(','),
     ].join('|');
 
+    const cursor = {
+      cursorA: cursorXRef.current,
+      cursorB: cursor2XRef.current,
+      hoverT: hoverXRef.current,
+      deltaMode: deltaModeRef.current,
+    };
+
     const cached = staticLayer.current;
     if (cached && cached.key === key) {
       ctx.save();
       blitLayer(ctx, cached.canvas);
-      drawCursors({ ...dc, strips: cached.strips, sharedYRanges: cached.sharedYRanges }, {
-        cursorA: cursorXRef.current,
-        cursorB: cursor2XRef.current,
-        hoverT: hoverXRef.current,
-        deltaMode: deltaModeRef.current,
-      }, cached.axisY);
+      drawCursors({ ...dc, strips: cached.strips, sharedYRanges: cached.sharedYRanges }, cursor, cached.axisY);
       ctx.restore();
       return;
     }
@@ -433,12 +435,7 @@ export function TelemetryChart({
 
     ctx.save();
     if (lc) blitLayer(ctx, lc);
-    drawCursors({ ...dc, strips: sdc.strips, sharedYRanges }, {
-      cursorA: cursorXRef.current,
-      cursorB: cursor2XRef.current,
-      hoverT: hoverXRef.current,
-      deltaMode: deltaModeRef.current,
-    }, axisY);
+    drawCursors({ ...dc, strips: sdc.strips, sharedYRanges }, cursor, axisY);
 
     ctx.restore();
   }, [session, sessionDuration, channelDataMap, computeStripLayouts, timeToX, leftMargin, rightMargin, chartMode, overlayAxisLayout, fontScale, compareLaps, compareSeries]);
