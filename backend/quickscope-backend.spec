@@ -56,6 +56,10 @@ a = Analysis(
         # from shipping it: 21 MB and that 0.2 s. pyarrow carries on without
         # it and the parse comes out byte for byte identical.
         "pandas",
+        # Build-time deps of libxrk (Cython) and PyInstaller (setuptools):
+        # never imported at runtime, but they pull large graphs into Analysis.
+        "Cython",
+        "setuptools",
     ],
     noarchive=False,
     optimize=0,
