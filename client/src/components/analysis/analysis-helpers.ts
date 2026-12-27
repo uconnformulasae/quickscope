@@ -64,12 +64,3 @@ export function ensurePlotly(onReady: (plotly: Plotly) => void) {
   }
   plotlyPromise.then(onReady).catch((err) => console.error('Failed to load Plotly', err));
 }
-
-/** Starts the Plotly download on the next idle moment. Evaluating the bundle
- *  blocks for most of a second, so the Histogram and XY Plot tabs open at once
- *  only if that happens while the user is still picking a session. */
-export function warmPlotly() {
-  if (plotly || plotlyPromise) return;
-  const whenIdle = window.requestIdleCallback ?? ((cb: () => void) => window.setTimeout(cb, 200));
-  whenIdle(() => ensurePlotly(() => {}));
-}
