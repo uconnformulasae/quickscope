@@ -454,6 +454,8 @@ export function TelemetryChart({
     rafIdRef.current = 0;
   }, []);
 
+  const numVisible = activeChannels.length;
+
   // Scrolling reveals strips a mid-gesture draw skipped, so it needs a frame to
   // put the full layer back up.
   useEffect(() => {
@@ -462,9 +464,8 @@ export function TelemetryChart({
     const onScroll = () => requestDraw();
     scroller.addEventListener('scroll', onScroll, { passive: true });
     return () => scroller.removeEventListener('scroll', onScroll);
-  }, [requestDraw, activeChannels.length]);
+  }, [requestDraw, numVisible]); // re-run when the container appears (0→N channels)
 
-  const numVisible = activeChannels.length;
   const requiredCanvasHeight = useMemo(() => {
     if (chartMode === 'overlay' || numVisible === 0) return 0; // 0 = use container height
     return numVisible * MIN_STRIP_HEIGHT + BOTTOM_AXIS_HEIGHT * fontScale;
