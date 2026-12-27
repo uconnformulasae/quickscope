@@ -42,7 +42,7 @@ MEMORY_LIMIT_BYTES = 2 * 1024**3
 
 # Import path of the parse the child runs, as ``module:function``. Tests point
 # it at a stand-in to prove the isolation holds.
-PARSE_TARGET = "parsers:libxrk_parse"
+PARSE_TARGET = "parsers:libxrk_parse_to_bundle"
 
 _lock = threading.Lock()
 _proc: mp.process.BaseProcess | None = None
@@ -109,15 +109,13 @@ def _child_main(conn: Connection) -> None:
     _limit_child_resources()
     while True:
         try:
-            target, path = conn.recv()
+            target, path, dest = conn.recv()
         except EOFError:
             return
         module_name, _, func_name = target.partition(":")
+        args = (Path(path),) if dest is None else (Path(path), Path(dest))
         try:
-            result: tuple[str, Any] = (
-                "ok",
-                getattr(import_module(module_name), func_name)(Path(path)),
-            )
+            result: tuple[str, Any] = ("ok", getattr(import_module(module_name), func_name)(*args))
         except Exception as exc:
             result = ("error", f"{type(exc).__name__}: {exc}")
         conn.send(result)
@@ -147,19 +145,26 @@ def _spawn_child() -> tuple[mp.process.BaseProcess, Connection]:
     ctx = mp.get_context("spawn")
     parent_conn, child_conn = ctx.Pipe()
     # daemon: multiprocessing kills it if the backend exits without shutdown().
-    _proc = ctx.Process(target=_child_main, args=(child_conn,), name="quickscope-parse", daemon=True)
+    _proc = ctx.Process(
+        target=_child_main, args=(child_conn,), name="quickscope-parse", daemon=True
+    )
     _proc.start()
     child_conn.close()
     _conn = parent_conn
     return _proc, parent_conn
 
 
-def run(path: Path, *, timeout_s: float = PARSE_TIMEOUT_S) -> Any:
-    """Parse ``path`` in the child. Raises :class:`ParseError` if it cannot."""
+def run(path: Path, *, dest: Path | None = None, timeout_s: float = PARSE_TIMEOUT_S) -> Any:
+    """Parse ``path`` in the child. Raises :class:`ParseError` if it cannot.
+
+    ``dest`` is passed on to the target as a second argument: a file it may
+    leave its result in, for a result too big to want back down the pipe. The
+    caller names it, so the caller knows what to read and what to clean up.
+    """
     with _lock:
         proc, conn = (_proc, _conn) if _proc is not None and _proc.is_alive() else _start_child()
         try:
-            conn.send((PARSE_TARGET, str(path)))
+            conn.send((PARSE_TARGET, str(path), None if dest is None else str(dest)))
             ready = wait([conn, proc.sentinel], timeout=timeout_s)
             reply = conn.recv() if ready else None
         except Exception as exc:  # a dead child: broken pipe, EOF, truncated reply

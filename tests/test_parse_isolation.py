@@ -73,6 +73,9 @@ def test_an_upload_that_kills_the_parser_is_rejected_and_the_api_stays_up(
     )
 
     assert res.status_code == 422
+    # The child really died, rather than the target declining the file: an
+    # error reply would give the same 422 while proving nothing.
+    assert isolated._proc is None
     assert api_client.get("/api/sessions").json() == []
     assert not list((isolated_data_dir / "sessions").iterdir())
     assert api_client.get("/api/health").json() == {"app": "quickscope"}

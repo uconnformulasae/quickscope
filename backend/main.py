@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from auth import TOKEN_HEADER, TokenMiddleware, health_proof
 from origins import ALLOWED_ORIGINS, LocalOnlyMiddleware
-from parsers import isolated
+from parsers import isolated, parse_cache
 from routes import sessions, analysis, settings, live, live_layouts
 from services import session_store
 from services.aim_live_logging import setup_aim_live_file_logging
@@ -37,6 +37,7 @@ async def lifespan(app: FastAPI):
     stale_uploads = session_store.sweep_upload_temp_files()
     if stale_uploads:
         logger.info("Removed %d unfinished upload file(s)", stale_uploads)
+    parse_cache.sweep()
     yield
     isolated.shutdown()
 
