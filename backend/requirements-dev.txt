@@ -1,5 +1,6 @@
 -r requirements.txt
 pytest>=8.0.0
+pytest-xdist>=3.9.0
 httpx>=0.27.0
 # starlette.testclient prefers httpx2; plain httpx still works but warns.
 httpx2>=2.0.0
