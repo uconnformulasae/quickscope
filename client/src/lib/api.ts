@@ -1,5 +1,6 @@
 /** Client for the QuickScope backend's HTTP and WebSocket API. */
 
+import { ARRAYS_MEDIA_TYPE, decodeArrays, toNumbers, type DecodedArrays } from './binaryArrays';
 import { filenameFromContentDisposition } from './contentDisposition';
 import type { ChannelData, LapSource, SessionMetadata } from './xrk-parser';
 
@@ -64,6 +65,13 @@ async function getJson<T>(path: string, fallback: string): Promise<T> {
   const res = await apiFetch(path);
   if (!res.ok) throw new Error(`${fallback}: ${res.status}`);
   return res.json();
+}
+
+/** GET `path` as binary sample arrays, or throw `<fallback>: <status>`. */
+async function getArrays<Meta>(path: string, fallback: string): Promise<DecodedArrays<Meta>> {
+  const res = await apiFetch(path, { headers: { Accept: ARRAYS_MEDIA_TYPE } });
+  if (!res.ok) throw new Error(`${fallback}: ${res.status}`);
+  return decodeArrays<Meta>(await res.arrayBuffer());
 }
 
 /** Send `body` as JSON and read the response, or throw the server's reason. */
@@ -355,11 +363,15 @@ export async function fetchChannelData(
   channels: string[],
 ): Promise<Map<string, ChannelData>> {
   if (channels.length === 0) return new Map();
-  const data = await getJson<Record<string, ChannelData>>(
+  // Timestamps then values per channel, for the channels the session has.
+  const { meta, arrays } = await getArrays<{ names: string[] }>(
     `/api/data?channels=${encodeURIComponent(channels.join(','))}${dataSessionParam('&')}`,
     'Failed to fetch channel data',
   );
-  return new Map(Object.entries(data));
+  return new Map(meta.names.map((name, i) => [name, {
+    timestamps: toNumbers(arrays[2 * i]),
+    values: toNumbers(arrays[2 * i + 1]),
+  }]));
 }
 
 /** Run a derived channel's Python script on the backend against `channels`. */
@@ -368,8 +380,20 @@ export function evaluatePython(expression: string, channels: Record<string, Chan
 }
 
 export async function fetchGPS(): Promise<GPSData | null> {
-  const { gps } = await getJson<{ gps: GPSData | null }>(`/api/gps${dataSessionParam('?')}`, 'Failed to fetch GPS');
-  return gps || null;
+  // Arrays are timestamps, lat, lon, and speed when the session has a speed channel.
+  const { meta, arrays } = await getArrays<{
+    gps: { hasSpeed: boolean; speedUnits: string } | null;
+  }>(`/api/gps${dataSessionParam('?')}`, 'Failed to fetch GPS');
+  if (!meta.gps) return null;
+  const [timestamps, lat, lon, speed] = arrays;
+  return {
+    timestamps: toNumbers(timestamps),
+    lat: toNumbers(lat),
+    lon: toNumbers(lon),
+    // null (not zeros) when the session has no GPS speed channel.
+    speed: meta.gps.hasSpeed ? toNumbers(speed) : null,
+    speedUnits: meta.gps.speedUnits,
+  };
 }
 
 export interface LapsResponse {

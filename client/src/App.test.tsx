@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { PreferencesProvider } from './lib/usePreferences';
 import type { SessionInfo } from './lib/api';
-import { routeFetch } from './test/fetch';
+import { channelDataResponse, routeFetch } from './test/fetch';
 
 const info: SessionInfo = {
   metadata: { vehicle: '', driver: '', date: '', time: '', venue: '', championship: '', sessionType: '' },
@@ -31,7 +31,7 @@ let fetchMock: ReturnType<typeof routeFetch>;
 
 beforeEach(() => {
   fetchMock = routeFetch({
-    '/api/data': () => ({ RPM: { timestamps: [0, 1000], values: [1, 2] } }),
+    '/api/data': () => channelDataResponse({ RPM: { timestamps: [0, 1000], values: [1, 2] } }),
     '/api/laps': () => ({ laps: [], source: 'none' }),
     '/api/sessions/sid-1/export': () => 'csv',
   });

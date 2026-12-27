@@ -18,7 +18,8 @@ import {
   setDataSession,
   updateSettings,
 } from './api';
-import { json } from '../test/fetch';
+import { ARRAYS_MEDIA_TYPE } from './binaryArrays';
+import { binaryArrays, json } from '../test/fetch';
 
 // No window in the node test environment → API_BASE falls back to localhost.
 const BASE = 'http://localhost:8000';
@@ -144,14 +145,22 @@ describe('analysis endpoints', () => {
   });
 
   it('url-encodes channel names and returns a map', async () => {
-    fetchMock.mockResolvedValue(json({
-      'GPS Speed': { timestamps: [0], values: [1] },
-      RPM: { timestamps: [0], values: [2] },
-    }));
+    fetchMock.mockResolvedValue(binaryArrays(
+      { names: ['GPS Speed', 'RPM'] }, [[0], [1], [0], [2]],
+    ));
     const result = await fetchChannelData(['GPS Speed', 'RPM']);
-    expect(fetchMock).toHaveBeenCalledWith(`${BASE}/api/data?channels=GPS%20Speed%2CRPM`, expect.anything());
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${BASE}/api/data?channels=GPS%20Speed%2CRPM`,
+      expect.objectContaining({ headers: expect.objectContaining({ Accept: ARRAYS_MEDIA_TYPE }) }),
+    );
     expect([...result.keys()]).toEqual(['GPS Speed', 'RPM']);
     expect(result.get('RPM')).toEqual({ timestamps: [0], values: [2] });
+  });
+
+  it('returns only the channels the session has', async () => {
+    fetchMock.mockResolvedValue(binaryArrays({ names: ['RPM'] }, [[0], [2]]));
+    const result = await fetchChannelData(['RPM', 'nope']);
+    expect([...result.keys()]).toEqual(['RPM']);
   });
 
   it('throws when channel data fails', async () => {
@@ -159,10 +168,21 @@ describe('analysis endpoints', () => {
     await expect(fetchChannelData(['x'])).rejects.toThrow('Failed to fetch channel data: 400');
   });
 
-  it('returns GPS data or null', async () => {
-    fetchMock.mockResolvedValueOnce(json({ gps: { lat: [1] } }));
-    await expect(fetchGPS()).resolves.toEqual({ lat: [1] });
-    fetchMock.mockResolvedValueOnce(json({ gps: null }));
+  it('returns GPS data, with speed only when the session has a speed channel', async () => {
+    fetchMock.mockResolvedValueOnce(binaryArrays(
+      { gps: { hasSpeed: true, speedUnits: 'mph' } },
+      [[0, 10], [1.5, 1.6], [-2.5, -2.6], [30, 31]],
+    ));
+    await expect(fetchGPS()).resolves.toEqual({
+      timestamps: [0, 10], lat: [1.5, 1.6], lon: [-2.5, -2.6], speed: [30, 31], speedUnits: 'mph',
+    });
+
+    fetchMock.mockResolvedValueOnce(binaryArrays(
+      { gps: { hasSpeed: false, speedUnits: '' } }, [[0], [1.5], [-2.5]],
+    ));
+    await expect(fetchGPS()).resolves.toMatchObject({ speed: null, speedUnits: '' });
+
+    fetchMock.mockResolvedValueOnce(binaryArrays({ gps: null }, []));
     await expect(fetchGPS()).resolves.toBeNull();
   });
 
@@ -214,7 +234,12 @@ describe('data session', () => {
   afterEach(() => setDataSession(null));
 
   it('names the shown session on every data request', async () => {
-    fetchMock.mockImplementation(async () => json({ gps: null, laps: [], source: 'none' }));
+    fetchMock.mockImplementation(async (url: string) =>
+      (url.includes('/api/data')
+        ? binaryArrays({ names: [] }, [])
+        : url.includes('/api/gps')
+          ? binaryArrays({ gps: null }, [])
+          : json({ laps: [], source: 'none' })));
     setDataSession('sid 1');
 
     await fetchChannelData(['RPM']);
@@ -229,7 +254,12 @@ describe('data session', () => {
   });
 
   it('sends no session id once the session is closed', async () => {
-    fetchMock.mockImplementation(async () => json({ gps: null, laps: [], source: 'none' }));
+    fetchMock.mockImplementation(async (url: string) =>
+      (url.includes('/api/data')
+        ? binaryArrays({ names: [] }, [])
+        : url.includes('/api/gps')
+          ? binaryArrays({ gps: null }, [])
+          : json({ laps: [], source: 'none' })));
     setDataSession('sid-1');
     setDataSession(null);
 
@@ -268,6 +298,11 @@ describe('API token', () => {
 
     await api.listSessions();
     await api.deleteSession('abc');
+    // The binary sample requests carry it next to their Accept header.
+    fetchMock.mockResolvedValue(binaryArrays({ names: [] }, []));
+    await api.fetchChannelData(['RPM']);
+    fetchMock.mockResolvedValue(binaryArrays({ gps: null }, []));
+    await api.fetchGPS();
 
     for (const [, init] of fetchMock.mock.calls) {
       expect((init as RequestInit).headers).toMatchObject({ [HEADER]: 'tok-1' });

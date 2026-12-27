@@ -4,7 +4,7 @@ import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAppState } from './useXRKStore';
 import { makeChannel, makeSamples, makeSession } from '../test/fixtures';
-import { json } from '../test/fetch';
+import { channelDataResponse, json } from '../test/fetch';
 import type { XRKSession } from './xrk-parser';
 
 /** Channels A and B are loaded, Lazy is fetched on demand, Empty has no data. */
@@ -237,7 +237,7 @@ describe('derived channels (formula mode)', () => {
   });
 
   it('lazily fetches referenced channels that have file data but are not loaded', async () => {
-    fetchMock.mockResolvedValue(json({ Lazy: { timestamps: [0, 1000, 2000], values: [100, 200, 300] } }));
+    fetchMock.mockResolvedValue(channelDataResponse({ Lazy: { timestamps: [0, 1000, 2000], values: [100, 200, 300] } }));
     const { result } = setup();
     act(() => result.current.setSession(fourChannelSession(), 'run.xrk'));
 
@@ -408,7 +408,7 @@ describe('session switch while work is in flight', () => {
       pending = result.current.addDerivedChannel({ name: 'D', units: '', mode: 'formula', expression: 'Lazy * 2' });
     });
     act(() => result.current.setSession(other(), 'b.xrk'));
-    release(json({ Lazy: { timestamps: [0, 1000, 2000], values: [1, 2, 3] } }));
+    release(channelDataResponse({ Lazy: { timestamps: [0, 1000, 2000], values: [1, 2, 3] } }));
 
     let outcome!: { error: string } | { id: number };
     await act(async () => { outcome = await pending; });
