@@ -239,14 +239,18 @@ def delete_session(session_id: str):
         raise HTTPException(404, "Session not found")
 
     local_path = session_store.resolve_session_path(entry)
+    # Keyed on the file, so resolve it before the file goes; delete it only
+    # after the session lets go of its mapping, which Windows won't unlink.
+    bundle = parse_cache.bundle_path(local_path) if local_path else None
     if local_path:
-        parse_cache.discard(local_path)
         local_path.unlink(missing_ok=True)
 
     if state.session_id == session_id:
         state.clear()
     session_cache.evict(session_id)
     gps_preview.evict(session_id)
+    if bundle is not None:
+        parse_cache.discard(bundle)
 
     session_store.delete_session(session_id)
     return {"ok": True}

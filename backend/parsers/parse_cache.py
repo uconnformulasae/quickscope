@@ -80,11 +80,9 @@ def bundle_path(path: Path) -> Path | None:
         return None
 
 
-def discard(path: Path) -> None:
-    """Drop ``path``'s bundle, if one was written. Call before deleting ``path``."""
-    bundle = bundle_path(path)
-    if bundle is not None:
-        _unlink(bundle)
+def discard(bundle: Path) -> None:
+    """Delete a bundle from :func:`bundle_path` once nothing maps it any more."""
+    _unlink(bundle)
 
 
 def load(path: Path) -> LogFile | None:
