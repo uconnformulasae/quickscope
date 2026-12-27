@@ -36,6 +36,13 @@ export default defineConfig({
   },
   test: {
     root: path.resolve(import.meta.dirname, "client"),
+    // Tests stub window.Plotly instead of loading the bundle, and resolving its
+    // ?url asset would reach into node_modules, outside the Vite root.
+    alias: {
+      "plotly.js-dist-min/plotly.min.js?url": path.resolve(
+        import.meta.dirname, "client", "src", "test", "plotly-url.ts",
+      ),
+    },
     environment: "node",
     restoreMocks: true,
     unstubGlobals: true,
