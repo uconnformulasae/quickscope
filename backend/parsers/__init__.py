@@ -17,7 +17,8 @@ from libxrk import aim_xrk
 from libxrk.base import LogFile
 from services.xrk_export import inflate_xrz_chunks, is_zlib_xrz_payload
 
-from . import aim_dll, isolated
+from . import aim_dll, bundle, isolated, parse_cache
+from .isolated import ParseError
 from .libxrk_fixup import normalize_libxrk_timestamps
 from .parse_gate import PARSE_GATE, PRIORITY_INTERACTIVE
 
@@ -98,8 +99,53 @@ def libxrk_parse(path: Path) -> LogFile:
     return normalize_libxrk_timestamps(log)
 
 
+def libxrk_parse_to_bundle(path: Path, dest: Path | None = None) -> LogFile | None:
+    """What the child runs: parse, then leave the result in ``dest``.
+
+    Returns None once the bundle is written, because then the backend maps it
+    instead of taking it down the pipe -- pickling these tables back costs more
+    than the parse does. A bundle that cannot be written, or was never asked
+    for, is not a failed parse: the log itself comes back and the caller is
+    none the wiser.
+    """
+    log = libxrk_parse(path)
+    if dest is None:
+        return log
+    try:
+        bundle.write(log, dest)
+    except (OSError, TypeError, ValueError):
+        logger.warning("Could not cache the parse of %s", path.name, exc_info=True)
+        return log
+    return None
+
+
 def _parse_libxrk(path: Path) -> LogFile:
-    return isolated.run(path)
+    cached = parse_cache.load(path)
+    if cached is not None:
+        logger.info("reused the cached parse of %s", path.name)
+        return _as_parse_of(cached, path)
+
+    dest = parse_cache.bundle_path(path)
+    handed_back = isolated.run(path, dest=dest)
+    if handed_back is not None:  # no bundle: the log came down the pipe
+        return handed_back
+    try:
+        log = bundle.read(dest)
+    except bundle.BundleError as exc:
+        raise ParseError(f"the parsed form of {path.name} could not be read back") from exc
+    parse_cache.sweep(keep=dest)
+    return _as_parse_of(log, path)
+
+
+def _as_parse_of(log: LogFile, path: Path) -> LogFile:
+    """Make a bundled log indistinguishable from parsing ``path`` just now.
+
+    libxrk names the log after the file it was handed, and the same session
+    reaches the parser under more than one name -- an upload parses a temporary
+    file and then renames it.
+    """
+    log.file_name = str(path)
+    return log
 
 
 def _parse_xrk_unlocked(p: Path) -> LogFile:

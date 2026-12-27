@@ -73,6 +73,9 @@ def test_an_upload_that_kills_the_parser_is_rejected_and_the_api_stays_up(
     )
 
     assert res.status_code == 422
+    # The child really died, rather than the target declining the file: an
+    # error reply would give the same 422 while proving nothing.
+    assert isolated._proc is None
     assert api_client.get("/api/sessions").json() == []
     assert not list((isolated_data_dir / "sessions").iterdir())
     assert api_client.get("/api/health").json() == {"app": "quickscope"}
@@ -174,6 +177,17 @@ def test_a_hard_killed_backend_leaves_no_parse_child(tmp_path: Path):
         assert not Path(f"/proc/{child_pid}").exists(), "the parse child outlived the backend"
     finally:
         holder.kill()
+
+
+def test_prewarm_starts_the_child_the_next_parse_uses(monkeypatch: pytest.MonkeyPatch):
+    _target(monkeypatch, "echo_name")
+
+    isolated.prewarm()
+
+    warmed = isolated._proc
+    assert warmed is not None and warmed.is_alive()
+    assert isolated.run(Path("a.xrk")) == "a.xrk"
+    assert isolated._proc is warmed, "the warmed child did the parse"
 
 
 def test_shutdown_leaves_no_child_behind(monkeypatch: pytest.MonkeyPatch):

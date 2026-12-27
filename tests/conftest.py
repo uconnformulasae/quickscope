@@ -69,6 +69,7 @@ def isolated_data_dir(tmp_path, monkeypatch):
     Without this, route tests read and write the developer's real
     ``backend/data`` (sessions.json, settings.json, session files).
     """
+    from parsers import parse_cache
     from services import (
         aim_download_trace,
         aim_live_trace,
@@ -84,6 +85,10 @@ def isolated_data_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(session_store, "DATA_DIR", data_dir)
     monkeypatch.setattr(session_store, "SESSIONS_FILE", data_dir / "sessions.json")
     monkeypatch.setattr(session_store, "SESSIONS_DIR", sessions_dir)
+    # Per-test too: a cache shared by the suite would let one test's parse
+    # answer another's, and the tests that prove the child still works would
+    # stop reaching it.
+    monkeypatch.setattr(parse_cache, "CACHE_DIR", data_dir / "cache" / "parsed")
     monkeypatch.setattr(settings_store, "DATA_DIR", data_dir)
     monkeypatch.setattr(settings_store, "SETTINGS_FILE", data_dir / "settings.json")
     monkeypatch.setattr(live_layout_store, "DATA_DIR", data_dir)
