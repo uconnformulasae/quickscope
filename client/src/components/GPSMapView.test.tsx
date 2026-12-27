@@ -3,7 +3,7 @@ import '../test/dom-setup';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeChannel, makeSamples, makeSession } from '../test/fixtures';
-import { json, routeFetch } from '../test/fetch';
+import { binaryArrays, channelDataResponse, json, routeFetch } from '../test/fetch';
 import { createCursorStore } from '../lib/cursorStore';
 import { PreferencesProvider } from '../lib/usePreferences';
 import { AnalysisPanel } from './AnalysisPanel';
@@ -37,8 +37,14 @@ const track = {
   speedUnits: 'km/h',
 };
 
-let gps: unknown;
+let gps: typeof track | null;
 let data: () => unknown;
+const gpsResponse = () => (gps
+  ? binaryArrays(
+    { gps: { hasSpeed: true, speedUnits: gps.speedUnits } },
+    [gps.timestamps, gps.lat, gps.lon, gps.speed],
+  )
+  : binaryArrays({ gps: null }, []));
 let fetchMock: ReturnType<typeof routeFetch>;
 const fetchesOf = (path: string) => fetchMock.mock.calls.map(([url]) => new URL(url)).filter(u => u.pathname === path);
 const gpsFetches = () => fetchesOf('/api/gps').length;
@@ -46,8 +52,8 @@ const gpsFetches = () => fetchesOf('/api/gps').length;
 beforeEach(() => {
   // No GPS channels by default, so the panel never needs Leaflet in jsdom.
   gps = null;
-  data = () => ({});
-  fetchMock = routeFetch({ '/api/gps': () => ({ gps }), '/api/data': () => data() });
+  data = () => channelDataResponse({});
+  fetchMock = routeFetch({ '/api/gps': () => gpsResponse(), '/api/data': () => data() });
 });
 
 describe('GPS tab across session changes', () => {
@@ -140,7 +146,7 @@ describe('GPS trail colour channel', () => {
   });
 
   it('fetches a channel that has not been loaded yet', async () => {
-    data = () => ({ Brake: { timestamps: [0, 1000, 2000, 3000, 4000], values: [0, 40, 80, 20, 0] } });
+    data = () => channelDataResponse({ Brake: { timestamps: [0, 1000, 2000, 3000, 4000], values: [0, 40, 80, 20, 0] } });
     renderMap();
 
     fireEvent.change(await screen.findByLabelText('Colour trail by'), { target: { value: 'Brake' } });
