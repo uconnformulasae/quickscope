@@ -16,7 +16,7 @@ from services.csv_format import format_rows, formattable, reference_rows
 from state import channel_arrays, channel_meta
 from services.xrk_export import content_disposition, quickscope_export_basename
 
-_EXPORT_CHUNK_ROWS = 4096
+_EXPORT_CHUNK_ROWS = 5000
 
 
 def parse_export_query(
@@ -108,10 +108,11 @@ def streaming_csv_response(
     if not series:
         raise ValueError("None of the specified channels found")
 
-    grouped: dict[bytes, list] = {}
+    # Channels on the same timestamps, as (timestamps, [(name, values), ...]).
+    by_timestamps: dict[bytes, tuple[np.ndarray, list]] = {}
     for name, (ts, vals) in series.items():
-        grouped.setdefault(ts.tobytes(), []).append((name, vals))
-    groups = [(series[members[0][0]][0], members) for members in grouped.values()]
+        by_timestamps.setdefault(ts.tobytes(), (ts, []))[1].append((name, vals))
+    groups = list(by_timestamps.values())
 
     timebase = np.unique(np.concatenate([ts for ts, _ in groups]))
 
