@@ -24,6 +24,7 @@ from services.aim_discovery import resolve_device_host
 from services.aim_keepalive import AimKeepalive
 from services import aim_pull_indexer, aim_pull_progress
 from services.aim_primary_hub import AimLiveActiveError, AimPrimaryHub, get_aim_primary_hub
+from parsers import parse_cache
 from parsers.parse_gate import PRIORITY_INTERACTIVE
 from sanitize import sanitize_filename
 from services.session_cache import session_cache
@@ -239,6 +240,7 @@ def delete_session(session_id: str):
 
     local_path = session_store.resolve_session_path(entry)
     if local_path:
+        parse_cache.discard(local_path)
         local_path.unlink(missing_ok=True)
 
     if state.session_id == session_id:

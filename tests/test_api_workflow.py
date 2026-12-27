@@ -852,6 +852,20 @@ def test_delete_session_removes_file_index_and_active_state(
     assert client_with_synthetic_log.delete(f"/api/sessions/{sid}").status_code == 404
 
 
+def test_delete_session_drops_its_parse_cache(client_with_synthetic_log, isolated_data_dir):
+    from parsers import parse_cache
+
+    upload(client_with_synthetic_log)
+    sid = client_with_synthetic_log.get("/api/sessions").json()[0]["id"]
+    bundle = parse_cache.bundle_path(isolated_data_dir / "sessions" / "run1.xrk")
+    bundle.parent.mkdir(parents=True, exist_ok=True)
+    bundle.write_bytes(b"cached parse")
+
+    client_with_synthetic_log.delete(f"/api/sessions/{sid}")
+
+    assert not bundle.exists()
+
+
 def test_delete_inactive_session_keeps_active_one(client_with_synthetic_log):
     upload(client_with_synthetic_log, "a.xrk")
     upload(client_with_synthetic_log, "b.xrk")

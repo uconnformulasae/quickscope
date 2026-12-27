@@ -80,6 +80,13 @@ def bundle_path(path: Path) -> Path | None:
         return None
 
 
+def discard(path: Path) -> None:
+    """Drop ``path``'s bundle, if one was written. Call before deleting ``path``."""
+    bundle = bundle_path(path)
+    if bundle is not None:
+        _unlink(bundle)
+
+
 def load(path: Path) -> LogFile | None:
     """``path``'s parsed session from the cache, or None if it is not there.
 
