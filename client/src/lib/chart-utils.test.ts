@@ -132,6 +132,45 @@ describe('minMaxTrace', () => {
     const times = out.map(p => p.timestamp);
     expect(times).toEqual([...times].sort((a, b) => a - b));
   });
+
+  // What makes the reduction lossless on screen: per pixel column it keeps the
+  // extremes (so no spike is lost) and the entry and exit samples (so the line
+  // joins its neighbours exactly where it did before).
+  it('keeps every column\'s min, max, first and last', () => {
+    const plotW = 40;
+    const timeToX = (t: number) => (t / 20) * plotW;
+    const noisy = Array.from({ length: 4000 }, (_, i) => s(i, Math.sin(i / 7) * (i % 13)));
+    const out = minMaxTrace(noisy, timeToX, plotW);
+
+    const byColumn = new Map<number, typeof noisy>();
+    for (const p of noisy) {
+      const col = Math.round(timeToX(p.timestamp / 1000));
+      const list = byColumn.get(col);
+      if (list) list.push(p); else byColumn.set(col, [p]);
+    }
+    for (const [col, pts] of byColumn) {
+      const kept = out.filter(p => Math.round(timeToX(p.timestamp / 1000)) === col);
+      const values = pts.map(p => p.value);
+      expect(kept).toContain(pts[0]);
+      expect(kept).toContain(pts[pts.length - 1]);
+      expect(kept.map(p => p.value)).toContain(Math.min(...values));
+      expect(kept.map(p => p.value)).toContain(Math.max(...values));
+    }
+  });
+
+  it('keeps the finite extremes and the break across a NaN gap', () => {
+    const plotW = 100; // 1000 samples over 1 s => 10 per column
+    const timeToX = (tSec: number) => tSec * plotW;
+    const gapped = Array.from({ length: 1000 }, (_, i) => s(i, i > 400 && i < 600 ? NaN : i));
+    const out = minMaxTrace(gapped, timeToX, plotW);
+
+    const finite = out.map(p => p.value).filter(Number.isFinite);
+    expect(Math.min(...finite)).toBe(0);
+    expect(Math.max(...finite)).toBe(999);
+    // Columns inside the gap hold nothing finite, so they keep their NaN
+    // samples and the stroked line breaks there as it did undecimated.
+    expect(out.some(p => Number.isNaN(p.value))).toBe(true);
+  });
 });
 
 describe('visibleMinMax', () => {

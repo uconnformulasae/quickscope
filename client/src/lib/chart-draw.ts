@@ -75,14 +75,22 @@ function smoothRange(dc: DrawContext, key: string, min: number, max: number): [n
   const targetMin = min - pad;
   const targetMax = max + pad;
   const prev = dc.smoothedYRanges.get(key);
-  const range: [number, number] = prev
-    ? [prev[0] + (targetMin - prev[0]) * LERP_RATE, prev[1] + (targetMax - prev[1]) * LERP_RATE]
-    : [targetMin, targetMax];
-  dc.smoothedYRanges.set(key, range);
-  const span = Math.abs(targetMax - targetMin) || 1;
-  if (Math.abs(range[0] - targetMin) / span > 0.001 || Math.abs(range[1] - targetMax) / span > 0.001) {
-    dc.needsDrawRef.current = true;
+  let range: [number, number] = [targetMin, targetMax];
+  if (prev) {
+    const next: [number, number] = [
+      prev[0] + (targetMin - prev[0]) * LERP_RATE,
+      prev[1] + (targetMax - prev[1]) * LERP_RATE,
+    ];
+    const span = Math.abs(targetMax - targetMin) || 1;
+    // Lerping alone only ever approaches the target, so the axis would creep by
+    // a fraction of a pixel on every later redraw. Inside the threshold it
+    // lands exactly instead, which ends the glide at a reproducible range.
+    if (Math.abs(next[0] - targetMin) / span > 0.001 || Math.abs(next[1] - targetMax) / span > 0.001) {
+      range = next;
+      dc.needsDrawRef.current = true;
+    }
   }
+  dc.smoothedYRanges.set(key, range);
   return range;
 }
 
@@ -134,7 +142,11 @@ export function drawStrips(dc: DrawContext): void {
     const { allSamples, def } = data;
     const series = seriesOf(dc, allSamples);
 
+    // Always ease the y-range, even out of view: skipping it would leave the
+    // strip lagging, and it would still be easing when it next gets drawn.
     const [yMin, yMax] = computeStripYRange(dc, strip, allSamples, def.units);
+    const band = dc.visibleBand;
+    if (band && (strip.top + strip.height < band[0] || strip.top > band[1])) continue;
     const ds = series.trace;
     const valToY = stripValToY(strip, [yMin, yMax]);
 

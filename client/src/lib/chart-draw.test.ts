@@ -195,3 +195,29 @@ describe('frame cache', () => {
     expect(cached.texts).toEqual(plain.texts);
   });
 });
+
+describe('y-range easing', () => {
+  // The chart reuses a cached layer once the glide ends, so the glide has to
+  // end on an exact value -- an asymptote would shift the axis by a fraction of
+  // a pixel on every later redraw and the cached pixels would drift from it.
+  it('lands exactly on its target and then stops asking for frames', () => {
+    const { dc } = makeDc('separate');
+    // A zoom leaves the stored range lagging behind the new target; that lag is
+    // what the glide works off.
+    dc.smoothedYRanges.set('ch:1', [-500, 500]);
+    let last: [number, number] | undefined;
+    for (let i = 0; i < 200; i++) {
+      dc.needsDrawRef.current = false;
+      drawStrips(dc);
+      last = dc.smoothedYRanges.get('ch:1');
+      if (!dc.needsDrawRef.current) break;
+    }
+    expect(dc.needsDrawRef.current).toBe(false);
+
+    const settled = last;
+    dc.needsDrawRef.current = false;
+    drawStrips(dc);
+    expect(dc.smoothedYRanges.get('ch:1')).toEqual(settled);
+    expect(dc.needsDrawRef.current).toBe(false);
+  });
+});

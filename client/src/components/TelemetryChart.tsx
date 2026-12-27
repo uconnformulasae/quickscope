@@ -28,6 +28,26 @@ const VIEW_RANGE_DEBOUNCE_MS = 100;
 
 interface DeltaCursors { a: number; b: number }
 
+/** Replace the canvas with the cached layer, copied device pixel for device
+ *  pixel: at a fractional devicePixelRatio a scaled drawImage would resample. */
+function blitLayer(ctx: CanvasRenderingContext2D, layer: HTMLCanvasElement) {
+  const t = ctx.getTransform();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, layer.width, layer.height);
+  ctx.drawImage(layer, 0, 0);
+  ctx.setTransform(t);
+}
+
+/** The cached non-cursor half of a frame, with the layout the cursors need to
+ *  sit on top of it. `key` holds every input it was drawn from. */
+interface StaticLayer {
+  canvas: HTMLCanvasElement;
+  key: string;
+  strips: StripLayout[];
+  sharedYRanges: Map<string, [number, number]>;
+  axisY: number;
+}
+
 /** The docked Δ readout. It subscribes to the cursor pair itself, so dragging
  *  a cursor re-renders this panel and nothing else. */
 function DeltaPanel({ store, channels, channelDataMap, onClose }: {
@@ -103,6 +123,14 @@ export function TelemetryChart({
 
   // Traces, y-ranges and min/max per series, reused while the zoom is unchanged.
   const frameCache = useRef<ChartFrameCache>(new WeakMap());
+  // Everything except the cursors, kept on its own canvas and blitted back.
+  // Moving the mouse changes only the cursors, so those frames skip the strips
+  // entirely -- stroking the traces is what costs, not working them out.
+  const staticLayer = useRef<StaticLayer | null>(null);
+  // Kept across invalidations so a rebuild reuses the backing store.
+  const layerCanvas = useRef<HTMLCanvasElement | null>(null);
+  const lastKeyRef = useRef('');
+  const lastEasedRef = useRef(false);
   // Smoothed Y-ranges: lerp toward target to avoid jumps. Key is channelId or "overlay:units".
   const smoothedYRanges = useRef<Map<string, [number, number]>>(new Map());
 
@@ -325,33 +353,99 @@ export function TelemetryChart({
       compare: compareLaps && compareSeries ? { laps: compareLaps, series: compareSeries } : null,
     };
     if (compareLaps) dc.session = { ...session, logStartMs: null, lapMarkers: [] };
-    // Overlay: the legend gets its own band above the plot so it never sits
-    // on traces, lap labels or the delta panel.
-    const legendBand = overlayLegendHeight(dc);
-    if (legendBand > 0) {
-      dc.strips = strips.map(st => ({ ...st, top: st.top + legendBand, height: Math.max(20, st.height - legendBand) }));
-    }
 
-    ctx.save();
-    ctx.clearRect(0, 0, w, h);
+    // Every input the strips, axes and legend are drawn from. The y-ranges are
+    // not here: a draw that is still easing one invalidates the layer itself.
+    const key = [
+      xRange[0], xRange[1], w, h, canvas.width, canvas.height,
+      leftMargin, rightMargin, fontScale, chartMode,
+      strips.map(s => `${s.channelId}:${s.top}:${s.height}:${s.color}:${s.label}`).join(','),
+      Object.values(colors).join(','),
+    ].join('|');
 
-    computeOverlayYRanges(dc);
-    drawStrips(dc);
-    drawOverlayLegend(dc);
-    drawCompareLegend(dc);
-    const axisY = drawXAxis(dc);
-    drawCursors(dc, {
+    const cursor = {
       cursorA: cursorXRef.current,
       cursorB: cursor2XRef.current,
       hoverT: hoverXRef.current,
       deltaMode: deltaModeRef.current,
-    }, axisY);
+    };
+
+    const cached = staticLayer.current;
+    if (cached && cached.key === key) {
+      ctx.save();
+      blitLayer(ctx, cached.canvas);
+      drawCursors({ ...dc, strips: cached.strips, sharedYRanges: cached.sharedYRanges }, cursor, cached.axisY);
+      ctx.restore();
+      return;
+    }
+
+    // Mid-gesture the strips differ every frame, so caching them would cost a
+    // blit and never pay it back. The layer is only built once a frame repeats
+    // the previous frame's inputs, which is what hovering does.
+    const stable = lastKeyRef.current === key && !lastEasedRef.current;
+    let lctx = ctx;
+    let lc: HTMLCanvasElement | null = null;
+    if (stable) {
+      lc = layerCanvas.current ??= document.createElement('canvas');
+      if (lc.width !== canvas.width || lc.height !== canvas.height) {
+        lc.width = canvas.width;
+        lc.height = canvas.height;
+      }
+      const c2 = lc.getContext('2d');
+      if (!c2) return;
+      lctx = c2;
+      // The same device-pixel mapping as the visible canvas, so the blit is a
+      // 1:1 copy and never resamples at a fractional devicePixelRatio.
+      lctx.setTransform(ctx.getTransform());
+    }
+
+    // The settled layer always holds every strip, so scrolling it needs no
+    // redraw; only the throwaway mid-gesture draws skip what is out of view.
+    const sdc: DrawContext = { ...dc, ctx: lctx };
+    if (!lc) {
+      const scroller = containerRef.current;
+      if (scroller && scroller.clientHeight > 0 && h > scroller.clientHeight) {
+        sdc.visibleBand = [scroller.scrollTop, scroller.scrollTop + scroller.clientHeight];
+      }
+    }
+    // Overlay: the legend gets its own band above the plot so it never sits
+    // on traces, lap labels or the delta panel.
+    const legendBand = overlayLegendHeight(sdc);
+    if (legendBand > 0) {
+      sdc.strips = strips.map(st => ({ ...st, top: st.top + legendBand, height: Math.max(20, st.height - legendBand) }));
+    }
+
+    lctx.save();
+    lctx.clearRect(0, 0, w, h);
+    computeOverlayYRanges(sdc);
+    drawStrips(sdc);
+    drawOverlayLegend(sdc);
+    drawCompareLegend(sdc);
+    const axisY = drawXAxis(sdc);
+    lctx.restore();
+
+    // A y-range still easing means the next frame draws different strips, so
+    // the layer only becomes reusable once it has settled.
+    const eased = needsDrawRef.current;
+    staticLayer.current = lc && !eased
+      ? { canvas: lc, key, strips: sdc.strips, sharedYRanges, axisY }
+      : null;
+    lastKeyRef.current = key;
+    lastEasedRef.current = eased;
+
+    ctx.save();
+    if (lc) blitLayer(ctx, lc);
+    drawCursors({ ...dc, strips: sdc.strips, sharedYRanges }, cursor, axisY);
 
     ctx.restore();
   }, [session, sessionDuration, channelDataMap, computeStripLayouts, timeToX, leftMargin, rightMargin, chartMode, overlayAxisLayout, fontScale, compareLaps, compareSeries]);
 
   useEffect(() => {
     drawRef.current = draw;
+    // A new draw means one of its inputs changed (samples, units, laps, theme),
+    // and the key cannot see those -- so the cached layer no longer applies.
+    staticLayer.current = null;
+    lastKeyRef.current = '';
     requestDraw();
   }, [draw, requestDraw]);
 
@@ -359,6 +453,16 @@ export function TelemetryChart({
     cancelAnimationFrame(rafIdRef.current);
     rafIdRef.current = 0;
   }, []);
+
+  // Scrolling reveals strips a mid-gesture draw skipped, so it needs a frame to
+  // put the full layer back up.
+  useEffect(() => {
+    const scroller = containerRef.current;
+    if (!scroller) return;
+    const onScroll = () => requestDraw();
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    return () => scroller.removeEventListener('scroll', onScroll);
+  }, [requestDraw, activeChannels.length]);
 
   const numVisible = activeChannels.length;
   const requiredCanvasHeight = useMemo(() => {
