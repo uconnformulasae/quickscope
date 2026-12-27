@@ -16,6 +16,7 @@ import { ChannelSidebar } from './components/ChannelSidebar';
 import { TelemetryChart } from './components/TelemetryChart';
 import { TableView } from './components/TableView';
 import { AnalysisPanel } from './components/AnalysisPanel';
+import { warmPlotly } from './components/analysis/analysis-helpers';
 import { SessionHeader } from './components/SessionHeader';
 import { ExportDialog } from './components/ExportDialog';
 import { SessionInfoModal } from './components/SessionInfoModal';
@@ -68,6 +69,11 @@ export default function App() {
     toggleLapSelected,
     setSelectedLaps,
   } = app;
+
+  // The session browser is the one screen with nothing to compute, so the
+  // analysis tabs' Plotly bundle is fetched and evaluated there rather than on
+  // the click that first needs it.
+  useEffect(warmPlotly, []);
 
   const clearLapSelection = useCallback(() => setSelectedLaps([]), [setSelectedLaps]);
 

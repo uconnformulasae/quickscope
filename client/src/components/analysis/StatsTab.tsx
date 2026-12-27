@@ -22,7 +22,7 @@ export function StatsTab({ session, activeChannels, viewRange, derivedChannels, 
     if (!chan) return [];
     const allSamps = resolveSamples(ac.channelId, session, derivedSamplesMap, display, derivedChannels);
     const viewSamps = viewRange ? samplesInRange(allSamps, viewRange.startMs, viewRange.endMs) : allSamps;
-    return [{ chan, color: ac.color, globalStats: computeStats(allSamps), viewStats: computeStats(viewSamps), totalSamples: allSamps.length }];
+    return [{ chan, color: ac.color, stats: computeStats(viewSamps), totalSamples: allSamps.length }];
   }), [session, activeChannels, viewRange, derivedChannels, derivedSamplesMap, display]);
 
   if (stats.length === 0) {
@@ -41,12 +41,8 @@ export function StatsTab({ session, activeChannels, viewRange, derivedChannels, 
           Showing statistics for selected zoom range
         </p>
       )}
-      {stats.map(({ chan, color, globalStats: gs, viewStats: vs, totalSamples }) => {
+      {stats.map(({ chan, color, stats: st, totalSamples }) => {
         const hasData = totalSamples > 0;
-        const displayMin = viewRange ? vs.min : gs.min;
-        const displayMinTs = viewRange ? vs.minTimestamp : gs.minTimestamp;
-        const displayMax = viewRange ? vs.max : gs.max;
-        const displayMaxTs = viewRange ? vs.maxTimestamp : gs.maxTimestamp;
         return (
           <div key={chan.index} className="rounded-lg border border-border overflow-hidden">
             <div
@@ -58,7 +54,7 @@ export function StatsTab({ session, activeChannels, viewRange, derivedChannels, 
                 {chan.units && <span className="text-xs text-muted-foreground ml-1">({chan.units})</span>}
               </div>
               {hasData ? (
-                <span className="text-xs text-muted-foreground tabular">{vs.count.toLocaleString()} pts</span>
+                <span className="text-xs text-muted-foreground tabular">{st.count.toLocaleString()} pts</span>
               ) : (
                 <span className="text-xs px-1.5 py-0.5 rounded bg-muted/60 text-muted-foreground">No data</span>
               )}
@@ -67,35 +63,35 @@ export function StatsTab({ session, activeChannels, viewRange, derivedChannels, 
               <div className="grid grid-cols-2 gap-px bg-border">
                 <button
                   className="bg-card px-2.5 py-1.5 text-left group cursor-pointer hover:bg-muted/30 transition-colors"
-                  onClick={() => onNavigateToTime(displayMinTs)}
-                  title={`Jump to min @ ${formatTime(displayMinTs)}`}
+                  onClick={() => onNavigateToTime(st.minTimestamp)}
+                  title={`Jump to min @ ${formatTime(st.minTimestamp)}`}
                 >
                   <div className="flex items-center justify-between">
                     <p className="text-xs text-muted-foreground leading-none mb-0.5">Min</p>
                     <Crosshair className="w-3 h-3 text-muted-foreground/30 group-hover:text-primary-text/60 transition-colors" />
                   </div>
-                  <p className="text-sm font-medium text-foreground tabular">{formatNum(displayMin)}</p>
-                  <p className="text-xs text-muted-foreground leading-none mt-0.5">@ {formatTime(displayMinTs)}</p>
+                  <p className="text-sm font-medium text-foreground tabular">{formatNum(st.min)}</p>
+                  <p className="text-xs text-muted-foreground leading-none mt-0.5">@ {formatTime(st.minTimestamp)}</p>
                 </button>
                 <button
                   className="bg-card px-2.5 py-1.5 text-left group cursor-pointer hover:bg-muted/30 transition-colors"
-                  onClick={() => onNavigateToTime(displayMaxTs)}
-                  title={`Jump to max @ ${formatTime(displayMaxTs)}`}
+                  onClick={() => onNavigateToTime(st.maxTimestamp)}
+                  title={`Jump to max @ ${formatTime(st.maxTimestamp)}`}
                 >
                   <div className="flex items-center justify-between">
                     <p className="text-xs text-muted-foreground leading-none mb-0.5">Max</p>
                     <Crosshair className="w-3 h-3 text-muted-foreground/30 group-hover:text-primary-text/60 transition-colors" />
                   </div>
-                  <p className="text-sm font-medium text-foreground tabular">{formatNum(displayMax)}</p>
-                  <p className="text-xs text-muted-foreground leading-none mt-0.5">@ {formatTime(displayMaxTs)}</p>
+                  <p className="text-sm font-medium text-foreground tabular">{formatNum(st.max)}</p>
+                  <p className="text-xs text-muted-foreground leading-none mt-0.5">@ {formatTime(st.maxTimestamp)}</p>
                 </button>
                 <div className="bg-card px-2.5 py-1.5">
                   <p className="text-xs text-muted-foreground leading-none mb-0.5">Mean</p>
-                  <p className="text-sm font-medium text-foreground tabular">{formatNum(vs.mean)}</p>
+                  <p className="text-sm font-medium text-foreground tabular">{formatNum(st.mean)}</p>
                 </div>
                 <div className="bg-card px-2.5 py-1.5">
                   <p className="text-xs text-muted-foreground leading-none mb-0.5">Std Dev</p>
-                  <p className="text-sm font-medium text-foreground tabular">{formatNum(vs.stdDev)}</p>
+                  <p className="text-sm font-medium text-foreground tabular">{formatNum(st.stdDev)}</p>
                 </div>
               </div>
             ) : (

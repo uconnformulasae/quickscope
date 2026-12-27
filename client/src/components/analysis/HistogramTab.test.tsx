@@ -5,23 +5,23 @@ import type { ChannelSample } from '../../lib/xrk-parser';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render } from '@testing-library/react';
 
-let plotly: { react: ReturnType<typeof vi.fn>; purge: ReturnType<typeof vi.fn>; relayout: ReturnType<typeof vi.fn> };
+type Fake = { react: ReturnType<typeof vi.fn>; purge: ReturnType<typeof vi.fn>; relayout: ReturnType<typeof vi.fn> };
+let plotly: Fake;
 let finishLoading: () => Promise<void>;
 
-// The Plotly bundle stays "downloading" until the test calls finishLoading().
-// Plotly is cached once loaded, so each test imports HistogramTab afresh.
+// jsdom never fetches the script tag, so the Plotly bundle stays "downloading"
+// until the test calls finishLoading(). Plotly is cached once loaded, so each
+// test imports HistogramTab afresh.
 beforeEach(() => {
   vi.resetModules();
   plotly = { react: vi.fn(), purge: vi.fn(), relayout: vi.fn(() => Promise.resolve()) };
-  let release!: () => void;
-  const loaded = new Promise<void>((resolve) => { release = resolve; });
-  vi.doMock('plotly.js-dist-min', async () => {
-    await loaded;
-    return { default: plotly };
-  });
+  const win = window as Window & { Plotly?: Fake };
+  delete win.Plotly;
+  document.querySelectorAll('script[src*="plotly"]').forEach(s => s.remove());
   finishLoading = async () => {
-    release();
-    await vi.dynamicImportSettled();
+    win.Plotly = plotly;
+    document.querySelector('script[src*="plotly"]')?.dispatchEvent(new Event('load'));
+    await act(async () => {});
   };
 });
 
