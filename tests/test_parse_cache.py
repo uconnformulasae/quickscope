@@ -159,6 +159,17 @@ def test_a_log_the_cache_cannot_hold_still_comes_back(monkeypatch: pytest.Monkey
     assert libxrk_parse_to_bundle(_session(tmp_path), tmp_path / "b.qsarrow") is log
 
 
+def test_an_empty_parse_is_not_cached(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    """libxrk reads bytes that are not a session as an empty log, which the
+    upload then rejects: a bundle for it would outlive the file it came from."""
+    log = _log({})
+    monkeypatch.setattr("parsers.libxrk_parse", lambda _p: log)
+    dest = tmp_path / "b.qsarrow"
+
+    assert libxrk_parse_to_bundle(_session(tmp_path), dest) is log
+    assert not dest.exists()
+
+
 @pytest.mark.libxrk
 def test_a_real_session_survives_the_bundle(tmp_path: Path):
     xrk = fixture_xrk()

@@ -16,6 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import LocalTestClient, make_log
+from parsers import parse_cache
 from services import session_store
 from services.session_cache import session_cache
 from state import state
@@ -257,6 +258,7 @@ def test_garbage_upload_is_rejected_not_stored_as_an_empty_session(api_client):
     assert res.status_code == 400  # rejected as bad input, not a 500 crash
     assert res.json()["detail"] == "Not a valid XRK/XRZ file"
     assert api_client.get("/api/sessions").json() == []
+    assert not list(parse_cache.CACHE_DIR.glob("*.qsarrow"))  # nothing kept for it either
 
 
 def test_upload_log_records_success_newest_first(client_with_synthetic_log):
@@ -853,8 +855,6 @@ def test_delete_session_removes_file_index_and_active_state(
 
 
 def test_delete_session_drops_its_parse_cache(client_with_synthetic_log, isolated_data_dir):
-    from parsers import parse_cache
-
     upload(client_with_synthetic_log)
     sid = client_with_synthetic_log.get("/api/sessions").json()[0]["id"]
     bundle = parse_cache.bundle_path(isolated_data_dir / "sessions" / "run1.xrk")

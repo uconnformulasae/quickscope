@@ -106,10 +106,11 @@ def libxrk_parse_to_bundle(path: Path, dest: Path | None = None) -> LogFile | No
     instead of taking it down the pipe -- pickling these tables back costs more
     than the parse does. A bundle that cannot be written, or was never asked
     for, is not a failed parse: the log itself comes back and the caller is
-    none the wiser.
+    none the wiser. Nor is an empty log cached: that is libxrk reading bytes
+    that are not a session, which the upload rejects and deletes.
     """
     log = libxrk_parse(path)
-    if dest is None:
+    if dest is None or not log.channels:
         return log
     try:
         bundle.write(log, dest)
