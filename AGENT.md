@@ -166,7 +166,8 @@ npm run build
 ### Tests
 
 ```bash
-# Whole Python suite, split across cores (~25 s instead of ~65 s)
+# Whole Python suite, split across cores (~25 s instead of ~65 s); `npm test`
+# runs the same minus the libxrk-marked tests
 python -m pytest -m "not dll" -n auto --dist loadfile
 
 # One file or one test: plain pytest is faster

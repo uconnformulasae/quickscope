@@ -10,7 +10,7 @@
     "dev": "vite --config vite.config.ts",
     "build": "vite build --config vite.config.ts",
     "check": "tsc",
-    "test": "python -m pytest -m \"not dll and not libxrk\"",
+    "test": "python -m pytest -n auto --dist loadfile -m \"not dll and not libxrk\"",
     "test:dll": "python -m pytest -m dll",
     "test:libxrk": "python -m pytest -m libxrk",
     "electron:dev": "electron .",
