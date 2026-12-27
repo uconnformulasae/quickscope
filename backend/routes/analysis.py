@@ -17,12 +17,15 @@ from sanitize import (
     validate_channel_payload,
 )
 from routes.sessions import parsed_session
-from services import session_store, lap_detection, upload_log, gps_preview, derived_eval
+from services import (
+    session_store, lap_detection, upload_log, gps_preview, derived_eval,
+    binary_arrays,
+)
 from services.csv_export import parse_export_query, streaming_csv_response
 from state import (
     state, logger,
     parse_file, extract_session_info,
-    channel_meta, channel_data, channel_arrays, gps_channel_names,
+    channel_meta, channel_data, channel_arrays, channel_columns, gps_channel_names,
 )
 
 router = APIRouter(prefix="/api")
@@ -204,12 +207,23 @@ def get_channels(session_id: str | None = Query(None)):
 
 
 @router.get("/data")
-def get_channel_data(channels: str = Query(...), session_id: str | None = Query(None)):
+def get_channel_data(
+    request: Request, channels: str = Query(...), session_id: str | None = Query(None),
+):
     log = _log_for(session_id)
     names = [n.strip() for n in channels.split(",") if n.strip()]
+    present = [name for name in names if name in log.channels]
+
+    if binary_arrays.wants_binary(request):
+        # Timestamps then values per channel, in the order the query lists them.
+        arrays = []
+        for name in present:
+            arrays.extend(channel_columns(name, log.channels[name]))
+        return binary_arrays.response({"names": present}, arrays)
+
     return JSONResponse({
         name: channel_data(name, log.channels[name], drop_gaps=True)
-        for name in names if name in log.channels
+        for name in present
     })
 
 
@@ -221,18 +235,14 @@ def get_laps(session_id: str | None = Query(None)):
     return {"laps": laps, "source": source}
 
 
-@router.get("/gps")
-def get_gps(session_id: str | None = Query(None)):
-    """GPS trail in session time -- the same clock as every other channel, so
-    the map cursor lines up with the chart even when GPS starts late."""
-    log = _log_for(session_id)
-
+def _gps_track(log) -> tuple[dict[str, np.ndarray], str] | None:
+    """``({"timestamps", "lat", "lon", "speed"?}, speed_units)``, or None with no trail."""
     ch = log.channels
     lat_name, lon_name = gps_channel_names(ch)
     speed_name = next((n for n in ch if "gps" in n.lower() and "speed" in n.lower()), None)
 
     if not lat_name or not lon_name:
-        return JSONResponse({"gps": None})
+        return None
 
     ts, lat = channel_arrays(lat_name, ch[lat_name])
     _, lon = channel_arrays(lon_name, ch[lon_name])
@@ -243,25 +253,46 @@ def get_gps(session_id: str | None = Query(None)):
     with np.errstate(invalid="ignore"):
         valid = (np.abs(lat) > 0.1) & (np.abs(lon) > 0.1)
     if not valid.any():
-        return JSONResponse({"gps": None})
-    ts, lat, lon = ts[valid], lat[valid], lon[valid]
+        return None
 
-    speed = None
+    cols = {"timestamps": ts[valid], "lat": lat[valid], "lon": lon[valid]}
+    units = ""
     if speed_name:
         # Match speed to the fix by time: the speed channel can run at a different rate.
-        sts, svals = channel_arrays(speed_name, ch[speed_name])
-        finite = np.isfinite(svals)
-        sts, svals = sts[finite], svals[finite]
-        speed = np.interp(ts, sts, svals).tolist() if len(sts) else [0.0] * len(ts)
+        sts, svals = channel_columns(speed_name, ch[speed_name])
+        cols["speed"] = (
+            np.interp(cols["timestamps"], sts, svals) if len(sts)
+            else np.zeros(len(cols["timestamps"]))
+        )
+        units = channel_meta(speed_name, ch[speed_name])["units"]
+    return cols, units
 
+
+@router.get("/gps")
+def get_gps(request: Request, session_id: str | None = Query(None)):
+    """GPS trail in session time -- the same clock as every other channel, so
+    the map cursor lines up with the chart even when GPS starts late."""
+    track = _gps_track(_log_for(session_id))
+
+    if binary_arrays.wants_binary(request):
+        if track is None:
+            return binary_arrays.response({"gps": None}, [])
+        cols, units = track
+        # Arrays in _gps_track's key order: timestamps, lat, lon, speed if any.
+        meta = {"hasSpeed": "speed" in cols, "speedUnits": units}
+        return binary_arrays.response({"gps": meta}, list(cols.values()))
+
+    if track is None:
+        return JSONResponse({"gps": None})
+    cols, units = track
     return JSONResponse({"gps": {
-        "timestamps": ts.tolist(),
-        "lat": lat.tolist(),
-        "lon": lon.tolist(),
+        "timestamps": cols["timestamps"].tolist(),
+        "lat": cols["lat"].tolist(),
+        "lon": cols["lon"].tolist(),
         # null (not zeros) when the session has no GPS speed channel; units let
         # the client convert the trail colours.
-        "speed": speed,
-        "speedUnits": channel_meta(speed_name, ch[speed_name])["units"] if speed_name else "",
+        "speed": cols["speed"].tolist() if "speed" in cols else None,
+        "speedUnits": units,
     }})
 
 

@@ -101,6 +101,17 @@ def channel_meta(name: str, table) -> dict:
     }
 
 
+def channel_columns(name: str, table) -> tuple[np.ndarray, np.ndarray]:
+    """``(timecodes, values)`` with the dropout samples removed from both.
+
+    The same samples ``channel_data(drop_gaps=True)`` lists, so a caller that
+    serializes the arrays itself cannot drift from the JSON body.
+    """
+    ts, vals = channel_arrays(name, table)
+    finite = np.isfinite(vals)
+    return ts[finite], vals[finite]
+
+
 def channel_data(name: str, table, *, drop_gaps: bool = False) -> dict:
     """Timestamps/values for a channel.
 
@@ -109,10 +120,11 @@ def channel_data(name: str, table, *, drop_gaps: bool = False) -> dict:
     alignment with sibling channels; ``drop_gaps=True`` removes those samples
     (timestamp and value together) for callers that need plain numeric arrays.
     """
+    if drop_gaps:
+        ts, vals = channel_columns(name, table)
+        return {"timestamps": ts.tolist(), "values": vals.tolist()}
     ts, vals = channel_arrays(name, table)
     finite = np.isfinite(vals)
-    if drop_gaps:
-        return {"timestamps": ts[finite].tolist(), "values": vals[finite].tolist()}
     values = vals.tolist()
     for i in np.flatnonzero(~finite).tolist():
         values[i] = None
