@@ -12,10 +12,11 @@ import numpy as np
 from fastapi.responses import StreamingResponse
 
 from sanitize import MAX_UNIT_LEN, clean_text, csv_safe_cell
+from services.csv_format import format_rows, formattable, reference_rows
 from state import channel_arrays, channel_meta
 from services.xrk_export import content_disposition, quickscope_export_basename
 
-_EXPORT_CHUNK_ROWS = 5000
+_EXPORT_CHUNK_ROWS = 4096
 
 
 def parse_export_query(
@@ -47,25 +48,39 @@ def parse_export_query(
     return names, conversions
 
 
-def _interp_on_timebase(timestamps, values, timebase):
-    """Linear interpolation of one channel onto ``timebase`` (sorted, ms)."""
-    ts = np.asarray(timestamps, dtype=np.float64)
-    vs = np.asarray(values, dtype=np.float64)
-    out = np.full(len(timebase), np.nan)
-    if len(ts) == 0:
-        return out
-    inside = (timebase >= ts[0]) & (timebase <= ts[-1])
-    if len(ts) == 1:
-        out[inside] = vs[0]
-        return out
-    t = timebase[inside]
-    hi = np.clip(np.searchsorted(ts, t, side="right"), 1, len(ts) - 1)
-    lo = hi - 1
-    dt = ts[hi] - ts[lo]
-    with np.errstate(invalid="ignore", divide="ignore"):
-        frac = np.where(dt > 0, (t - ts[lo]) / dt, 1.0)
-    out[inside] = vs[lo] + frac * (vs[hi] - vs[lo])
-    return out
+def _interp_chunk(groups, chunk):
+    """``{name: column}`` for one slice of the timebase.
+
+    Channels recorded together share one timestamp array, so the search and the
+    interpolation weights are computed once per group rather than per channel.
+    """
+    columns = {}
+    rows = len(chunk)
+    for ts, members in groups:
+        if len(ts) == 0:
+            for name, _ in members:
+                columns[name] = np.full(rows, np.nan)
+            continue
+        # `inside` is a contiguous run: both the timebase and ts are sorted.
+        begin = np.searchsorted(chunk, ts[0], side="left")
+        end = np.searchsorted(chunk, ts[-1], side="right")
+        inner = chunk[begin:end]
+        if len(ts) == 1:
+            for name, vs in members:
+                column = np.full(rows, np.nan)
+                column[begin:end] = vs[0]
+                columns[name] = column
+            continue
+        hi = np.clip(np.searchsorted(ts, inner, side="right"), 1, len(ts) - 1)
+        lo = hi - 1
+        dt = ts[hi] - ts[lo]
+        with np.errstate(invalid="ignore", divide="ignore"):
+            frac = np.where(dt > 0, (inner - ts[lo]) / dt, 1.0)
+        for name, vs in members:
+            column = np.full(rows, np.nan)
+            column[begin:end] = vs[lo] + frac * (vs[hi] - vs[lo])
+            columns[name] = column
+    return columns
 
 
 def streaming_csv_response(
@@ -79,31 +94,37 @@ def streaming_csv_response(
 
     ``conversions`` maps channel name -> ``(unit, scale, offset)``; matching
     columns are written as ``value * scale + offset`` under ``unit``.
+
+    Rows are interpolated and formatted a chunk at a time, so the first bytes
+    leave before the whole table exists and memory does not track its size.
     """
     series = {}
     for name in channel_names:
         if name in log.channels:
             ts, vals = channel_arrays(name, log.channels[name])
             finite = np.isfinite(vals)  # sensor dropouts are not exported
-            series[name] = (ts[finite], vals[finite])
+            series[name] = (np.asarray(ts[finite], dtype=np.float64), vals[finite])
 
     if not series:
         raise ValueError("None of the specified channels found")
 
-    timebase = np.unique(np.concatenate([
-        np.asarray(ts, dtype=np.float64) for ts, _ in series.values()
-    ]))
+    grouped: dict[bytes, list] = {}
+    for name, (ts, vals) in series.items():
+        grouped.setdefault(ts.tobytes(), []).append((name, vals))
+    groups = [(series[members[0][0]][0], members) for members in grouped.values()]
+
+    timebase = np.unique(np.concatenate([ts for ts, _ in groups]))
 
     headers = ["Time (s)"]
-    columns = []
-    for name, (ts, vals) in series.items():
+    scaling = []
+    for name in series:
         unit = channel_meta(name, log.channels[name])["units"]
-        column = _interp_on_timebase(ts, vals, timebase)
-        if conversions and name in conversions:
-            unit, scale, offset = conversions[name]
-            column = column * scale + offset
+        convert = conversions.get(name) if conversions else None
+        if convert:
+            unit = convert[0]
         headers.append(f"{name} ({unit})" if unit else name)
-        columns.append(column)
+        scaling.append((name, convert))
+    precs = [6] + [5] * len(scaling)
 
     def _csv_chunks():
         header = io.StringIO()
@@ -112,15 +133,18 @@ def streaming_csv_response(
         csv.writer(header).writerow([csv_safe_cell(h) for h in headers])
         yield header.getvalue().encode("utf-8")
 
-        # Data cells are bare numbers, so one %-format per row replaces the
-        # csv writer. "nan" only ever comes from a cell with no sample, which
-        # is written blank.
-        row = "%.6f" + ",%.5f" * len(columns) + "\r\n"
-        seconds = timebase / 1000
         for start in range(0, len(timebase), _EXPORT_CHUNK_ROWS):
-            stop = start + _EXPORT_CHUNK_ROWS
-            rows = zip(seconds[start:stop].tolist(), *(col[start:stop].tolist() for col in columns))
-            yield "".join(map(row.__mod__, rows)).replace("nan", "").encode("utf-8")
+            chunk = timebase[start:start + _EXPORT_CHUNK_ROWS]
+            interpolated = _interp_chunk(groups, chunk)
+            columns = [chunk / 1000]
+            for name, convert in scaling:
+                column = interpolated[name]
+                if convert:
+                    _, scale, offset = convert
+                    column = column * scale + offset
+                columns.append(column)
+            emit = format_rows if formattable(columns, precs) else reference_rows
+            yield emit(columns, precs)
 
     basename = quickscope_export_basename(filename, aim_session_id)
 
