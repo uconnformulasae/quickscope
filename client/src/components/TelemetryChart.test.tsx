@@ -102,6 +102,73 @@ describe('TelemetryChart drawing', () => {
   });
 });
 
+describe('TelemetryChart hover redraws', () => {
+  /** A 2D context that tallies the calls made on it. */
+  function countingContext(counts: Record<string, number>) {
+    const props: Record<string, unknown> = {};
+    return new Proxy(props, {
+      get(t, name: string) {
+        if (name === 'measureText') return (s: string) => ({ width: s.length * 6 });
+        if (name in t) return t[name];
+        return (...a: unknown[]) => { counts[name] = (counts[name] ?? 0) + 1; void a; };
+      },
+      set(t, name: string, v) { t[name] = v; return true; },
+    }) as unknown as CanvasRenderingContext2D;
+  }
+
+  /** Render with a live canvas and a hand-cranked frame loop. */
+  function setup() {
+    const counts: Record<string, number> = {};
+    const ctx = countingContext(counts);
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never);
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => { frames.push(cb); return frames.length; });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+    fakeLayout({ width: 1000, height: 900 });
+    renderChart();
+    const flush = () => {
+      for (let i = 0; i < 20 && frames.length; i++) {
+        const pending = frames.splice(0);
+        act(() => pending.forEach(cb => cb(performance.now())));
+      }
+    };
+    flush();
+    return { counts, flush, canvas: screen.getByTestId('telemetry-canvas') };
+  }
+
+  it('draws the traces once and then blits them while the mouse moves', () => {
+    const { counts, flush, canvas } = setup();
+
+    // Two moves: the first proves the layer, the second reuses it.
+    fireEvent.mouseMove(canvas, { clientX: 300 });
+    flush();
+    fireEvent.mouseMove(canvas, { clientX: 400 });
+    flush();
+
+    for (const k of Object.keys(counts)) delete counts[k];
+    fireEvent.mouseMove(canvas, { clientX: 500 });
+    flush();
+
+    // The cursor line is still drawn, so the frame is not a no-op...
+    expect(counts.stroke ?? 0).toBeGreaterThan(0);
+    // ...but the only vertices are its own: 4 strips of 1000 samples would be
+    // thousands. The traces arrive as a single blit instead.
+    expect(counts.lineTo ?? 0).toBeLessThan(10);
+    expect(counts.drawImage ?? 0).toBe(1);
+  });
+
+  it('redraws the traces when the zoom changes', () => {
+    const { counts, flush, canvas } = setup();
+    fireEvent.mouseMove(canvas, { clientX: 300 });
+    flush();
+
+    for (const k of Object.keys(counts)) delete counts[k];
+    wheel(canvas, { clientX: 500, deltaY: -100 });
+    flush();
+    expect(counts.lineTo ?? 0).toBeGreaterThan(1000);
+  });
+});
+
 describe('TelemetryChart delta cursor drag', () => {
   const at = (x: number) => ({ clientX: x, clientY: 50, button: 0 });
   // 10 s session, 1000 px wide: x → time = (x - LEFT_MARGIN) / plotW * 10
