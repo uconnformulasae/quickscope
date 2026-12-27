@@ -30,13 +30,12 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.12'
-          cache: pip
-          cache-dependency-path: backend/requirements*.txt
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Install Python test deps
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r backend/requirements-dev.txt
+        run: uv pip install --system -r backend/requirements-dev.txt
 
       # The AiM pull/download replay tests need device captures that are not committed.
       # Their extracted TCP streams live on the aim-streams-v1 release
@@ -70,8 +69,6 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.12'
-          cache: pip
-          cache-dependency-path: backend/requirements*.txt
 
       - name: MatLabXRK DLL
         shell: pwsh
@@ -83,10 +80,11 @@ jobs:
           New-Item -ItemType Directory -Force -Path backend\vendor | Out-Null
           Copy-Item "$repo\MatLabXRK-2017-64-ReleaseU.dll" backend\vendor\
 
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
       - name: Install Python test deps
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r backend/requirements-dev.txt
+        run: uv pip install --system -r backend/requirements-dev.txt
 
       # The DLL test plus the tests that skip off Windows (parent-process watch, DLL fallback).
       - name: Pytest
@@ -139,13 +137,12 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.12'
-          cache: pip
-          cache-dependency-path: backend/requirements*.txt
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Install build deps
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r backend/requirements.txt pyinstaller
+        run: uv pip install --system -r backend/requirements.txt pyinstaller
 
       - name: Freeze backend
         working-directory: backend
