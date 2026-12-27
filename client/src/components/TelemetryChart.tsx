@@ -28,6 +28,16 @@ const VIEW_RANGE_DEBOUNCE_MS = 100;
 
 interface DeltaCursors { a: number; b: number }
 
+/** Replace the canvas with the cached layer, copied device pixel for device
+ *  pixel: at a fractional devicePixelRatio a scaled drawImage would resample. */
+function blitLayer(ctx: CanvasRenderingContext2D, layer: HTMLCanvasElement) {
+  const t = ctx.getTransform();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, layer.width, layer.height);
+  ctx.drawImage(layer, 0, 0);
+  ctx.setTransform(t);
+}
+
 /** The cached non-cursor half of a frame, with the layout the cursors need to
  *  sit on top of it. `key` holds every input it was drawn from. */
 interface StaticLayer {
@@ -117,6 +127,8 @@ export function TelemetryChart({
   // Moving the mouse changes only the cursors, so those frames skip the strips
   // entirely -- stroking the traces is what costs, not working them out.
   const staticLayer = useRef<StaticLayer | null>(null);
+  // Kept across invalidations so a rebuild reuses the backing store.
+  const layerCanvas = useRef<HTMLCanvasElement | null>(null);
   const lastKeyRef = useRef('');
   const lastEasedRef = useRef(false);
   // Smoothed Y-ranges: lerp toward target to avoid jumps. Key is channelId or "overlay:units".
@@ -344,9 +356,9 @@ export function TelemetryChart({
 
     // Every input the strips, axes and legend are drawn from. The y-ranges are
     // not here: a draw that is still easing one invalidates the layer itself.
-    const dpr = canvas.width / Math.max(1, w);
     const key = [
-      xRange[0], xRange[1], w, h, dpr, leftMargin, rightMargin, fontScale, chartMode,
+      xRange[0], xRange[1], w, h, canvas.width, canvas.height,
+      leftMargin, rightMargin, fontScale, chartMode,
       strips.map(s => `${s.channelId}:${s.top}:${s.height}:${s.color}:${s.label}`).join(','),
       Object.values(colors).join(','),
     ].join('|');
@@ -354,8 +366,7 @@ export function TelemetryChart({
     const cached = staticLayer.current;
     if (cached && cached.key === key) {
       ctx.save();
-      ctx.clearRect(0, 0, w, h);
-      ctx.drawImage(cached.canvas, 0, 0, w, h);
+      blitLayer(ctx, cached.canvas);
       drawCursors({ ...dc, strips: cached.strips, sharedYRanges: cached.sharedYRanges }, {
         cursorA: cursorXRef.current,
         cursorB: cursor2XRef.current,
@@ -373,7 +384,7 @@ export function TelemetryChart({
     let lctx = ctx;
     let lc: HTMLCanvasElement | null = null;
     if (stable) {
-      lc = cached?.canvas ?? document.createElement('canvas');
+      lc = layerCanvas.current ??= document.createElement('canvas');
       if (lc.width !== canvas.width || lc.height !== canvas.height) {
         lc.width = canvas.width;
         lc.height = canvas.height;
@@ -381,7 +392,9 @@ export function TelemetryChart({
       const c2 = lc.getContext('2d');
       if (!c2) return;
       lctx = c2;
-      lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      // The same device-pixel mapping as the visible canvas, so the blit is a
+      // 1:1 copy and never resamples at a fractional devicePixelRatio.
+      lctx.setTransform(ctx.getTransform());
     }
 
     const sdc: DrawContext = { ...dc, ctx: lctx };
@@ -411,10 +424,7 @@ export function TelemetryChart({
     lastEasedRef.current = eased;
 
     ctx.save();
-    if (lc) {
-      ctx.clearRect(0, 0, w, h);
-      ctx.drawImage(lc, 0, 0, w, h);
-    }
+    if (lc) blitLayer(ctx, lc);
     drawCursors({ ...dc, strips: sdc.strips, sharedYRanges }, {
       cursorA: cursorXRef.current,
       cursorB: cursor2XRef.current,
