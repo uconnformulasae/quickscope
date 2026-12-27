@@ -179,6 +179,17 @@ def test_a_hard_killed_backend_leaves_no_parse_child(tmp_path: Path):
         holder.kill()
 
 
+def test_prewarm_starts_the_child_the_next_parse_uses(monkeypatch: pytest.MonkeyPatch):
+    _target(monkeypatch, "echo_name")
+
+    isolated.prewarm()
+
+    warmed = isolated._proc
+    assert warmed is not None and warmed.is_alive()
+    assert isolated.run(Path("a.xrk")) == "a.xrk"
+    assert isolated._proc is warmed, "the warmed child did the parse"
+
+
 def test_shutdown_leaves_no_child_behind(monkeypatch: pytest.MonkeyPatch):
     _target(monkeypatch, "echo_name")
     isolated.run(Path("a.xrk"))

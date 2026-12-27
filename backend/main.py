@@ -4,6 +4,8 @@ Run by entry.py (desktop builds) or ``uvicorn main:app``.
 """
 
 import logging
+import sys
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -38,6 +40,15 @@ async def lifespan(app: FastAPI):
     if stale_uploads:
         logger.info("Removed %d unfinished upload file(s)", stale_uploads)
     parse_cache.sweep()
+    if getattr(sys, "frozen", False):
+        # A packaged build parses every file in the child, and the user's first
+        # move is to open one, so start it alongside startup rather than in
+        # front of that first parse: 1.06 s to upload the first file against
+        # 0.55 s. In a thread because spawning re-execs the bundled binary,
+        # and even so it competes with the rest of startup for about 0.1 s of
+        # /api/health. A dev server or a test may never parse at all, so they
+        # pay neither that nor the 118 MB the child sits on.
+        threading.Thread(target=isolated.prewarm, name="quickscope-parse-prewarm", daemon=True).start()
     yield
     isolated.shutdown()
 

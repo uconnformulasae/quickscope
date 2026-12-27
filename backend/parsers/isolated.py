@@ -179,6 +179,20 @@ def run(path: Path, *, dest: Path | None = None, timeout_s: float = PARSE_TIMEOU
         return payload
 
 
+def prewarm() -> None:
+    """Start the child now, so the first parse does not wait for it.
+
+    Spawning re-runs the executable and loads pyarrow and libxrk again, which
+    a packaged build otherwise pays for when the user opens their first file:
+    1.06 s to upload one against 0.55 s when the child is already there. It
+    costs about 0.1 s of startup and 118 MB resident whether or not anything
+    is parsed. Returns once the child is started, not once it can parse.
+    """
+    with _lock:
+        if _proc is None or not _proc.is_alive():
+            _start_child()
+
+
 def shutdown() -> None:
     """Stop the parse child. Safe to call when none is running."""
     with _lock:
