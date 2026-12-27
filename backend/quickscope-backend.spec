@@ -48,6 +48,14 @@ a = Analysis(
         "pyarrow.flight",
         "pyarrow._flight",
         "pyarrow._s3fs",
+        # pyarrow's shim imports pandas the first time anything builds an
+        # array -- which libxrk does once per channel -- and that costs 0.2 s
+        # in every fresh process. Nothing here converts to or from a
+        # DataFrame, and requirements.txt does not ask for it, so this is only
+        # here to stop a build machine that happens to have pandas installed
+        # from shipping it: 21 MB and that 0.2 s. pyarrow carries on without
+        # it and the parse comes out byte for byte identical.
+        "pandas",
     ],
     noarchive=False,
     optimize=0,
