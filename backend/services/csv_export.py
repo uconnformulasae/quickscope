@@ -141,7 +141,8 @@ def streaming_csv_response(
                 column = interpolated[name]
                 if convert:
                     _, scale, offset = convert
-                    column = column * scale + offset
+                    with np.errstate(over="ignore"):  # an overflow is written as inf
+                        column = column * scale + offset
                 columns.append(column)
             emit = format_rows if formattable(columns, precs) else reference_rows
             yield emit(columns, precs)
