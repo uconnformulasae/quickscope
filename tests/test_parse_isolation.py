@@ -219,3 +219,24 @@ def test_the_child_outlives_the_request_thread_that_started_it(monkeypatch: pyte
     assert child.is_alive()
     assert isolated.run(Path("b.xrk")) == "b.xrk"
     assert isolated._proc is child
+
+
+def test_a_backend_running_as_pid_1_still_gets_a_working_child(monkeypatch: pytest.MonkeyPatch):
+    # In a container the backend is often PID 1, so the child's parent is 1
+    # from the start, not only once the backend has died.
+    import multiprocessing
+    import threading
+
+    for name in ("_no_crash_dialog", "_die_with_parent", "_limit_child_resources"):
+        monkeypatch.setattr(isolated, name, lambda: None)  # process-wide; not for the test runner
+    monkeypatch.setattr(isolated.os, "getppid", lambda: 1)
+    ours, theirs = multiprocessing.Pipe()
+    child = threading.Thread(target=isolated._child_main, args=(theirs, 1), daemon=True)
+    child.start()
+
+    ours.send(("parse_stand_ins:echo_name", "/data/run.xrk", None))
+    assert ours.poll(5), "the child gave up instead of parsing"
+    assert ours.recv() == ("ok", "run.xrk")
+    ours.close()
+    child.join(5)
+    assert not child.is_alive()

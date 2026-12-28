@@ -100,11 +100,13 @@ def _no_crash_dialog() -> None:
         ctypes.windll.kernel32.SetErrorMode(sem_failcriticalerrors | sem_nogpfaulterrorbox)
 
 
-def _child_main(conn: Connection) -> None:
+def _child_main(conn: Connection, parent_pid: int) -> None:
     """Parse whatever the parent sends until it closes the pipe."""
     _no_crash_dialog()
     _die_with_parent()
-    if os.getppid() == 1:
+    # Compared with the backend's own pid, not 1: in a container the backend is
+    # often PID 1 itself.
+    if os.getppid() != parent_pid:
         return  # the backend died in the moment before the line above
     _limit_child_resources()
     while True:
@@ -145,7 +147,9 @@ def _spawn_child() -> tuple[mp.process.BaseProcess, Connection]:
     ctx = mp.get_context("spawn")
     parent_conn, child_conn = ctx.Pipe()
     # daemon: multiprocessing kills it if the backend exits without shutdown().
-    _proc = ctx.Process(target=_child_main, args=(child_conn,), name="quickscope-parse", daemon=True)
+    _proc = ctx.Process(
+        target=_child_main, args=(child_conn, os.getpid()), name="quickscope-parse", daemon=True
+    )
     _proc.start()
     child_conn.close()
     _conn = parent_conn
