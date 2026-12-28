@@ -28,11 +28,33 @@ def test_main_reads_host_and_port_from_env(monkeypatch):
     calls = []
     monkeypatch.setenv("QUICKSCOPE_HOST", "0.0.0.0")
     monkeypatch.setenv("QUICKSCOPE_PORT", "8123")
+    monkeypatch.setenv("QUICKSCOPE_API_TOKEN", "s3cret")
     monkeypatch.setattr(entry.uvicorn, "run", lambda app, **kw: calls.append(kw))
 
     entry.main()
 
     assert calls == [{"host": "0.0.0.0", "port": 8123, "log_level": "info"}]
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "::", "10.0.0.5", "quickscope.local"])
+def test_main_refuses_to_serve_the_network_without_a_token(monkeypatch, capsys, host):
+    """Anyone who reaches the API can delete sessions and run derived scripts."""
+    monkeypatch.setenv("QUICKSCOPE_HOST", host)
+    monkeypatch.delenv("QUICKSCOPE_API_TOKEN", raising=False)
+    monkeypatch.setattr(entry.uvicorn, "run", lambda *a, **kw: pytest.fail("bound anyway"))
+
+    assert entry.main() == 1
+    assert "QUICKSCOPE_API_TOKEN" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "::1"])
+def test_main_serves_this_machine_without_a_token(monkeypatch, host):
+    """`npm run dev` and a plain terminal launch need no setup."""
+    monkeypatch.setenv("QUICKSCOPE_HOST", host)
+    monkeypatch.delenv("QUICKSCOPE_API_TOKEN", raising=False)
+    monkeypatch.setattr(entry.uvicorn, "run", lambda *a, **kw: None)
+
+    assert entry.main() == 0
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows watches the parent PID, POSIX watches stdin")

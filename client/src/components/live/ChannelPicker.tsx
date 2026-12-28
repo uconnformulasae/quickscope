@@ -30,18 +30,11 @@ export function ChannelDatalist({ id, sources }: { id: string; sources: ChannelS
 }
 
 /** Free-text channel name input with suggestions; flags names the car has never sent. */
-export function ChannelPicker({
-  value,
-  onChange,
-  listId,
-  sources,
-  placeholder = 'Channel name',
-}: {
+export function ChannelPicker({ value, onChange, listId, sources }: {
   value: string;
   onChange: (name: string) => void;
   listId: string;
   sources: ChannelSources;
-  placeholder?: string;
 }) {
   // Only flag once we actually know what this car sends.
   const knowsCar = sources.live.length > 0 || sources.seen.length > 0;
@@ -52,7 +45,7 @@ export function ChannelPicker({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         list={listId}
-        placeholder={placeholder}
+        placeholder="Channel name"
         spellCheck={false}
         className={`w-full px-2 py-1 bg-background border rounded text-xs text-foreground font-mono placeholder-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-primary ${
           unseen ? 'border-amber-500/50 pr-16' : 'border-border'

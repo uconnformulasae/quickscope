@@ -32,6 +32,8 @@ _hub: Optional[AimPrimaryHub] = None
 LOCK_WAIT_S = 30.0
 
 _LIVE_BUSY_MSG = "Live view is already open in another window. Close it first."
+_LIST_WHILE_LIVE_MSG = "Cannot list AiM sessions while live view is active. Close live view first."
+_DOWNLOAD_WHILE_LIVE_MSG = "Close live view before downloading logs from the AiM device."
 
 
 class LiveBusyError(ConnectionError):
@@ -76,10 +78,6 @@ class AimPrimaryHub:
         self._listed_by: AimLiveClient | None = None
         self._listed_sessions: list[dict] = []
 
-    def resolve_host(self, host: str | None) -> str:
-        """Explicit host, else cached discovery IP, else settings/default."""
-        return resolve_device_host(host)
-
     async def ensure_primary(
         self,
         host: str | None = None,
@@ -87,23 +85,23 @@ class AimPrimaryHub:
         trace: AimLiveTrace | None = None,
     ) -> AimLiveClient:
         """Connect + live handshake on primary TCP if not already up."""
-        target = self.resolve_host(host)
+        target = resolve_device_host(host)
         # The port in Settings applies here too, not only to the fallback
         # download socket.
         port = configured_device_port()
         if (
             self._client is not None
             and self._client.connected
-            and getattr(self._client, "_handshake_done", False)
+            and self._client.handshake_done
             and self._client.host == target
-            and getattr(self._client, "port", port) == port
+            and self._client.port == port
         ):
             if trace is not None:
                 # Rebind to the current WS session's trace -- the client
                 # itself is being reused (fast reconnect, TCP kept open),
                 # but its old trace file was already closed when the
                 # previous WS session ended.
-                self._client._session_trace = trace
+                self._client.trace = trace
             return self._client
 
         await self.close_primary()
@@ -118,9 +116,9 @@ class AimPrimaryHub:
         return client
 
     async def list_sessions(self, host: str | None = None) -> list[dict]:
-        self._raise_if_live("Cannot list AiM sessions while live view is active. Close live view first.")
+        self._raise_if_live(_LIST_WHILE_LIVE_MSG)
         async with self._lock:
-            self._raise_if_live("Cannot list AiM sessions while live view is active. Close live view first.")
+            self._raise_if_live(_LIST_WHILE_LIVE_MSG)
             client = await self.ensure_primary(host)
             return await self._fetch_list(client)
 
@@ -165,11 +163,10 @@ class AimPrimaryHub:
         retry the rest over the legacy download TCP; that error is returned in
         ``result.error`` rather than raised. Only ``AimLiveActiveError`` raises.
         """
-        live_msg = "Close live view before downloading logs from the AiM device."
-        self._raise_if_live(live_msg)
+        self._raise_if_live(_DOWNLOAD_WHILE_LIVE_MSG)
         result = PrimaryPullResult(remaining=list(filenames))
         async with self._lock:
-            self._raise_if_live(live_msg)
+            self._raise_if_live(_DOWNLOAD_WHILE_LIVE_MSG)
             try:
                 client = await self.ensure_primary(host)
                 sessions = self._cached_list(client)
@@ -178,7 +175,7 @@ class AimPrimaryHub:
                 result.device_meta_by_file = _meta_by_file(sessions)
                 for index, filename in enumerate(filenames, start=1):
                     meta = result.device_meta_by_file.get(filename, {})
-                    expected_size = int(meta.get("size", 0) or 0)
+                    expected_size = meta.get("size", 0)
                     if on_file_start is not None:
                         on_file_start(index, filename, expected_size)
                     started = time.monotonic()
@@ -242,7 +239,7 @@ class AimPrimaryHub:
 
     async def release_for_download(self) -> None:
         """Close primary TCP so the legacy ``download_aim_session`` can open its own socket."""
-        self._raise_if_live("Close live view before downloading logs from the AiM device.")
+        self._raise_if_live(_DOWNLOAD_WHILE_LIVE_MSG)
         async with self._lock:
             await self.close_primary()
             logger.info("AiM primary hub: released primary TCP for file download")
@@ -252,7 +249,6 @@ class AimPrimaryHub:
             await self._client.close()
             self._client = None
         self._listed_by, self._listed_sessions = None, []
-        self._live_active = False
 
 
 def _meta_by_file(sessions: list[dict]) -> dict[str, dict]:

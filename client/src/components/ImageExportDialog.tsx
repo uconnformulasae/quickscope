@@ -63,7 +63,6 @@ export function ImageExportDialog({ spec, onClose }: ImageExportDialogProps) {
       style={{ maxHeight: '90vh' }}
       data-testid="image-export-dialog"
     >
-      {/* Header */}
       <div className="flex items-center justify-between px-4 py-3 border-b border-border flex-shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <ImageDown className="w-4 h-4 text-primary-text flex-shrink-0" />
@@ -83,7 +82,6 @@ export function ImageExportDialog({ spec, onClose }: ImageExportDialogProps) {
         </button>
       </div>
 
-      {/* Preview */}
       <div className="flex-1 min-h-0 overflow-auto p-4 bg-background flex items-center justify-center">
         {url ? (
           <img
@@ -102,7 +100,6 @@ export function ImageExportDialog({ spec, onClose }: ImageExportDialogProps) {
         )}
       </div>
 
-      {/* Footer */}
       <div className="flex items-center justify-between px-4 py-3 border-t border-border flex-shrink-0 bg-muted/10">
         <div className="text-xs text-muted-foreground">
           {result

@@ -12,7 +12,6 @@ import json
 import logging
 import time
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
 
 from services.settings_store import DATA_DIR
@@ -38,7 +37,7 @@ class AimLiveTrace:
 
     def log(self, event: str, **fields: Any) -> None:
         # AimPrimaryHub keeps the underlying AimLiveClient (and its
-        # `_session_trace` reference) alive across WebSocket reconnects to
+        # `trace` reference) alive across WebSocket reconnects to
         # skip re-handshaking, but each WS session's trace file is closed
         # when that session ends. A late event from a client whose trace
         # outlived it (e.g. `close()` firing on the *next* connect attempt,

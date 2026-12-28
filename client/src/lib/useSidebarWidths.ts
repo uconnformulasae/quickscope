@@ -7,15 +7,16 @@ import { useCallback, useState } from 'react';
 
 const STORAGE_KEY = 'quickscope-sidebar-widths';
 
-export const LEFT_SIDEBAR = { default: 192, min: 140 } as const;  // 192 = the old w-48
-export const RIGHT_SIDEBAR = { default: 288, min: 220 } as const; // 288 = the old w-72
+export const LEFT_SIDEBAR = { default: 192, min: 140 } as const;
+export const RIGHT_SIDEBAR = { default: 288, min: 220 } as const;
 
 export interface SidebarWidths {
   left: number;
   right: number;
 }
 
-/** `max` is optional: sidebars have a floor, and no fixed ceiling. */
+/** Sidebars have a floor. The only ceiling is the live one a drag measures
+ *  from the row, so `max` is absent whenever there is nothing to measure. */
 export function clampWidth(width: number, bounds: { min: number; max?: number }): number {
   const withMin = Math.max(bounds.min, Math.round(width));
   return bounds.max == null ? withMin : Math.min(bounds.max, withMin);

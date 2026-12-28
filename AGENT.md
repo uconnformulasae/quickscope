@@ -4,31 +4,25 @@
 
 QuickScope is a racing telemetry analysis tool for AiM XRK log files. It has a Python backend that parses files using the **AiM Race Studio 3 DLL** (primary, Windows) with **libxrk** as fallback, and a React frontend that renders channel data on a custom HTML5 Canvas chart engine.
 
-It is a local-only single-user app. The backend holds one parsed session in memory. There is no database, no auth, no multi-user support.
+It is a local-only single-user app. The backend keeps the last few parsed sessions in an in-memory LRU (`services/session_cache.py`, `MAX_ENTRIES`). There is no database and no multi-user support; authentication is a single per-launch token (`backend/auth.py`).
 
-## Architecture
+## Folder map
 
-```
-start.sh                    ← Single entry point, starts both servers
-├── backend/main.py         ← FastAPI + XRK parsers (port 8000)
-│   └── parsers/            ← aim_dll (primary) + libxrk (fallback)
-└── client/                 ← React + Vite + Tailwind (port 5173)
-    └── src/
-        ├── App.tsx                     ← Root component, wires everything
-        ├── lib/
-        │   ├── api.ts                  ← HTTP client for backend API
-        │   ├── useXRKStore.ts          ← Global state (useState hook, not Redux/Zustand)
-        │   ├── xrk-parser.ts           ← Type interfaces + helpers ONLY (no parsing)
-        │   └── formula-engine.ts       ← Derived channel expression evaluator
-        └── components/
-            ├── TelemetryChart.tsx       ← Canvas chart engine (1256 lines, most complex file)
-            ├── AnalysisPanel.tsx        ← Stats, Laps, Histogram, XY Plot, GPS tabs
-            ├── ChannelSidebar.tsx       ← Channel list with search/filter
-            ├── SessionHeader.tsx        ← Top bar with metadata + file loader
-            ├── DerivedChannelDialog.tsx ← Create/edit computed channels
-            ├── ExportDialog.tsx         ← CSV export with channel selection
-            └── GPSMapView.tsx           ← Leaflet map (in AnalysisPanel GPS tab)
-```
+| Path | What's in it |
+|------|--------------|
+| `start.sh`, `start.ps1` | Dev entry points: install deps if needed, start the backend (port 8000) and Vite (port 5173) |
+| `backend/main.py` | FastAPI app: middleware, startup, `/api/health`, includes the routers |
+| `backend/routes/` | HTTP and WebSocket endpoints: `sessions.py`, `analysis.py`, `settings.py`, `live.py`, `live_layouts.py` |
+| `backend/parsers/` | XRK parsing: `aim_dll.py` (AiM DLL, Windows), the libxrk path with `libxrk_fixup.py`, `log_adapter.py`, `parse_gate.py` |
+| `backend/services/` | Session and settings stores, lap detection, CSV export, GPS preview, derived channels, the AiM WiFi client (`aim_*`) |
+| `backend/state.py`, `config.py`, `origins.py`, `auth.py`, `sanitize.py`, `entry.py` | In-memory session state, data dir, local-only middleware, the API token, input validation, PyInstaller entry point |
+| `client/src/App.tsx` | Root component, view routing |
+| `client/src/lib/` | `api.ts`, the `useXRKStore.ts` store, `cursorStore.ts`, chart drawing (`chart-draw.ts`, `chart-cursors.ts`, `chart-export.ts`), `formula-engine.ts`, `units.ts`, `xrk-parser.ts` (types only) |
+| `client/src/components/` | `TelemetryChart.tsx`, `AnalysisPanel.tsx`, `ChannelSidebar.tsx`, `SessionBrowser.tsx`, `LiveView.tsx`, `GPSMapView.tsx`, dialogs; subfolders `analysis/`, `live/`, `settings/`, `formula/` |
+| `electron/` | Desktop shell: `main.cjs` spawns the frozen backend and serves the UI from `app://quickscope`; `preload.cjs` |
+| `tests/` | pytest suite (`fake_aim_device.py` stands in for the logger) and `fixtures/` |
+| `docs/` | Packaging, CI, AiM device and reverse-engineered protocol notes |
+| `scripts/` | Capture extraction, DLL validation, `afterPack.cjs` (ad-hoc macOS signing) |
 
 ## Data flow
 
@@ -38,9 +32,9 @@ start.sh                    ← Single entry point, starts both servers
 4. When a channel is activated (clicked in sidebar), `GET /api/data?channels=Name` fetches its samples
 5. Sample data (`{timestamps: ms[], values: float[]}`) is stored in `session.samples` Map
 6. Canvas chart reads from `session.samples` and renders on every `requestAnimationFrame`
-7. Derived channels compute client-side using fetched data from other channels
+7. Derived channels compute from other channels' fetched samples: formulas in the browser, `python` scripts on the backend
 
-## Backend API (backend/main.py)
+## Backend API (backend/routes/)
 
 All endpoints prefixed with `/api/`. The backend keeps one *active* session (the last one loaded); `/api/channels`, `/api/data`, `/api/laps` and `/api/gps` also take `session_id=<id>`, which the UI always sends, so each window reads the session it is showing rather than whichever was loaded last.
 
@@ -52,6 +46,7 @@ All endpoints prefixed with `/api/`. The backend keeps one *active* session (the
 | `/api/laps` | GET | Lap timing data |
 | `/api/gps` | GET | GPS lat/lon/speed (filtered for valid fixes) |
 | `/api/export?channels=A,B` | GET | CSV download with interpolated timebase |
+| `/api/derived/evaluate` | POST | Run a derived channel's Python script against supplied samples (`services/derived_eval.py`) |
 | `/api/health` | GET | `{"app": "quickscope"}`; the Electron shell waits for this before opening the window |
 
 `parse_xrk()` returns a `LogFile` with channels as a `dict[str, pyarrow.Table]` where each table has columns `timecodes` (int64 ms) and the channel value column. Metadata is a plain dict. Laps is a PyArrow table with `num`, `start_time`, `end_time`.
@@ -62,7 +57,9 @@ All endpoints prefixed with `/api/`. The backend keeps one *active* session (the
 
 GPS timecodes are session time, the same clock as every other channel: libxrk's wall-clock GPS timecodes are rebased once at parse time (`parsers/libxrk_fixup.py`), and `/api/gps` and GPS lap detection return them as-is, so the map cursor and GPS-detected laps line up with the chart even when GPS gets its first fix late.
 
-**Local only:** `origins.LocalOnlyMiddleware` rejects any request whose `Host` is not this machine or whose `Origin` is not the local UI. Set `QUICKSCOPE_ALLOWED_HOSTS` (comma-separated hostnames/IPs) to serve other machines.
+**Local only:** `origins.LocalOnlyMiddleware` rejects any request whose `Host` is not this machine or whose `Origin` is not one of the exact UI origins (the Vite ports, the backend's own port, `app://quickscope`). `Origin: null` is deliberately not trusted, and nor is a no-Origin request the browser labelled `Sec-Fetch-Site: cross-site`. Set `QUICKSCOPE_ALLOWED_HOSTS` (comma-separated hostnames/IPs) to serve other machines.
+
+**API token:** `auth.TokenMiddleware` requires `QUICKSCOPE_API_TOKEN` in the `X-QuickScope-Token` header on every `/api` call when one is configured; the live WebSocket carries it as a subprotocol, since browsers cannot set headers on a handshake. Electron makes a token per launch, passes it to the backend in the environment, and checks the backend knows it by sending `/api/health?nonce=` and verifying the HMAC. With no token the API answers only clients that reached it over loopback, which is why `npm run dev` and the tests need no setup.
 
 ## Frontend key patterns
 
@@ -97,13 +94,15 @@ This is the most complex component. Key design:
 
 ### Derived channels
 
-Users can create computed channels using math expressions (`Spd1 * 0.621371`) or JavaScript code. The formula engine in `formula-engine.ts` is a recursive-descent parser supporting:
+A derived channel is either a `formula` or a `python` script (`DerivedChannel.mode`). Formulas evaluate in the browser; Python scripts POST to `/api/derived/evaluate` and run on the backend through the restricted evaluator in `services/derived_eval.py`.
+
+The formula engine in `formula-engine.ts` is a recursive-descent parser supporting:
 - Operators: `+`, `-`, `*`, `/`, `^` (right-associative)
-- Functions: `abs`, `sqrt`, `sin`, `cos`, `diff`, `smooth`, `delay`
+- Functions: the `FUNCTIONS` registry in `formula-engine.ts`; `FUNCTION_HELP` derives the picker and autocomplete list from it
 - Channel names as variables (auto-resolved to sample arrays)
 - Cross-channel interpolation for different sample rates
 
-Derived channel data lives in `derivedSamplesMap` (separate from `session.samples`). Both the chart and analysis panel check both maps when resolving channel data.
+Derived channel samples live in `derivedSamplesMap`, separate from `session.samples`. Read both through `resolveChannel` / `resolveSamples` in `lib/resolve-channel.ts` rather than indexing the two maps yourself.
 
 ### Live view (components/LiveView.tsx + components/live/)
 
@@ -119,7 +118,7 @@ The live dashboard always renders, connected or not; the header pill and a slim 
 
 ### Adding a new API endpoint
 
-1. Add the route in `backend/main.py`
+1. Add the route to the matching router in `backend/routes/` (a new router also needs `app.include_router` in `backend/main.py`)
 2. Add the fetch function in `client/src/lib/api.ts`
 3. Wire it through `App.tsx` or the relevant component
 
@@ -127,26 +126,25 @@ The live dashboard always renders, connected or not; the header pill and a slim 
 
 1. Add the tab ID to `AnalysisTab` type in `useXRKStore.ts`
 2. Add entry to `TABS` array in `AnalysisPanel.tsx`
-3. Create the tab component in the same file
+3. Create the tab component under `components/analysis/`
 4. Pass required props from the `AnalysisPanel` render
 
 ### Adding a new channel property from libxrk
 
-1. Extract it in `backend/main.py` using `ChannelMetadata.from_field(field)` — available fields: `units`, `dec_pts`, `interpolate`, `function`, `source_type`, `source_channel_id`, `device_tag`, `cal_value_1`, `cal_value_2`, `display_range_min`, `display_range_max`
+1. Extract it in `backend/state.py` using `ChannelMetadata.from_field(field)` — available fields: `units`, `dec_pts`, `interpolate`, `function`, `source_type`, `source_channel_id`, `device_tag`, `cal_value_1`, `cal_value_2`, `display_range_min`, `display_range_max`
 2. Include it in the `/api/channels` or `/api/upload` response
 3. Add the field to `ChannelDef` interface in `xrk-parser.ts`
 4. Map it in `App.tsx` where the upload response is processed into channel definitions
 
 ### Modifying the chart drawing
 
-All drawing is in the `draw` callback inside `TelemetryChart.tsx`. The pipeline is:
-1. Clear canvas
-2. For each strip: grid → lap markers → line trace → min/max markers → Y-axis → channel label → separator
-3. Bottom X-axis
-4. Cursor overlays (hover line, placed cursors, delta region)
-5. Delta panel
+The `draw` callback in `TelemetryChart.tsx` clears the canvas and calls the drawing functions in `lib/chart-draw.ts` and `lib/chart-cursors.ts`:
+1. `drawStrips`: for each strip, grid → lap markers → line trace → min/max markers → Y-axis → channel label → separator
+2. `drawOverlayLegend`, `drawCompareLegend`
+3. `drawXAxis`: bottom X-axis
+4. `drawCursors`: hover line, placed cursors, delta region and panel
 
-To add a new overlay (e.g., annotations), add drawing code after the cursor section.
+To add a new overlay (e.g., annotations), draw it after `drawCursors`.
 
 ## Build & run
 
@@ -155,7 +153,7 @@ To add a new overlay (e.g., annotations), add drawing code after the cursor sect
 ./start.sh
 
 # Frontend only
-cd client && npm run dev
+npm run dev
 
 # Backend only
 cd backend && python3 -m uvicorn main:app --port 8000 --reload
@@ -165,6 +163,24 @@ npm run build
 # Output in dist/public/
 ```
 
+### Tests
+
+```bash
+# Whole Python suite, split across cores; `npm test` runs the same minus the
+# libxrk-marked tests
+python -m pytest -m "not dll" -n auto --dist loadfile
+
+# One file or one test: plain pytest is faster
+python -m pytest tests/test_sanitize.py
+
+# Frontend
+npm run test:client
+```
+
+`--dist loadfile` keeps each file's tests in one worker, which is faster here
+than xdist's default `--dist load`. The flag is not in `pytest.ini` addopts
+because a single-file run would gain nothing and still spawn a worker per core.
+
 ## Dependencies
 
 ### Python (backend/requirements.txt)
@@ -172,28 +188,35 @@ npm run build
 - AiM `MatLabXRK-2017-64-ReleaseU.dll` — primary parser on Windows (proprietary; see `backend/vendor/README.md`)
 - `fastapi` + `uvicorn` — HTTP server
 - `python-multipart` — file upload handling
+- `pyarrow` — channel tables returned by `parse_xrk()`
+- `numpy` — sample arrays, derived-channel evaluation
 
 ### Node (package.json)
 - React 18 + Vite 7 + TypeScript
-- Tailwind CSS 3 + shadcn/ui components
+- Tailwind CSS 4
+- Leaflet for the GPS map
 - lucide-react for icons
 - react-grid-layout for the live dashboard grid
-- No charting library (custom Canvas)
+- plotly.js-dist-min for the histogram and X/Y analysis tabs (`analysis/usePlotlyChart.ts`); the strip chart is custom Canvas
 - No state management library (custom hook)
-
-### CDN-loaded (by GPSMapView at runtime)
-- Leaflet 1.9.4 (map tiles + polyline rendering)
 
 ## Known limitations
 
-- Single file at a time — loading a new file replaces the current session
+- One session on screen per window (`AppState.session`); loading a file replaces it, though the backend keeps the previous parses cached
 - GPS data quality depends on GPS fix; primary DLL path uses AiM's GPS computations, fallback libxrk derives lat/lon from ECEF
 - Derived channels recompute from scratch each time (no incremental updates)
 - Export CSV interpolates all channels to the highest-rate channel's timebase, which can produce very large files
 
+## Gotchas
+
+- `sessions.json` `local_path` values can be stale absolute paths from another OS. Find session files through `session_store.resolve_session_path` (or `repair_session_path`, which also rewrites the stale index entry), never by reading `local_path`.
+- AiM file dates are US month/day. `state.parse_recorded_at` is month-first by default and day-first only for device timestamps (`day_first=True`). Don't flip the default.
+- CAN-decoded `Torque_Feedback` and `LVCU_Torque_Req` wrap to ~6553 (uint16/10) when negative (regen); use `Torque_Command`, `MCU_DC_Current` or `Pack_Current` for the regen sign. `Motor_Temp` is ×10 (275 = 27.5 °C).
+- `docs/protocol/captures/parse_aim_stream.py` mislabels client and device frames in the Live 2 captures; `docs/protocol/captures/analysis/lib_frames.py` has the corrected logic.
+
 ## Style conventions
 
-- Dark theme only — background `#0d0e14`, text `#8b93a8`, accent blue `#4361ee`, accent orange `#f77f00`
+- Dark theme by default (a light theme and `ThemeToggle` also exist) — background `#0d0e14`, text `#8b93a8`, accent blue `#4361ee`, accent orange `#f77f00`
 - Monospace font: JetBrains Mono (for data values, axis labels)
 - UI font: DM Sans (for labels, buttons, headings)
 - All new components should use Tailwind classes, not inline styles (except Canvas drawing)

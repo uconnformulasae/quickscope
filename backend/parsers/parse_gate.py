@@ -39,11 +39,8 @@ class ParseGate:
                     self._cond.wait()
             finally:
                 if not acquired:
-                    try:
-                        self._heap.remove(ticket)
-                        heapq.heapify(self._heap)
-                    except ValueError:
-                        pass
+                    self._heap.remove(ticket)
+                    heapq.heapify(self._heap)
                     self._cond.notify_all()
 
     def release(self) -> None:

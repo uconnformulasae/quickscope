@@ -11,6 +11,7 @@ and rebasing to it shifts GPS against every other channel.
 from __future__ import annotations
 
 import pyarrow as pa
+import pyarrow.compute as pc
 from libxrk import ChannelMetadata
 from libxrk.base import LogFile
 
@@ -23,8 +24,7 @@ _GPS_END_SLACK_MS = 2_000
 
 
 def _is_gps_channel(name: str) -> bool:
-    lowered = name.lower()
-    return lowered.startswith("gps") or lowered.startswith("gps_")
+    return name.lower().startswith("gps")
 
 
 def _session_duration_ms(log: LogFile) -> float:
@@ -38,28 +38,21 @@ def _session_duration_ms(log: LogFile) -> float:
     return duration_ms
 
 
-def _needs_epoch_rebase(timecodes: list[int], duration_ms: float) -> bool:
-    if not timecodes:
-        return False
-    min_tc = timecodes[0]
-    max_tc = timecodes[-1]
-    if min_tc >= _EPOCH_THRESHOLD_MS:
+def _needs_rebase(timecodes: pa.ChunkedArray, duration_ms: float) -> bool:
+    if timecodes[0].as_py() >= _EPOCH_THRESHOLD_MS:
         return True
-    if duration_ms > 0 and max_tc > duration_ms * 2:
-        return True
-    return False
+    return duration_ms > 0 and timecodes[-1].as_py() > duration_ms * 2
 
 
 def _rebase_table(table: pa.Table, offset: int) -> pa.Table:
     name = table.schema.names[1]
     meta = ChannelMetadata.from_field(table.schema.field(name))
-    timecodes = [int(tc) - offset for tc in table["timecodes"].to_pylist()]
-    values = table[name].to_pylist()
+    timecodes = pc.subtract(pc.cast(table["timecodes"], pa.int64()), pa.scalar(offset, pa.int64()))
 
     time_field = pa.field("timecodes", pa.int64())
     value_field = pa.field(name, pa.float64(), metadata=meta.to_field_metadata())
     return pa.Table.from_arrays(
-        [pa.array(timecodes, type=pa.int64()), pa.array(values, type=pa.float64())],
+        [timecodes, pc.cast(table[name], pa.float64())],
         schema=pa.schema([time_field, value_field]),
     )
 
@@ -82,22 +75,21 @@ def normalize_libxrk_timestamps(log: LogFile) -> LogFile:
     """Move out-of-range GPS timecodes onto the session-relative clock."""
     duration_ms = _session_duration_ms(log)
 
-    to_rebase: list[tuple[str, pa.Table, list]] = []
-    for name, table in log.channels.items():
-        if not _is_gps_channel(name) or table.num_rows == 0:
-            continue
-        timecodes = table["timecodes"].to_pylist()
-        if _needs_epoch_rebase(timecodes, duration_ms):
-            to_rebase.append((name, table, timecodes))
+    to_rebase = [
+        (name, table) for name, table in log.channels.items()
+        if _is_gps_channel(name)
+        and table.num_rows > 0
+        and _needs_rebase(table["timecodes"], duration_ms)
+    ]
     if not to_rebase:
         return log
 
     # One shared offset for all GPS channels: they come from the same records,
     # so shifting them separately would pull them apart.
-    first_tc = int(min(min(timecodes) for _, _, timecodes in to_rebase))
-    last_tc = int(max(max(timecodes) for _, _, timecodes in to_rebase))
+    first_tc = int(min(pc.min(table["timecodes"]).as_py() for _, table in to_rebase))
+    last_tc = int(max(pc.max(table["timecodes"]).as_py() for _, table in to_rebase))
     offset = _gps_offset(first_tc, last_tc, duration_ms)
-    for name, table, _ in to_rebase:
+    for name, table in to_rebase:
         log.channels[name] = _rebase_table(table, offset)
 
     return log

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -115,3 +117,22 @@ def test_forced_libxrk_parses_fixture(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("QUICKSCOPE_PARSER", "libxrk")
     log = parse_xrk(xrk)
     assert len(log.channels) >= 10
+
+
+def test_muting_the_parser_does_not_swallow_other_threads_output(monkeypatch):
+    from parsers import _suppress_libxrk_noise
+
+    captured = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", captured)
+
+    def other_thread():
+        print("from another thread")
+
+    with _suppress_libxrk_noise():
+        print("libxrk chatter")
+        t = threading.Thread(target=other_thread)
+        t.start()
+        t.join()
+
+    assert captured.getvalue() == "from another thread\n"
+    assert sys.stdout is captured

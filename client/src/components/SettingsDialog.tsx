@@ -55,7 +55,6 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
 
   return (
     <Modal onClose={onClose} className="w-full max-w-md mx-4">
-      {/* Header */}
       <div className="flex items-center justify-between px-5 py-3 border-b border-border">
         <h2 className="text-sm font-semibold text-foreground">Settings</h2>
         <button onClick={onClose} className="p-1 rounded hover:bg-muted/50 text-muted-foreground">
@@ -63,10 +62,8 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
         </button>
       </div>
 
-      {/* Content */}
       <div className="px-5 py-4 space-y-4">
         <DisplaySettings />
-        {/* AiM */}
         <div>
           <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
             AiM Device
@@ -106,7 +103,6 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
           </div>
         </div>
 
-        {/* Error / Success */}
         {error && (
           <p className="text-xs text-red-500 dark:text-red-400">{error}</p>
         )}
@@ -115,7 +111,6 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
         )}
       </div>
 
-      {/* Footer */}
       <div className="flex justify-end gap-2 px-5 py-3 border-t border-border">
         <button
           onClick={onClose}

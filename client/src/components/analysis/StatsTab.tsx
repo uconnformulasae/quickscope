@@ -3,7 +3,8 @@ import type { XRKSession, ChannelSample } from '../../lib/xrk-parser';
 import { computeStats, formatTime } from '../../lib/xrk-parser';
 import type { ActiveChannel, TimeRange, DerivedChannel } from '../../lib/useXRKStore';
 import { TrendingUp, Crosshair } from 'lucide-react';
-import { resolveChannel, resolveSamples, formatNum } from './analysis-helpers';
+import { formatNum } from './analysis-helpers';
+import { resolveChannel, resolveSamples } from '../../lib/resolve-channel';
 import { useDisplaySamples } from '../../lib/useDisplaySamples';
 import { samplesInRange } from '../../lib/binary-search';
 
@@ -13,24 +14,16 @@ export function StatsTab({ session, activeChannels, viewRange, derivedChannels, 
   viewRange: TimeRange | null;
   derivedChannels?: DerivedChannel[];
   derivedSamplesMap?: Map<number, ChannelSample[]>;
-  onNavigateToTime?: (timestampMs: number) => void;
+  onNavigateToTime: (timestampMs: number) => void;
 }) {
   const display = useDisplaySamples();
-  const stats = useMemo(() => {
-    return activeChannels.map(ac => {
-      const chan = resolveChannel(ac.channelId, session, derivedChannels, display);
-      if (!chan) return null;
-      const allSamps = resolveSamples(ac.channelId, session, derivedSamplesMap, display, derivedChannels);
-      const globalStats = computeStats(allSamps);
-      let viewSamps = allSamps;
-      if (viewRange) {
-        viewSamps = samplesInRange(allSamps, viewRange.startMs, viewRange.endMs);
-      }
-      const viewStats = computeStats(viewSamps);
-      const totalSamples = allSamps.length;
-      return { chan, color: ac.color, globalStats, viewStats, totalSamples };
-    }).filter(Boolean) as { chan: any; color: string; globalStats: any; viewStats: any; totalSamples: number }[];
-  }, [session, activeChannels, viewRange, derivedChannels, derivedSamplesMap, display]);
+  const stats = useMemo(() => activeChannels.flatMap(ac => {
+    const chan = resolveChannel(ac.channelId, session, derivedChannels, display);
+    if (!chan) return [];
+    const allSamps = resolveSamples(ac.channelId, session, derivedSamplesMap, display, derivedChannels);
+    const viewSamps = viewRange ? samplesInRange(allSamps, viewRange.startMs, viewRange.endMs) : allSamps;
+    return [{ chan, color: ac.color, stats: computeStats(viewSamps), totalSamples: allSamps.length }];
+  }), [session, activeChannels, viewRange, derivedChannels, derivedSamplesMap, display]);
 
   if (stats.length === 0) {
     return (
@@ -48,13 +41,8 @@ export function StatsTab({ session, activeChannels, viewRange, derivedChannels, 
           Showing statistics for selected zoom range
         </p>
       )}
-      {stats.map(({ chan, color, globalStats: gs, viewStats: vs, totalSamples }) => {
+      {stats.map(({ chan, color, stats: st, totalSamples }) => {
         const hasData = totalSamples > 0;
-        const canNavigate = !!onNavigateToTime;
-        const displayMin = viewRange ? vs.min : gs.min;
-        const displayMinTs = viewRange ? vs.minTimestamp : gs.minTimestamp;
-        const displayMax = viewRange ? vs.max : gs.max;
-        const displayMaxTs = viewRange ? vs.maxTimestamp : gs.maxTimestamp;
         return (
           <div key={chan.index} className="rounded-lg border border-border overflow-hidden">
             <div
@@ -66,7 +54,7 @@ export function StatsTab({ session, activeChannels, viewRange, derivedChannels, 
                 {chan.units && <span className="text-xs text-muted-foreground ml-1">({chan.units})</span>}
               </div>
               {hasData ? (
-                <span className="text-xs text-muted-foreground tabular">{vs.count.toLocaleString()} pts</span>
+                <span className="text-xs text-muted-foreground tabular">{st.count.toLocaleString()} pts</span>
               ) : (
                 <span className="text-xs px-1.5 py-0.5 rounded bg-muted/60 text-muted-foreground">No data</span>
               )}
@@ -74,38 +62,36 @@ export function StatsTab({ session, activeChannels, viewRange, derivedChannels, 
             {hasData ? (
               <div className="grid grid-cols-2 gap-px bg-border">
                 <button
-                  className={`bg-card px-2.5 py-1.5 text-left group ${canNavigate ? 'cursor-pointer hover:bg-muted/30 transition-colors' : 'cursor-default'}`}
-                  onClick={canNavigate ? () => onNavigateToTime!(displayMinTs) : undefined}
-                  disabled={!canNavigate}
-                  title={canNavigate ? `Jump to min @ ${formatTime(displayMinTs)}` : undefined}
+                  className="bg-card px-2.5 py-1.5 text-left group cursor-pointer hover:bg-muted/30 transition-colors"
+                  onClick={() => onNavigateToTime(st.minTimestamp)}
+                  title={`Jump to min @ ${formatTime(st.minTimestamp)}`}
                 >
                   <div className="flex items-center justify-between">
                     <p className="text-xs text-muted-foreground leading-none mb-0.5">Min</p>
-                    {canNavigate && <Crosshair className="w-3 h-3 text-muted-foreground/30 group-hover:text-primary-text/60 transition-colors" />}
+                    <Crosshair className="w-3 h-3 text-muted-foreground/30 group-hover:text-primary-text/60 transition-colors" />
                   </div>
-                  <p className="text-sm font-medium text-foreground tabular">{formatNum(displayMin)}</p>
-                  <p className="text-xs text-muted-foreground leading-none mt-0.5">@ {formatTime(displayMinTs)}</p>
+                  <p className="text-sm font-medium text-foreground tabular">{formatNum(st.min)}</p>
+                  <p className="text-xs text-muted-foreground leading-none mt-0.5">@ {formatTime(st.minTimestamp)}</p>
                 </button>
                 <button
-                  className={`bg-card px-2.5 py-1.5 text-left group ${canNavigate ? 'cursor-pointer hover:bg-muted/30 transition-colors' : 'cursor-default'}`}
-                  onClick={canNavigate ? () => onNavigateToTime!(displayMaxTs) : undefined}
-                  disabled={!canNavigate}
-                  title={canNavigate ? `Jump to max @ ${formatTime(displayMaxTs)}` : undefined}
+                  className="bg-card px-2.5 py-1.5 text-left group cursor-pointer hover:bg-muted/30 transition-colors"
+                  onClick={() => onNavigateToTime(st.maxTimestamp)}
+                  title={`Jump to max @ ${formatTime(st.maxTimestamp)}`}
                 >
                   <div className="flex items-center justify-between">
                     <p className="text-xs text-muted-foreground leading-none mb-0.5">Max</p>
-                    {canNavigate && <Crosshair className="w-3 h-3 text-muted-foreground/30 group-hover:text-primary-text/60 transition-colors" />}
+                    <Crosshair className="w-3 h-3 text-muted-foreground/30 group-hover:text-primary-text/60 transition-colors" />
                   </div>
-                  <p className="text-sm font-medium text-foreground tabular">{formatNum(displayMax)}</p>
-                  <p className="text-xs text-muted-foreground leading-none mt-0.5">@ {formatTime(displayMaxTs)}</p>
+                  <p className="text-sm font-medium text-foreground tabular">{formatNum(st.max)}</p>
+                  <p className="text-xs text-muted-foreground leading-none mt-0.5">@ {formatTime(st.maxTimestamp)}</p>
                 </button>
                 <div className="bg-card px-2.5 py-1.5">
                   <p className="text-xs text-muted-foreground leading-none mb-0.5">Mean</p>
-                  <p className="text-sm font-medium text-foreground tabular">{formatNum(vs.mean)}</p>
+                  <p className="text-sm font-medium text-foreground tabular">{formatNum(st.mean)}</p>
                 </div>
                 <div className="bg-card px-2.5 py-1.5">
                   <p className="text-xs text-muted-foreground leading-none mb-0.5">Std Dev</p>
-                  <p className="text-sm font-medium text-foreground tabular">{formatNum(vs.stdDev)}</p>
+                  <p className="text-sm font-medium text-foreground tabular">{formatNum(st.stdDev)}</p>
                 </div>
               </div>
             ) : (

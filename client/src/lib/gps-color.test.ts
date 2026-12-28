@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { colorChannelOptions, formatLegendValue, valuesAtTimes } from './gps-color';
-import { makeChannel, makeSamples, makeSession } from '../test-fixtures';
+import { makeChannel, makeSamples, makeSession } from '../test/fixtures';
 import type { DerivedChannel } from './useXRKStore';
 
 const derived = (id: number, name: string): DerivedChannel =>
@@ -23,21 +23,11 @@ describe('colorChannelOptions', () => {
     expect(names).toEqual(['Brake Bias', 'Brake Pressure', 'RPM']);
   });
 
-  it('counts loaded samples when the backend sample count is unknown', () => {
-    const session = makeSession({
-      channels: new Map([[1, makeChannel(1, 'Throttle', { fileSampleCount: undefined })]]),
-      samples: new Map([[1, makeSamples([0, 50])]]),
-    });
-
-    expect(colorChannelOptions(session, [], new Map()).map(o => o.name)).toEqual(['Throttle']);
-  });
-
   it('skips a derived channel that shadows a session channel name', () => {
     const session = makeSession({ channels: new Map([[1, makeChannel(1, 'Brake')]]) });
     const options = colorChannelOptions(session, [derived(10001, 'Brake')], new Map([[10001, makeSamples([1])]]));
 
-    expect(options).toHaveLength(1);
-    expect(options[0].isDerived).toBe(false);
+    expect(options).toEqual([{ id: 1, name: 'Brake', units: '' }]);
   });
 });
 
@@ -47,7 +37,7 @@ describe('valuesAtTimes', () => {
   });
 
   it('is NaN beyond the max gap and for an empty channel', () => {
-    const [inside, outside] = valuesAtTimes(makeSamples([10, 20]), [1500, 5000], 1000);
+    const [inside, outside] = valuesAtTimes(makeSamples([10, 20]), [1500, 5000]);
     expect(inside).toBe(20);
     expect(outside).toBeNaN();
     expect(valuesAtTimes([], [0])[0]).toBeNaN();

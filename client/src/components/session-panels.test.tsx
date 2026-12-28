@@ -1,23 +1,21 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import '../test/dom-setup';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ExportDialog } from './ExportDialog';
 import { ChannelSidebar } from './ChannelSidebar';
-import { makeChannel, makeSamples, makeSession } from '../test-fixtures';
+import { makeChannel, makeSamples, makeSession } from '../test/fixtures';
 import type { DerivedChannel } from '../lib/useXRKStore';
 import { PreferencesProvider } from '../lib/usePreferences';
 import { CHANNEL_PALETTE } from '../lib/channelColors';
+import { json } from '../test/fetch';
 
 let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
+  localStorage.clear();
   fetchMock = vi.fn();
   vi.stubGlobal('fetch', fetchMock);
-});
-
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
 });
 
 function session() {
@@ -33,7 +31,7 @@ function session() {
 
 describe('ExportDialog', () => {
   it('pre-selects channels with data, sorted, and hides empty ones', () => {
-    render(<ExportDialog session={session()} fileName="run.xrk" onClose={() => {}} />);
+    render(<ExportDialog session={session()} sessionId="s1" exportBaseName="run" onClose={() => {}} />);
     const names = screen.getAllByRole('button').map((b) => b.textContent ?? '');
     const brakeIdx = names.findIndex((n) => n.startsWith('Brake'));
     const rpmIdx = names.findIndex((n) => n.startsWith('RPM'));
@@ -46,19 +44,19 @@ describe('ExportDialog', () => {
   });
 
   it('pre-selects only the channels open in the chart', () => {
-    render(<ExportDialog session={session()} preselectedChannelIds={[2]} fileName="run.xrk" onClose={() => {}} />);
+    render(<ExportDialog session={session()} sessionId="s1" preselectedChannelIds={[2]} exportBaseName="run" onClose={() => {}} />);
     expect(screen.getByText('1 / 2 selected')).toBeTruthy();
     expect(screen.getByText('~300 rows')).toBeTruthy();
   });
 
   it('falls back to all channels when none of the open ones are exportable', () => {
     // 3 has no samples and 10000 is a derived channel; neither appears in the list.
-    render(<ExportDialog session={session()} preselectedChannelIds={[3, 10000]} fileName="run.xrk" onClose={() => {}} />);
+    render(<ExportDialog session={session()} sessionId="s1" preselectedChannelIds={[3, 10000]} exportBaseName="run" onClose={() => {}} />);
     expect(screen.getByText('2 / 2 selected')).toBeTruthy();
   });
 
   it('toggles, filters and selects/deselects all', () => {
-    render(<ExportDialog session={session()} fileName="run.xrk" onClose={() => {}} />);
+    render(<ExportDialog session={session()} sessionId="s1" exportBaseName="run" onClose={() => {}} />);
     fireEvent.click(screen.getByText('Deselect All'));
     expect(screen.getByText('0 / 2 selected')).toBeTruthy();
     expect(screen.getByText('Select channels to export')).toBeTruthy();
@@ -77,27 +75,26 @@ describe('ExportDialog', () => {
   });
 
   it('exports the selected channels and closes', async () => {
-    fetchMock.mockResolvedValue({ ok: true, status: 200, blob: async () => new Blob(['csv']) });
+    fetchMock.mockResolvedValue(json('csv'));
     const createObjectURL = vi.fn(() => 'blob:x');
     const revokeObjectURL = vi.fn();
     vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL }));
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
     const onClose = vi.fn();
 
-    render(<ExportDialog session={session()} fileName="run.XRK" onClose={onClose} />);
+    render(<ExportDialog session={session()} sessionId="s1" exportBaseName="run" onClose={onClose} />);
     fireEvent.click(screen.getByText('Export 2 channels'));
 
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(String(fetchMock.mock.calls[0][0])).toContain('/api/export?channels=Brake%2CRPM');
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/api/sessions/s1/export?channels=Brake%2CRPM');
     expect(createObjectURL).toHaveBeenCalled();
     expect(click).toHaveBeenCalled();
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:x');
-    click.mockRestore();
   });
 
   it('closes from Cancel and the backdrop but not from inside', () => {
     const onClose = vi.fn();
-    const { container } = render(<ExportDialog session={session()} fileName={null} onClose={onClose} />);
+    const { container } = render(<ExportDialog session={session()} sessionId="s1" exportBaseName="run" onClose={onClose} />);
     fireEvent.click(screen.getByText('Export CSV'));
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('Cancel'));
@@ -109,7 +106,9 @@ describe('ExportDialog', () => {
 describe('ChannelSidebar', () => {
   const derived: DerivedChannel = { id: 10000, name: 'Power', units: 'kW', mode: 'formula', expression: 'a', color: '#0f0' };
 
-  function renderSidebar(overrides: Partial<Parameters<typeof ChannelSidebar>[0]> = {}) {
+  type SidebarProps = Parameters<typeof ChannelSidebar>[0];
+
+  function renderSidebar(overrides: Partial<SidebarProps> = {}) {
     const handlers = {
       onToggleChannel: vi.fn(),
       onRemoveDerived: vi.fn(),
@@ -119,20 +118,24 @@ describe('ChannelSidebar', () => {
       onShowOnlyWithDataChange: vi.fn(),
       onChartModeChange: vi.fn(),
     };
-    const utils = render(
-      <ChannelSidebar
-        session={session()}
-        activeChannels={[]}
-        derivedChannels={[derived]}
-        derivedSamplesMap={new Map([[10000, makeSamples([1, 2, 3])]])}
-        search=""
-        showOnlyWithData={false}
-        chartMode="separate"
-        {...handlers}
-        {...overrides}
-      />,
-    );
-    return { ...utils, handlers };
+    const props = (extra: Partial<SidebarProps>): SidebarProps => ({
+      session: session(),
+      activeChannels: [],
+      derivedChannels: [derived],
+      derivedSamplesMap: new Map([[10000, makeSamples([1, 2, 3])]]),
+      search: '',
+      showOnlyWithData: false,
+      chartMode: 'separate',
+      ...handlers,
+      ...overrides,
+      ...extra,
+    });
+    const utils = render(<ChannelSidebar {...props({})} />, { wrapper: PreferencesProvider });
+    return {
+      ...utils,
+      handlers,
+      rerenderWith: (extra: Partial<SidebarProps>) => utils.rerender(<ChannelSidebar {...props(extra)} />),
+    };
   }
 
   describe('reset button', () => {
@@ -229,31 +232,14 @@ describe('ChannelSidebar', () => {
   });
 
   it('does not toggle the channel when changing its unit in the list', () => {
-    localStorage.clear();
-    const onToggleChannel = vi.fn();
-    render(
-      <PreferencesProvider>
-        <ChannelSidebar
-          session={makeSession({ channels: new Map([[1, makeChannel(1, 'RBrakePressure', { units: 'bar' })]]) })}
-          activeChannels={[]}
-          derivedChannels={[]}
-          derivedSamplesMap={new Map()}
-          onToggleChannel={onToggleChannel}
-          onRemoveDerived={vi.fn()}
-          onEditDerived={vi.fn()}
-          onCreateDerived={vi.fn()}
-          onSearchChange={vi.fn()}
-          onShowOnlyWithDataChange={vi.fn()}
-          onChartModeChange={vi.fn()}
-          search=""
-          showOnlyWithData={false}
-          chartMode="separate"
-        />
-      </PreferencesProvider>,
-    );
+    const { handlers } = renderSidebar({
+      session: makeSession({ channels: new Map([[1, makeChannel(1, 'RBrakePressure', { units: 'bar' })]]) }),
+    });
+
     const select = within(screen.getByTestId('channel-row-1')).getByLabelText('RBrakePressure unit');
+    fireEvent.click(select);
     fireEvent.change(select, { target: { value: 'psi' } });
-    expect(onToggleChannel).not.toHaveBeenCalled();
+    expect(handlers.onToggleChannel).not.toHaveBeenCalled();
     expect(JSON.parse(localStorage.getItem('quickscope-preferences')!).unitOverrides).toEqual({ RBrakePressure: 'psi' });
   });
 
@@ -313,23 +299,18 @@ describe('ChannelSidebar', () => {
   });
 
   it('lets a channel colour be customised per theme from its swatch, and reset', () => {
-    localStorage.clear();
-    const props = {
-      session: session(), activeChannels: [{ channelId: 1, color: '#f77f00' }], derivedChannels: [], derivedSamplesMap: new Map(),
-      search: '', showOnlyWithData: false, chartMode: 'separate' as const,
-      onToggleChannel: vi.fn(), onRemoveDerived: vi.fn(), onEditDerived: vi.fn(), onCreateDerived: vi.fn(),
-      onSearchChange: vi.fn(), onShowOnlyWithDataChange: vi.fn(), onChartModeChange: vi.fn(),
-    };
-    const { rerender } = render(<PreferencesProvider><ChannelSidebar {...props} theme="dark" /></PreferencesProvider>);
+    const { rerenderWith, handlers } = renderSidebar({
+      activeChannels: [{ channelId: 1, color: '#f77f00' }], derivedChannels: [], theme: 'dark',
+    });
     fireEvent.click(screen.getByRole('button', { name: 'RPM colour' }));
-    expect(props.onToggleChannel).not.toHaveBeenCalled(); // swatch doesn't toggle the channel
+    expect(handlers.onToggleChannel).not.toHaveBeenCalled(); // swatch doesn't toggle the channel
     const picker = screen.getByRole('dialog', { name: 'RPM colour' });
     fireEvent.click(within(picker).getByRole('button', { name: CHANNEL_PALETTE.dark[3] }));
     const stored = () => JSON.parse(localStorage.getItem('quickscope-preferences')!).channelColors;
     expect(stored()).toEqual({ dark: { RPM: CHANNEL_PALETTE.dark[3] }, light: {} });
 
     // Light theme keeps its own colours
-    rerender(<PreferencesProvider><ChannelSidebar {...props} theme="light" /></PreferencesProvider>);
+    rerenderWith({ theme: 'light' });
     fireEvent.click(screen.getByRole('button', { name: 'RPM colour' }));
     fireEvent.click(within(screen.getByRole('dialog', { name: 'RPM colour' })).getByRole('button', { name: 'Reset to default' }));
     expect(stored()).toEqual({ dark: { RPM: CHANNEL_PALETTE.dark[3] }, light: {} });

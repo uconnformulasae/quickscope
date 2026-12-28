@@ -60,7 +60,7 @@ Batch acks: the device sends 982,320 B (30 × 32,744 B blocks) then waits. The c
 
 Expected throughput on the UConn EVO5: ~210 KB/s (≈15 s for a 3 MB file).
 
-Regression: `pytest tests/test_aim_download.py tests/test_aim_primary_download.py tests/test_aim_pull_sequence.py tests/test_aim_pull_indexer.py`. Capture replays (A116, RS3_PULL_241/242, QS_Pull_241/242) run when the pcaps are in `QUICKSCOPE_AIM_CAPTURES`, the repo root, or `~/Downloads`; no tshark needed (`scripts/aim_pcapng.py`).
+Regression: `pytest tests/test_aim_download.py tests/test_aim_primary_download.py tests/test_aim_pull_sequence.py tests/test_aim_pull_indexer.py`. Capture replays (A116, RS3_PULL_241/242, QS_Pull_241/242) run when the captures are in `QUICKSCOPE_AIM_CAPTURES`, `tests/fixtures/aim_streams/`, the repo root, or `~/Downloads`; no tshark needed (`scripts/aim_pcapng.py`). See [CI.md](CI.md) for how CI gets them.
 
 ## Debug logs
 

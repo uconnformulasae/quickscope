@@ -1,5 +1,4 @@
 import type { ChannelSample } from './xrk-parser';
-import { nearestIndex } from './binary-search';
 
 export interface TableRow {
   timestamp: number; // milliseconds
@@ -34,7 +33,6 @@ export function buildTableData(
 ): TableData {
   if (channelIds.length === 0) return EMPTY_TABLE;
 
-  // Find the channel with the most samples (highest frequency) to use as master timeline
   let master: ChannelSample[] = [];
   for (const id of channelIds) {
     const samples = samplesMap.get(id);
@@ -72,11 +70,4 @@ export function buildTableData(
   };
 
   return { timestamps, rowCount: n, rowAt };
-}
-
-/**
- * Binary search for the row index closest to the given timestamp (ms).
- */
-export function findRowByTimestamp(timestamps: number[], targetMs: number): number {
-  return nearestIndex(timestamps, targetMs);
 }

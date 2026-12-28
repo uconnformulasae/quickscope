@@ -6,18 +6,16 @@ fixed-size point list, and normalizes the coordinates into a 0..1 unit
 square. The frontend can render this directly as an SVG polyline next to
 each session row without ever fetching the full GPS data.
 
-Cached in memory keyed by (path, mtime) and on disk keyed by session_id so
-restarts do not re-parse unchanged files.
+Cached on disk keyed by session_id, so restarts do not re-parse unchanged
+files.
 """
 
 from __future__ import annotations
 
-import collections
 import json
 import logging
 import math
 import os
-import threading
 import uuid
 from pathlib import Path
 from typing import Any, Optional, TypedDict
@@ -26,8 +24,8 @@ import numpy as np
 
 from parsers.parse_gate import PRIORITY_PREVIEW
 from services import session_store
-from services.session_cache import session_cache
-from state import parse_file, state
+from services.session_cache import file_fingerprint, session_cache
+from state import gps_channel_names, parse_file
 
 logger = logging.getLogger(__name__)
 
@@ -42,41 +40,12 @@ class GPSPreview(TypedDict):
     pointCount: int             # original (pre-downsample) valid-fix count
 
 
-_MAX_CACHE_ENTRIES = 100
-_cache_lock = threading.Lock()
-_cache: collections.OrderedDict[tuple[str, float], Optional[GPSPreview]] = collections.OrderedDict()
-
-
-def _get_cache(key: tuple[str, float]) -> tuple[bool, Optional[GPSPreview]]:
-    with _cache_lock:
-        if key in _cache:
-            _cache.move_to_end(key)
-            return True, _cache[key]
-        return False, None
-
-
-def _set_cache(key: tuple[str, float], value: Optional[GPSPreview]) -> None:
-    with _cache_lock:
-        _cache[key] = value
-        _cache.move_to_end(key)
-        while len(_cache) > _MAX_CACHE_ENTRIES:
-            _cache.popitem(last=False)
-
-
-def evict(session_id: str | None = None, path: str | Path | None = None) -> None:
-    """Evict GPS preview from memory and disk caches."""
-    if path is not None:
-        p_str = str(path)
-        with _cache_lock:
-            to_del = [k for k in _cache if k[0] == p_str]
-            for k in to_del:
-                del _cache[k]
-    if session_id:
-        disk_path = _disk_cache_path(session_id)
-        try:
-            disk_path.unlink(missing_ok=True)
-        except OSError:
-            pass
+def evict(session_id: str) -> None:
+    """Delete a session's cached preview."""
+    try:
+        _disk_cache_path(session_id).unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def _disk_cache_dir() -> Path:
@@ -90,36 +59,23 @@ def _disk_cache_path(session_id: str) -> Path:
     return _disk_cache_dir() / f"{safe}.json"
 
 
-def _file_fingerprint(p: Path) -> tuple[int, int]:
-    st = p.stat()
-    mtime_ns = getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9))
-    return mtime_ns, st.st_size
-
-
-def _try_read_disk_cache(session_id: str | None, p: Path) -> tuple[bool, Optional[GPSPreview]]:
-    if not session_id:
-        return False, None
+def _try_read_disk_cache(session_id: str, p: Path) -> tuple[bool, Optional[GPSPreview]]:
     path = _disk_cache_path(session_id)
     if not path.is_file():
         return False, None
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-        mtime_ns, size = _file_fingerprint(p)
+        mtime_ns, size = file_fingerprint(p)
         if raw.get("mtime_ns") != mtime_ns or raw.get("size") != size:
             return False, None
-        preview = raw.get("preview")
-        if preview is None:
-            return True, None
-        return True, preview
-    except (json.JSONDecodeError, OSError, TypeError):
+        return True, raw.get("preview")
+    except (json.JSONDecodeError, OSError, AttributeError):  # AttributeError: JSON that isn't an object
         logger.warning("Ignoring corrupt GPS preview cache %s", path)
         return False, None
 
 
-def _write_disk_cache(session_id: str | None, p: Path, preview: Optional[GPSPreview]) -> None:
-    if not session_id:
-        return
-    mtime_ns, size = _file_fingerprint(p)
+def _write_disk_cache(session_id: str, p: Path, preview: Optional[GPSPreview]) -> None:
+    mtime_ns, size = file_fingerprint(p)
     payload: dict[str, Any] = {
         "mtime_ns": mtime_ns,
         "size": size,
@@ -138,7 +94,7 @@ def _write_disk_cache(session_id: str | None, p: Path, preview: Optional[GPSPrev
             pass
 
 
-def _haversine_aspect(min_lat: float, max_lat: float, min_lon: float, max_lon: float) -> tuple[float, float]:
+def _span_m(min_lat: float, max_lat: float, min_lon: float, max_lon: float) -> tuple[float, float]:
     """
     Return (lon_span_m, lat_span_m). Used to keep the thumbnail's aspect ratio
     correct: longitude degrees compress as latitude moves away from the equator.
@@ -158,8 +114,7 @@ def _downsample(values: list[tuple[float, float]], target: int) -> list[tuple[fl
 
 def _preview_from_log(log) -> Optional[GPSPreview]:
     channels = log.channels
-    lat_name = next((n for n in channels if "latitude" in n.lower()), None)
-    lon_name = next((n for n in channels if "longitude" in n.lower()), None)
+    lat_name, lon_name = gps_channel_names(channels)
     if not lat_name or not lon_name:
         return None
 
@@ -189,7 +144,7 @@ def _preview_from_log(log) -> Optional[GPSPreview]:
     if lat_span < 1e-7 or lon_span < 1e-7:
         return None
 
-    lon_m, lat_m = _haversine_aspect(min_lat, max_lat, min_lon, max_lon)
+    lon_m, lat_m = _span_m(min_lat, max_lat, min_lon, max_lon)
     span_m = max(lon_m, lat_m)
     if span_m <= 0:
         return None
@@ -223,52 +178,32 @@ def warm_from_log(session_id: str, local_path: str | Path, log) -> None:
     p = Path(local_path)
     if not p.is_file():
         return
-    preview = _preview_from_log(log)
-    key = (str(p), p.stat().st_mtime)
-    _set_cache(key, preview)
-    _write_disk_cache(session_id, p, preview)
+    _write_disk_cache(session_id, p, _preview_from_log(log))
 
 
-def compute_preview(
-    local_path: str | Path,
-    session_id: str | None = None,
-) -> Optional[GPSPreview]:
+def compute_preview(local_path: str | Path, session_id: str) -> Optional[GPSPreview]:
     p = Path(local_path)
     if not p.exists():
         return None
 
     hit, disk_preview = _try_read_disk_cache(session_id, p)
     if hit:
-        key = (str(p), p.stat().st_mtime)
-        _set_cache(key, disk_preview)
         return disk_preview
 
-    key = (str(p), p.stat().st_mtime)
-    in_cache, cached_val = _get_cache(key)
-    if in_cache:
-        return cached_val
+    # Marked as having no preview before the parse, not after: a file that
+    # takes the whole backend down with it would otherwise be re-parsed on
+    # every launch, from the session list, forever. The cost is that quitting
+    # mid-thumbnail leaves that one session without a thumbnail until its file
+    # changes.
+    _write_disk_cache(session_id, p, None)
 
     try:
-        log = None
-        if session_id:
-            cached = session_cache.get_valid(session_id, p)
-            if cached is not None:
-                log = cached[0]
-        if log is None and (
-            state.loaded
-            and state.filename == p.name
-            and state.log is not None
-        ):
-            log = state.log
-        if log is None:
-            log = parse_file(p, priority=PRIORITY_PREVIEW)
+        cached = session_cache.get_valid(session_id, p)
+        log = cached[0] if cached is not None else parse_file(p, priority=PRIORITY_PREVIEW)
     except Exception:
         logger.exception("Failed to parse %s for GPS preview", p)
-        _set_cache(key, None)
-        _write_disk_cache(session_id, p, None)
         return None
 
     preview = _preview_from_log(log)
-    _set_cache(key, preview)
     _write_disk_cache(session_id, p, preview)
     return preview

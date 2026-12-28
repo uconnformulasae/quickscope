@@ -9,12 +9,13 @@ import 'leaflet/dist/leaflet.css';
 import { usePreferences } from '../lib/usePreferences';
 import { getConverter, resolveDisplayUnit } from '../lib/units';
 import { fixedRangeIn, gradientStops, sampleGradient, speedToT } from '../lib/gradients';
-import type { ChannelSample, LapMarker, XRKSession } from '../lib/xrk-parser';
+import { toSamples, type ChannelSample, type LapMarker, type XRKSession } from '../lib/xrk-parser';
 import type { DerivedChannel } from '../lib/useXRKStore';
 import { buildLapWindows, lapColor, segmentInLaps, selectedWindows, toSessionMs } from '../lib/lap-compare';
 import { nearestIndex } from '../lib/binary-search';
 import { useDisplaySamples } from '../lib/useDisplaySamples';
 import { colorChannelOptions, formatLegendValue, valuesAtTimes } from '../lib/gps-color';
+import { resolveSamples } from '../lib/resolve-channel';
 
 /** Min/max without spreading — large GPS traces exceed the argument stack limit. */
 function rangeOf(values: number[]): [number, number] {
@@ -48,8 +49,8 @@ interface GPSMapViewProps {
   cursorTime?: number | null; // seconds (lap-relative in lap compare mode)
   lapMarkers?: LapMarker[];
   selectedLaps?: number[];
-  /** Source of the channels the trail can be coloured by; without it the trail shows speed only. */
-  session?: XRKSession;
+  /** Source of the channels the trail can be coloured by. */
+  session: XRKSession;
   derivedChannels?: DerivedChannel[];
   derivedSamplesMap?: Map<number, ChannelSample[]>;
 }
@@ -59,7 +60,7 @@ interface FetchedColorChannel {
   sessionKey: object;
   name: string;
   samples?: ChannelSample[];
-  error?: string;
+  error?: true;
 }
 
 const NO_LAPS: LapMarker[] = [];
@@ -89,7 +90,6 @@ export function GPSMapView({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Fetch GPS data
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -112,7 +112,6 @@ export function GPSMapView({
     return () => { cancelled = true; };
   }, [sessionKey]);
 
-  // Initialize map when data is ready
   useEffect(() => {
     if (!gpsData || !mapContainerRef.current) return;
 
@@ -134,14 +133,13 @@ export function GPSMapView({
       for (let i = 0; i < lat.length; i++) {
         if (lat[i] !== 0 && lon[i] !== 0 && Math.abs(lat[i]) < 90 && Math.abs(lon[i]) < 180) {
           coords.push([lat[i], lon[i]]);
-          speeds.push(speed ? speed[i] ?? 0 : NaN);
+          speeds.push(speed?.[i] ?? 0);
           filteredTimes.push(timestamps[i] ?? 0);
         }
       }
 
       if (coords.length < 2) return;
 
-      // Create map
       const map = L.map(container, {
         zoomControl: true,
         attributionControl: true,
@@ -155,7 +153,6 @@ export function GPSMapView({
       const trail = L.layerGroup().addTo(map);
       map.createPane(CURSOR_PANE).style.zIndex = '450';
 
-      // Fit bounds
       const bounds = L.latLngBounds(coords);
       map.fitBounds(bounds, { padding: [20, 20] });
       // Tab panel may mount before layout settles; tiles stay blank without this.
@@ -164,7 +161,6 @@ export function GPSMapView({
         map.fitBounds(bounds, { padding: [20, 20] });
       });
 
-      // Cursor position marker
       const marker = L.circleMarker(coords[0], {
         pane: CURSOR_PANE,
         radius: 6,
@@ -201,15 +197,13 @@ export function GPSMapView({
   // current session doesn't have falls back to speed without being forgotten.
   const display = useDisplaySamples();
   const colorOptions = useMemo(
-    () => (session ? colorChannelOptions(session, derivedChannels, derivedSamplesMap) : []),
+    () => colorChannelOptions(session, derivedChannels, derivedSamplesMap),
     [session, derivedChannels, derivedSamplesMap],
   );
   const colorChannel = colorOptions.find(o => o.name === prefs.gpsColorChannel) ?? null;
-  const loadedColorSamples = colorChannel && session
-    ? (colorChannel.isDerived ? derivedSamplesMap.get(colorChannel.id) : session.samples.get(colorChannel.id))
-    : undefined;
+  const loadedColorSamples = colorChannel ? resolveSamples(colorChannel.id, session, derivedSamplesMap) : undefined;
   const colorChannelName = colorChannel?.name ?? null;
-  const needsColorFetch = colorChannel != null && !colorChannel.isDerived && !loadedColorSamples?.length;
+  const needsColorFetch = colorChannel != null && !loadedColorSamples?.length;
 
   const [fetchedColor, setFetchedColor] = useState<FetchedColorChannel | null>(null);
   useEffect(() => {
@@ -220,12 +214,11 @@ export function GPSMapView({
       .then(dataMap => {
         if (cancelled) return;
         const data = dataMap.get(colorChannelName);
-        const samples = data ? data.timestamps.map((t, i) => ({ timestamp: t, value: data.values[i] })) : [];
-        setFetchedColor({ sessionKey, name: colorChannelName, samples });
+        setFetchedColor({ sessionKey, name: colorChannelName, samples: data ? toSamples(data) : [] });
       })
       .catch(err => {
         console.error(`Failed to load ${colorChannelName} for the GPS trail:`, err);
-        if (!cancelled) setFetchedColor({ sessionKey, name: colorChannelName, error: err.message || 'Failed to load' });
+        if (!cancelled) setFetchedColor({ sessionKey, name: colorChannelName, error: true });
       });
     return () => { cancelled = true; };
   }, [sessionKey, colorChannelName, needsColorFetch]);
@@ -366,7 +359,7 @@ export function GPSMapView({
         >
           <option value="">GPS speed</option>
           {colorOptions.map(o => (
-            <option key={`${o.isDerived ? 'd' : 's'}${o.id}`} value={o.name}>
+            <option key={o.id} value={o.name}>
               {o.name}{o.units ? ` (${display.unitOf(o.name, o.units)})` : ''}
             </option>
           ))}

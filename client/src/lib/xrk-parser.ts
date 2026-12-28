@@ -1,10 +1,7 @@
 /**
- * QuickScope — XRK Types & Client-Side Helpers
- *
- * Type interfaces for the XRK session data model.
- * Binary parsing has been moved to the Python/libxrk backend.
- * This file retains only the shared types, downsampling, and formatting helpers
- * that run client-side.
+ * The client's session data model (channels, samples, laps, metadata) and the
+ * stats and time-formatting helpers that work on it. The backend parses the
+ * XRK files; this file only holds what it returns.
  */
 
 export interface ChannelDef {
@@ -15,12 +12,33 @@ export interface ChannelDef {
   sampleRateHz: number;  // actual Hz
   units: string;
   color: string;
-  fileSampleCount?: number; // total samples in file (from backend), used to distinguish "not loaded" from "no data"
+  fileSampleCount: number; // total samples in file (from backend), used to distinguish "not loaded" from "no data"
 }
 
 export interface ChannelSample {
   timestamp: number; // milliseconds
   value: number;
+}
+
+/** A channel as parallel columns: how the backend sends samples and how
+ *  formulas and Python scripts take them. */
+export interface ChannelData {
+  timestamps: number[];
+  values: number[];
+}
+
+export function toSamples(d: ChannelData): ChannelSample[] {
+  return d.timestamps.map((t, i) => ({ timestamp: t, value: d.values[i] }));
+}
+
+export function toColumns(samples: ChannelSample[]): ChannelData {
+  const timestamps = new Array<number>(samples.length);
+  const values = new Array<number>(samples.length);
+  for (let i = 0; i < samples.length; i++) {
+    timestamps[i] = samples[i].timestamp;
+    values[i] = samples[i].value;
+  }
+  return { timestamps, values };
 }
 
 export type LapSource = 'device' | 'gps_auto' | 'beacon_auto' | 'none';
@@ -56,7 +74,6 @@ export interface ParseProgress {
   stage: string;
   percent: number;
 }
-
 
 export interface ChannelStats {
   min: number;

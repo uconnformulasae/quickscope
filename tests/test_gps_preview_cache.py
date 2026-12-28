@@ -9,17 +9,17 @@ import pytest
 
 from parsers.parse_gate import PARSE_GATE, PRIORITY_INTERACTIVE, PRIORITY_PREVIEW
 from services import gps_preview, session_store
+from services.session_cache import file_fingerprint
 
 
 @pytest.fixture
 def isolated_gps_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(session_store, "DATA_DIR", tmp_path)
-    gps_preview._cache.clear()
     return tmp_path
 
 
 def _seed_disk_cache(session_id: str, xrk: Path, preview: dict | None) -> None:
-    mtime_ns, size = gps_preview._file_fingerprint(xrk)
+    mtime_ns, size = file_fingerprint(xrk)
     path = gps_preview._disk_cache_path(session_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
@@ -71,7 +71,26 @@ def test_disk_cache_miss_after_file_change(isolated_gps_cache, monkeypatch):
     assert again == built
 
 
-def test_warm_from_log_writes_disk(isolated_gps_cache):
+def test_a_cache_file_that_is_not_an_object_is_recomputed(isolated_gps_cache, monkeypatch):
+    xrk = isolated_gps_cache / "lap.xrk"
+    xrk.write_bytes(b"v1")
+    session_id = "sess-junk"
+    path = gps_preview._disk_cache_path(session_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("[]", encoding="utf-8")
+
+    built = {
+        "points": [[0.0, 0.0]],
+        "bounds": {"minLat": 0.0, "maxLat": 1.0, "minLon": 0.0, "maxLon": 1.0},
+        "pointCount": 4,
+    }
+    monkeypatch.setattr(gps_preview, "parse_file", lambda *_a, **_k: object())
+    monkeypatch.setattr(gps_preview, "_preview_from_log", lambda _log: built)
+
+    assert gps_preview.compute_preview(xrk, session_id) == built
+
+
+def test_warm_from_log_writes_disk(isolated_gps_cache, monkeypatch):
     xrk = isolated_gps_cache / "warm.xrk"
     xrk.write_bytes(b"warm")
     session_id = "sess-warm"
@@ -81,16 +100,8 @@ def test_warm_from_log_writes_disk(isolated_gps_cache):
         "pointCount": 5,
     }
 
-    class _FakeLog:
-        pass
-
-    gps_preview._cache.clear()
-    original = gps_preview._preview_from_log
-    gps_preview._preview_from_log = lambda _log: preview
-    try:
-        gps_preview.warm_from_log(session_id, xrk, _FakeLog())
-    finally:
-        gps_preview._preview_from_log = original
+    monkeypatch.setattr(gps_preview, "_preview_from_log", lambda _log: preview)
+    gps_preview.warm_from_log(session_id, xrk, object())
 
     hit, cached = gps_preview._try_read_disk_cache(session_id, xrk)
     assert hit is True

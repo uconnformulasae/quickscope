@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-import { fakeLayout, makeSession, ramp } from '../test/dom-setup';
+import '../test/dom-setup';
+import { fakeLayout, sessionWithChannels, ramp } from '../test/fixtures';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { TelemetryChart } from './TelemetryChart';
 import { PreferencesProvider } from '../lib/usePreferences';
 
-const session = makeSession({
+const session = sessionWithChannels({
   1: { name: 'A', samples: ramp(1001) },
   2: { name: 'B', samples: ramp(1001) },
   3: { name: 'C', samples: ramp(1001) },
@@ -66,6 +67,22 @@ describe('TelemetryChart cursor', () => {
     fireEvent.mouseLeave(canvas);
     expect(onCursorTimeChange).toHaveBeenLastCalledWith(null);
   });
+
+  it('clears a click-placed cursor on Reset zoom, and it stays gone after the mouse leaves', () => {
+    fakeLayout({ width: 1000, height: 900 });
+    const onCursorTimeChange = vi.fn();
+    renderChart({ onCursorTimeChange, viewRange: { startMs: 1000, endMs: 5000 } });
+    const canvas = screen.getByTestId('telemetry-canvas');
+    fireEvent.mouseDown(canvas, { button: 0, clientX: 500 });
+    fireEvent.mouseUp(canvas, { button: 0, clientX: 500 });
+    expect(canvas.dataset.cursorA).toBeDefined();
+
+    fireEvent.click(screen.getByTestId('reset-zoom'));
+    expect(canvas.dataset.cursorA).toBeUndefined();
+    expect(onCursorTimeChange).toHaveBeenLastCalledWith(null);
+    fireEvent.mouseLeave(canvas);
+    expect(onCursorTimeChange).toHaveBeenLastCalledWith(null);
+  });
 });
 
 describe('TelemetryChart drawing', () => {
@@ -82,6 +99,73 @@ describe('TelemetryChart drawing', () => {
       act(() => pending.forEach(cb => cb(performance.now())));
     }
     expect(frames).toHaveLength(0);
+  });
+});
+
+describe('TelemetryChart hover redraws', () => {
+  /** A 2D context that tallies the calls made on it. */
+  function countingContext(counts: Record<string, number>) {
+    const props: Record<string, unknown> = {};
+    return new Proxy(props, {
+      get(t, name: string) {
+        if (name === 'measureText') return (s: string) => ({ width: s.length * 6 });
+        if (name in t) return t[name];
+        return (...a: unknown[]) => { counts[name] = (counts[name] ?? 0) + 1; void a; };
+      },
+      set(t, name: string, v) { t[name] = v; return true; },
+    }) as unknown as CanvasRenderingContext2D;
+  }
+
+  /** Render with a live canvas and a hand-cranked frame loop. */
+  function setup() {
+    const counts: Record<string, number> = {};
+    const ctx = countingContext(counts);
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never);
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => { frames.push(cb); return frames.length; });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+    fakeLayout({ width: 1000, height: 900 });
+    renderChart();
+    const flush = () => {
+      for (let i = 0; i < 20 && frames.length; i++) {
+        const pending = frames.splice(0);
+        act(() => pending.forEach(cb => cb(performance.now())));
+      }
+    };
+    flush();
+    return { counts, flush, canvas: screen.getByTestId('telemetry-canvas') };
+  }
+
+  it('draws the traces once and then blits them while the mouse moves', () => {
+    const { counts, flush, canvas } = setup();
+
+    // Two moves: the first proves the layer, the second reuses it.
+    fireEvent.mouseMove(canvas, { clientX: 300 });
+    flush();
+    fireEvent.mouseMove(canvas, { clientX: 400 });
+    flush();
+
+    for (const k of Object.keys(counts)) delete counts[k];
+    fireEvent.mouseMove(canvas, { clientX: 500 });
+    flush();
+
+    // The cursor line is still drawn, so the frame is not a no-op...
+    expect(counts.stroke ?? 0).toBeGreaterThan(0);
+    // ...but the only vertices are its own: 4 strips of 1000 samples would be
+    // thousands. The traces arrive as a single blit instead.
+    expect(counts.lineTo ?? 0).toBeLessThan(10);
+    expect(counts.drawImage ?? 0).toBe(1);
+  });
+
+  it('redraws the traces when the zoom changes', () => {
+    const { counts, flush, canvas } = setup();
+    fireEvent.mouseMove(canvas, { clientX: 300 });
+    flush();
+
+    for (const k of Object.keys(counts)) delete counts[k];
+    wheel(canvas, { clientX: 500, deltaY: -100 });
+    flush();
+    expect(counts.lineTo ?? 0).toBeGreaterThan(1000);
   });
 });
 
@@ -117,6 +201,27 @@ describe('TelemetryChart delta cursor drag', () => {
     act(() => { vi.advanceTimersByTime(500); });
     expect(onViewRangeChange).not.toHaveBeenCalled();
     vi.useRealTimers();
+  });
+});
+
+describe('TelemetryChart touch', () => {
+  const touches = (x: number) => [{ clientX: x, clientY: 50 }];
+  function timeAt(x: number) { return ((x - 60) / (1000 - 60 - 12)) * 10; }
+  const tap = (canvas: HTMLElement, x: number) => {
+    fireEvent.touchStart(canvas, { touches: touches(x) });
+    fireEvent.touchEnd(canvas, { touches: [], changedTouches: touches(x) });
+  };
+
+  it('places cursor B with a tap in delta mode, as a click does', () => {
+    fakeLayout({ width: 1000, height: 300 });
+    renderChart();
+    fireEvent.click(screen.getByTestId('delta-toggle'));
+    const canvas = screen.getByTestId('telemetry-canvas');
+
+    tap(canvas, 300);
+    tap(canvas, 600);
+    expect(Number(canvas.dataset.cursorA)).toBeCloseTo(timeAt(300), 2);
+    expect(Number(canvas.dataset.cursorB)).toBeCloseTo(timeAt(600), 2);
   });
 });
 
@@ -167,7 +272,7 @@ describe('TelemetryChart delta readout', () => {
 
 describe('TelemetryChart lap compare', () => {
   const lapSess = {
-    ...makeSession({ 1: { name: 'A', samples: ramp(1001) } }), // 10 s
+    ...sessionWithChannels({ 1: { name: 'A', samples: ramp(1001) } }), // 10 s
     lapMarkers: [
       { timestamp: 0, lapNumber: 1 },
       { timestamp: 4000, lapNumber: 2 },
@@ -219,7 +324,7 @@ describe('TelemetryChart lap compare', () => {
 
 describe('TelemetryChart unit menu', () => {
   function speedSession() {
-    const s = makeSession({ 1: { name: 'Speed', samples: ramp(1001) }, 2: { name: 'RPM', samples: ramp(1001) } });
+    const s = sessionWithChannels({ 1: { name: 'Speed', samples: ramp(1001) }, 2: { name: 'RPM', samples: ramp(1001) } });
     s.channels.set(1, { ...s.channels.get(1)!, units: 'km/h' });
     s.channels.set(2, { ...s.channels.get(2)!, units: 'rpm' });
     return s;
@@ -242,6 +347,26 @@ describe('TelemetryChart unit menu', () => {
     fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'mph' }));
     expect(JSON.parse(localStorage.getItem('quickscope-preferences')!).unitOverrides).toEqual({ Speed: 'mph' });
     expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('lists each unit once', () => {
+    localStorage.clear();
+    fakeLayout({ width: 1000, height: 400 });
+    renderWithPrefs();
+    fireEvent.mouseDown(screen.getByTestId('telemetry-canvas'), { clientX: 20, clientY: 60, button: 0 });
+    const menu = screen.getByRole('menu', { name: /Speed units/ });
+    const items = within(menu).getAllByRole('menuitemradio').map(b => b.textContent?.trim());
+    expect(items).toEqual(['Default (km/h)', 'mph', 'm/s']);
+  });
+
+  it('checks Default when the override is what the unit system already picks', () => {
+    localStorage.setItem('quickscope-preferences', JSON.stringify({ unitSystem: 'imperial', unitOverrides: { Speed: 'mph' } }));
+    fakeLayout({ width: 1000, height: 400 });
+    renderWithPrefs();
+    fireEvent.mouseDown(screen.getByTestId('telemetry-canvas'), { clientX: 20, clientY: 60, button: 0 });
+    const menu = screen.getByRole('menu', { name: /Speed units/ });
+    const checked = within(menu).getAllByRole('menuitemradio').filter(b => b.getAttribute('aria-checked') === 'true');
+    expect(checked.map(b => b.textContent?.trim())).toEqual(['Default (mph)']);
   });
 
   it('does not open for a channel whose units cannot change', () => {

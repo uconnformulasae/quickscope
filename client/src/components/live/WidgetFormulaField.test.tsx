@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import '../../test/dom-setup';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { WidgetFormulaField } from './WidgetFormulaField';
 import type { ChannelSources } from './ChannelPicker';
-
-afterEach(cleanup);
 
 const sources: ChannelSources = {
   live: ['Pack_Voltage'],

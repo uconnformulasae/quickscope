@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildTableData, findRowByTimestamp, type TableData } from './table-data';
+import { buildTableData, type TableData } from './table-data';
 
 const s = (timestamp: number, value: number) => ({ timestamp, value });
 const allRows = (t: TableData) => Array.from({ length: t.rowCount }, (_, i) => t.rowAt(i));
@@ -45,19 +45,5 @@ describe('buildTableData', () => {
     expect(table.rowCount).toBe(100_000);
     expect(table.rowAt(54_321)).toEqual({ timestamp: 543_210, values: [54_321, -543], held: [false, true] });
     expect(table.rowAt(54_300).held).toEqual([false, false]); // slow channel's fresh sample at 543 000
-  });
-});
-
-describe('findRowByTimestamp', () => {
-  const rows = [0, 100, 200, 300];
-  it('finds the closest row', () => {
-    expect(findRowByTimestamp(rows, 90)).toBe(1);
-    expect(findRowByTimestamp(rows, 149)).toBe(1);
-    expect(findRowByTimestamp(rows, 151)).toBe(2);
-    expect(findRowByTimestamp(rows, -50)).toBe(0);
-    expect(findRowByTimestamp(rows, 9999)).toBe(3);
-  });
-  it('handles empty tables', () => {
-    expect(findRowByTimestamp([], 5)).toBe(0);
   });
 });

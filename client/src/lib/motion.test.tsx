@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '../test/dom-setup';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
 import { Presence, prefersReducedMotion } from './motion';
@@ -11,8 +12,6 @@ function stubMotion(reduce: boolean) {
 }
 
 afterEach(() => {
-  vi.unstubAllEnvs();
-  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 

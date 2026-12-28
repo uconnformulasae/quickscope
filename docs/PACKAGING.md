@@ -1,7 +1,7 @@
 # QuickScope — Packaging & Release Guide
 
 Turns the dev app (Python backend + React frontend) into a double-click
-installer for Mac and Windows.
+installer for Mac, Windows and Linux.
 
 ## What users get
 
@@ -45,9 +45,10 @@ QuickScope.app / QuickScope.exe
 └─ User data directory               (persists across reinstalls)
      macOS:    ~/Library/Application Support/QuickScope/data/
      Windows:  %APPDATA%/QuickScope/data/
+     Linux:    ~/.config/QuickScope/data/
 ```
 
-The Electron main process (`electron/main.js`) picks a free port, starts the
+The Electron main process (`electron/main.cjs`) picks a free port, starts the
 backend with `QUICKSCOPE_DATA_DIR` and `QUICKSCOPE_PORT` env vars, waits for
 `/api/health` to answer as QuickScope, then loads the built Vite bundle in a `BrowserWindow`.
 A preload script injects `window.__QUICKSCOPE_BACKEND__` so the renderer's
@@ -81,7 +82,8 @@ npm run dist:win     # Only works on Windows
 ```
 
 Cross-platform limitation: you cannot build a Windows installer from a Mac
-(and vice-versa). Use GitHub Actions — it runs all three platforms in parallel.
+(and vice-versa). Use GitHub Actions — its matrix runs every installer in
+parallel on a native runner.
 
 ## Releasing (via GitHub Actions)
 
@@ -133,17 +135,10 @@ In your repo → Settings → Secrets and variables → Actions, add:
 | `APPLE_API_KEY_ISSUER` | Issuer ID from App Store Connect |
 | `APPLE_TEAM_ID` | Your 10-character team ID |
 
-### Enable notarization
+### Notarization
 
-In `package.json`, change `"notarize": false` to:
-
-```json
-"notarize": {
-  "teamId": "YOUR_TEAM_ID"
-}
-```
-
-The next tag push will produce signed + notarized builds. Notarization adds
+When all six secrets are set, the Release workflow signs and notarizes both
+macOS builds; if any is missing it builds them unsigned. Notarization adds
 2–15 minutes to the Mac job — Apple's server scans for malware and returns a
 ticket that electron-builder staples to the DMG.
 
@@ -163,7 +158,3 @@ Usually a missing hidden-import — add it to `backend/quickscope-backend.spec`.
 **"damaged and can't be opened" on Mac** — build is unsigned and downloaded
 via browser (quarantine flag set). Fix: `xattr -d com.apple.quarantine
 /Applications/QuickScope.app`. The permanent fix is notarization (above).
-
-**"Bundle too large"** — pandas alone is ~80MB. Drop it by inlining the
-couple of `df.to_pandas()` calls in `backend/state.py` with direct PyArrow
-access. Deferred to a future change.

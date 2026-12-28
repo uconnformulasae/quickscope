@@ -14,12 +14,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
-from services.aim_live import (  # noqa: E402
-    STNC_LIVE_POLL_A,
-    STNC_LIVE_POLL_B,
-    _is_live_snapshot_payload,
-    decode_frame,
-)
+from services.aim_live import _is_live_snapshot_payload  # noqa: E402
+from services.aim_protocol import STNC_LIVE_POLL_A, STNC_LIVE_POLL_B, decode_frame  # noqa: E402
 
 _DEFAULT_TSHARK_WIN = r"C:\Program Files\Wireshark\tshark.exe"
 

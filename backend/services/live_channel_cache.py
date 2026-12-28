@@ -11,7 +11,6 @@ file is written only when a session sees a channel the cache didn't have.
 import re
 import threading
 from datetime import datetime, timezone
-from pathlib import Path
 
 from config import DATA_DIR
 from services.json_store import load_json, save_json
@@ -38,10 +37,6 @@ def _load_unlocked() -> dict:
         k: v for k, v in data.items()
         if k in VEHICLES and isinstance(v, dict) and isinstance(v.get("channels"), list)
     }
-
-
-def _save_unlocked(data: dict) -> None:
-    save_json(CHANNELS_FILE, data)
 
 
 def get(kind: str) -> dict:
@@ -75,5 +70,5 @@ def record(vehicle: str | None, serial: str | None, names, units: dict | None = 
             "channels": sorted(known | names),
             "units": dict(sorted(merged_units.items())),
         }
-        _save_unlocked(data)
+        save_json(CHANNELS_FILE, data)
         return True

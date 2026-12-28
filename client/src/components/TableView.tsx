@@ -3,9 +3,11 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { Clock } from 'lucide-react';
 import type { XRKSession, ChannelSample } from '../lib/xrk-parser';
 import type { ActiveChannel, DerivedChannel } from '../lib/useXRKStore';
-import { buildTableData, findRowByTimestamp } from '../lib/table-data';
+import { buildTableData } from '../lib/table-data';
+import { nearestIndex } from '../lib/binary-search';
 import { useDisplaySamples } from '../lib/useDisplaySamples';
 import { formatValue } from '../lib/chart-utils';
+import { resolveChannel, resolveSamples } from '../lib/resolve-channel';
 
 interface TableViewProps {
   session: XRKSession;
@@ -29,38 +31,31 @@ export function TableView({
 
   const display = useDisplaySamples();
 
-  // Build channel info for columns (units are display units)
   const columns = useMemo(() => {
     return activeChannels
       .map(ac => {
-        const isDerived = ac.channelId >= 10000;
-        const channelDef = session.channels.get(ac.channelId);
-        const derivedDef = derivedChannels?.find(dc => dc.id === ac.channelId);
+        const chan = resolveChannel(ac.channelId, session, derivedChannels);
         return {
           channelId: ac.channelId,
-          name: isDerived ? (derivedDef?.name || `DC${ac.channelId}`) : (channelDef?.shortName || `Ch${ac.channelId}`),
-          rawUnits: isDerived ? (derivedDef?.units || '') : (channelDef?.units || ''),
+          name: chan?.shortName || `${ac.channelId >= 10000 ? 'DC' : 'Ch'}${ac.channelId}`,
+          rawUnits: chan?.units || '',
           color: ac.color,
         };
       })
       .map(c => ({ ...c, units: display.unitOf(c.name, c.rawUnits) }));
-  }, [activeChannels, session.channels, derivedChannels, display]);
+  }, [activeChannels, session, derivedChannels, display]);
 
-  // Samples for the shown columns, in display units
   const allSamplesMap = useMemo(() => {
     const merged = new Map<number, ChannelSample[]>();
     for (const c of columns) {
-      const raw = session.samples.get(c.channelId) ?? derivedSamplesMap?.get(c.channelId);
-      if (raw) merged.set(c.channelId, display(c.channelId, c.name, c.rawUnits, raw).samples);
+      merged.set(c.channelId, resolveSamples(c.channelId, session, derivedSamplesMap, display, derivedChannels));
     }
     return merged;
-  }, [columns, session.samples, derivedSamplesMap, display]);
+  }, [columns, session, derivedChannels, derivedSamplesMap, display]);
 
-  // Build table data
   const channelIds = useMemo(() => columns.map(c => c.channelId), [columns]);
   const table = useMemo(() => buildTableData(channelIds, allSamplesMap), [channelIds, allSamplesMap]);
 
-  // Virtualizer
   const virtualizer = useVirtualizer({
     count: table.rowCount,
     getScrollElement: () => parentRef.current,
@@ -68,7 +63,6 @@ export function TableView({
     overscan: 20,
   });
 
-  // Ctrl+G shortcut
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 'g') {
@@ -81,19 +75,14 @@ export function TableView({
     return () => document.removeEventListener('keydown', handler);
   }, []);
 
-  // Search: jump to timestamp
   const handleSearch = useCallback(() => {
     const seconds = parseFloat(searchValue);
     if (isNaN(seconds)) return;
     const ms = seconds * 1000;
-    const idx = findRowByTimestamp(table.timestamps, ms);
+    const idx = nearestIndex(table.timestamps, ms);
     setHighlightedRow(idx);
     virtualizer.scrollToIndex(idx, { align: 'center' });
   }, [searchValue, table, virtualizer]);
-
-  const handleSearchKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') handleSearch();
-  };
 
   if (columns.length === 0) {
     return (
@@ -105,7 +94,6 @@ export function TableView({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-      {/* Search bar */}
       <div className="flex items-center gap-2 px-3 py-1.5 border-b border-border bg-card/50 flex-shrink-0">
         <Clock className="w-3.5 h-3.5 text-muted-foreground" />
         <input
@@ -113,7 +101,7 @@ export function TableView({
           type="text"
           value={searchValue}
           onChange={(e) => setSearchValue(e.target.value)}
-          onKeyDown={handleSearchKeyDown}
+          onKeyDown={(e) => { if (e.key === 'Enter') handleSearch(); }}
           placeholder="Go to time (s)..."
           className="w-36 px-2 py-1 bg-muted/30 border border-border/50 rounded text-xs text-foreground placeholder:text-muted-foreground font-mono focus:outline-none focus:ring-1 focus:ring-primary/50"
         />
@@ -123,13 +111,11 @@ export function TableView({
         </span>
       </div>
 
-      {/* Table scroll container */}
       <div
         ref={parentRef}
         className="flex-1 overflow-auto"
       >
         <div className="min-w-max relative">
-          {/* Table header (sticky inside scroll container) */}
           <div className="sticky top-0 z-10 flex border-b border-border bg-card">
             <div className="w-24 flex-shrink-0 px-3 py-2 text-[11px] font-semibold text-muted-foreground font-mono border-r border-border/30">
               Time (s)
@@ -148,7 +134,6 @@ export function TableView({
             ))}
           </div>
 
-          {/* Virtualized rows */}
           <div
             style={{
               height: `${virtualizer.getTotalSize()}px`,

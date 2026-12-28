@@ -1,10 +1,7 @@
 import { BOOL_CHANNELS, IC_ENGINE_FLAGS, IC_ENGINE_STATS, IC_TC_DISCONNECTED } from './live-channels';
 import { BUILTIN_ID, type ChannelRef, type GridItem, type LiveLayout, type WidgetConfig } from './layout-schema';
 
-// ────────────────────────────────────────────────────────────────────────────
-// Shipped dashboards — the former hand-built EVDashboard / ICDashboard
-// expressed as layouts. They're read-only: editing one saves a copy.
-// ────────────────────────────────────────────────────────────────────────────
+// Shipped dashboards. They're read-only: editing one saves a copy.
 
 // CT-17 EV: 100s4p pack, 4.15 V/cell cap → 415 V max, 370 V nominal; Orion
 // derates above 45 °C pack temp (CT17_EV_Powertrain_Binder_Context).

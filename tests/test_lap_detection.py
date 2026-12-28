@@ -6,16 +6,12 @@ import pytest
 
 from conftest import circuit_samples, make_log
 from services import lap_detection as ld
-from state import channel_data
-
-
-def _detect(log):
-    return ld.detect_laps(log, lambda n: channel_data(n, log.channels[n]) if n in log.channels else None)
+from state import state
 
 
 def test_device_laps_win_over_everything():
     log = make_log({"RPM": ([0, 10], [1.0, 2.0], "")}, laps=[(0, 1000), (1000, 2200)])
-    laps, source = _detect(log)
+    laps, source = ld.detect_laps(log)
     assert source == "device"
     assert [(l["startTime"], l["endTime"]) for l in laps] == [(0, 1000), (1000, 2200)]
 
@@ -56,7 +52,7 @@ def _paddock_start_session(n_laps=3, lap_s=30, hz=10, park_s=60):
 
 def test_gps_detection_from_a_paddock_start_finds_the_track_laps():
     """The first fix is the pit box, which the car never returns to while
-    lapping -- using it as start/finish used to find zero laps."""
+    lapping -- using it as start/finish finds zero laps."""
     ts, lat, lon = _paddock_start_session(n_laps=3, lap_s=30)
     laps = ld.from_gps(ts, lat, lon)
     assert len(laps) >= 2
@@ -126,17 +122,55 @@ def test_beacon_flat_signal_and_short_signal_yield_nothing():
 def test_fallback_chain_uses_gps_then_beacon_then_none():
     ts, lat, lon = circuit_samples(3, 30, 10)
     gps_log = make_log({"GPS Latitude": (ts, lat, "deg"), "GPS Longitude": (ts, lon, "deg")})
-    laps, source = _detect(gps_log)
+    laps, source = ld.detect_laps(gps_log)
     assert source == "gps_auto" and len(laps) == 3
 
     bts = [i * 1000 for i in range(100)]
     bval = [1.0 if i % 25 == 0 and i else 0.0 for i in range(100)]
     beacon_log = make_log({"Lap Beacon": (bts, bval, "")})
-    laps, source = _detect(beacon_log)
+    laps, source = ld.detect_laps(beacon_log)
     assert source == "beacon_auto" and len(laps) == 2
 
-    laps, source = _detect(make_log({"RPM": ([0, 10], [1.0, 2.0], "")}))
+    laps, source = ld.detect_laps(make_log({"RPM": ([0, 10], [1.0, 2.0], "")}))
     assert (laps, source) == ([], "none")
+
+
+_GPS_START_MS = 20_000
+
+
+def _late_gps_log():
+    """GPS gets its first fix 20 s into the session; no device lap markers."""
+    ts, lat, lon = circuit_samples(3, 30, 10)
+    ts = [t + _GPS_START_MS for t in ts]
+    rpm_ts = list(range(0, 120_001, 100))
+    return make_log({
+        "RPM": (rpm_ts, [3000.0] * len(rpm_ts), "rpm"),
+        "GPS Latitude": (ts, lat, "deg"),
+        "GPS Longitude": (ts, lon, "deg"),
+        "GPS Speed": (ts, [15.0] * len(ts), "m/s"),
+    })
+
+
+def test_gps_laps_stay_on_session_time_when_gps_starts_late():
+    log = _late_gps_log()
+
+    laps, source = ld.detect_laps(log)
+
+    assert source == "gps_auto" and len(laps) >= 2
+    # Laps are ~30 s apart starting from the first fix, on the session clock.
+    assert laps[0]["startTime"] >= _GPS_START_MS
+    assert laps[0]["endTime"] - laps[0]["startTime"] == pytest.approx(30_000, abs=1_500)
+
+
+def test_gps_trail_uses_session_time(api_client):
+    log = _late_gps_log()
+    state.activate("s1", log, "late.xrk")
+
+    gps = api_client.get("/api/gps").json()["gps"]
+
+    assert gps["timestamps"][0] == _GPS_START_MS
+    assert len(gps["timestamps"]) == len(gps["lat"]) == len(gps["lon"]) == len(gps["speed"])
+    assert gps["speed"][0] == 15.0 and gps["speedUnits"] == "m/s"
 
 
 def test_haversine_known_distance():

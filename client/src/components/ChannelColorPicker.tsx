@@ -1,6 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useRef } from 'react';
 import { RotateCcw } from 'lucide-react';
-import { CHANNEL_PALETTE, type Theme } from '../lib/channelColors';
+import { CHANNEL_PALETTE } from '../lib/channelColors';
+import type { Theme } from '../lib/useTheme';
+import { usePopoverDismiss } from '../lib/usePopoverDismiss';
 
 /** Inline colour chooser shown under a channel row (palette for the current
  *  theme, custom colour, reset). */
@@ -15,13 +17,7 @@ export function ChannelColorPicker({ name, theme, current, custom, onPick, onRes
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    const onDown = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) onClose(); };
-    window.addEventListener('keydown', onKey);
-    const t = setTimeout(() => window.addEventListener('mousedown', onDown), 0);
-    return () => { clearTimeout(t); window.removeEventListener('keydown', onKey); window.removeEventListener('mousedown', onDown); };
-  }, [onClose]);
+  usePopoverDismiss(ref, onClose);
 
   return (
     <div

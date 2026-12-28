@@ -15,12 +15,11 @@ import type { ChannelSample, LapMarker, SessionMetadata } from './xrk-parser';
 import { formatTime, formatLapTime } from './xrk-parser';
 import type { ChartMode } from './useXRKStore';
 import {
-  niceAxisTicks, formatValue, formatTimeSec, brightenColor, minMaxTrace, clamp, interpolateValue,
+  niceAxisTicks, formatValue, formatTimeSec, minMaxTrace, clamp, interpolateValue,
   visibleMinMax, placeLabelBox, contrastText,
 } from './chart-utils';
 import { sampleLowerBound as lowerBound, sampleUpperBound as upperBound } from './binary-search';
-
-// ─── Public types ───────────────────────────────────────────────────────────
+import { sanitizeFilePart } from './sessionDisplayName';
 
 export interface ChartExportChannel {
   channelId: number;
@@ -52,8 +51,6 @@ export interface ChartExportResult {
   height: number;
   pixelRatio: number;
 }
-
-// ─── Look ───────────────────────────────────────────────────────────────────
 
 const DPR = 2;
 const W = 1600;
@@ -117,8 +114,6 @@ const FOOTER_H = 60;
 const Y_TITLE_BAND = 30;
 const TICK_GAP = 14;
 const TRACE_INSET = 8;
-
-// ─── Small helpers ──────────────────────────────────────────────────────────
 
 const isKnown = (v: string | undefined | null): v is string =>
   !!v && v.trim() !== '' && v.trim().toLowerCase() !== 'unknown';
@@ -234,13 +229,6 @@ function isFullSession(spec: ChartExportSpec): boolean {
   return x0 <= 0.0005 && x1 >= spec.sessionDurationSec - 0.0005;
 }
 
-function sanitizeFilePart(s: string): string {
-  return s
-    .replace(/[^A-Za-z0-9._+-]+/g, '-')
-    .replace(/-{2,}/g, '-')
-    .replace(/^[-.]+|[-.]+$/g, '');
-}
-
 /** `<session file base>_<start>-<end>_<channels>.png`, filesystem-safe. */
 export function buildImageFileName(spec: ChartExportSpec): string {
   const base = sanitizeFilePart((spec.fileName || 'session').replace(/\.(xrk|xrz|drk)$/i, '')) || 'session';
@@ -271,8 +259,6 @@ async function ensureFonts(): Promise<void> {
   }
 }
 
-// ─── Plot model ─────────────────────────────────────────────────────────────
-
 interface Region {
   top: number;
   height: number;
@@ -289,8 +275,6 @@ interface OverlayAxis {
   side: 'left' | 'right';
   sideIndex: number;
 }
-
-// ─── Renderer ───────────────────────────────────────────────────────────────
 
 export async function renderChartImage(spec: ChartExportSpec): Promise<ChartExportResult> {
   await ensureFonts();
@@ -535,8 +519,11 @@ export async function renderChartImage(spec: ChartExportSpec): Promise<ChartExpo
     const { top, height } = region;
     const placed: Rect[] = [];
     const gridValToY = valToYFor(region, region.yRange);
+    // Overlay shares one plot, so each channel scales to its unit's axis.
+    const yRangeOf = (ch: ChartExportChannel) => isOverlay
+      ? overlayAxes.find(a => a.units === (ch.units || ''))?.yRange ?? region.yRange
+      : region.yRange;
 
-    // Grid
     ctx.strokeStyle = COLOR.grid;
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -571,10 +558,7 @@ export async function renderChartImage(spec: ChartExportSpec): Promise<ChartExpo
 
     // Traces (clipped to the plot rectangle)
     for (const ch of region.channels) {
-      const yRange = isOverlay
-        ? overlayAxes.find(a => a.units === (ch.units || ''))?.yRange ?? region.yRange
-        : region.yRange;
-      const valToY = valToYFor(region, yRange);
+      const valToY = valToYFor(region, yRangeOf(ch));
       const pad = (x1 - x0) * 0.02;
       const visible = sliceWindow(ch.samples, (x0 - pad) * 1000, (x1 + pad) * 1000, 1);
       const ds = minMaxTrace(visible, timeToX, plotW);
@@ -631,10 +615,7 @@ export async function renderChartImage(spec: ChartExportSpec): Promise<ChartExpo
 
     // Window min/max markers (same style as on screen), drawn last so labels sit on top
     for (const ch of region.channels) {
-      const yRange = isOverlay
-        ? overlayAxes.find(a => a.units === (ch.units || ''))?.yRange ?? region.yRange
-        : region.yRange;
-      drawMinMaxMarkers(ctx, ch, region, valToYFor(region, yRange), timeToX, lm, plotRight, placed, x0Ms, x1Ms);
+      drawMinMaxMarkers(ctx, ch, region, valToYFor(region, yRangeOf(ch)), timeToX, lm, plotRight, placed, x0Ms, x1Ms);
     }
 
     // Y-axis (separate mode: one per strip)

@@ -16,8 +16,9 @@ client the way the logger does in the Race Studio captures
 * session-list STNCs        -> the session CSV in one STCP payload
 
 Knobs on the constructor simulate the failure modes the client has to survive:
-a silent hello, a missing enumeration blob, a TCP drop after N snapshots, a
-stall (TCP open, no data), and line noise before the first frame.
+a silent hello, a missing enumeration blob, a Q or a snapshot withheld for one
+poll cycle, a TCP drop after N snapshots, a stall (TCP open, no data), and line
+noise before the first frame.
 
 Everything the client sends is recorded in ``received`` for assertions.
 """
@@ -27,7 +28,7 @@ from __future__ import annotations
 import asyncio
 import struct
 
-from services.aim_live import (
+from services.aim_protocol import (
     STNC_ENUM_AUX,
     STNC_GET_SESSIONS,
     STNC_LIVE_POLL_A,
@@ -57,9 +58,11 @@ SESSIONS_CSV = (
 )
 
 
-def control_frame(op: str, hint: int = 0) -> bytes:
-    """64 B STCP control payload: opcode at [24], next-length hint at [16:20]."""
+def control_frame(op: str, hint: int = 0, *, sub_cmd: int = 0) -> bytes:
+    """64 B STCP control payload: STNC sub-cmd at [8:12], next-length hint at
+    [16:20], opcode at [24]."""
     payload = bytearray(64)
+    struct.pack_into("<I", payload, 8, sub_cmd)
     struct.pack_into("<I", payload, 16, hint)
     payload[24] = ord(op)
     return encode_frame(b"STCP", bytes(payload))
@@ -105,9 +108,10 @@ class FakeAimDevice:
         self,
         *,
         answer_hello: bool = True,
-        send_layout: bool = True,
         send_enum_blob: bool = True,
         send_q_on_poll: bool = True,
+        skip_q_on_poll: int | None = None,
+        skip_live_on_poll: int | None = None,
         drop_after_snapshots: int | None = None,
         stall_after_snapshots: int | None = None,
         noise_before_hello_ack: bytes = b"",
@@ -115,9 +119,10 @@ class FakeAimDevice:
         sessions_csv: str = SESSIONS_CSV,
     ) -> None:
         self.answer_hello = answer_hello
-        self.send_layout = send_layout
         self.send_enum_blob = send_enum_blob
         self.send_q_on_poll = send_q_on_poll
+        self.skip_q_on_poll = skip_q_on_poll
+        self.skip_live_on_poll = skip_live_on_poll
         self.drop_after_snapshots = drop_after_snapshots
         self.stall_after_snapshots = stall_after_snapshots
         self.noise_before_hello_ack = noise_before_hello_ack
@@ -128,6 +133,8 @@ class FakeAimDevice:
         self.connections = 0
         self.snapshots_sent = 0
         self.polls_received = 0
+        # Event-loop time each poll STNC arrived, for pump-cadence assertions.
+        self.poll_times: list[float] = []
         # (connection number, cmd, payload) for every frame the client sent
         self.received: list[tuple[int, bytes, bytes]] = []
         self._server: asyncio.base_events.Server | None = None
@@ -208,7 +215,7 @@ class FakeAimDevice:
                 out += encode_frame(b"STCP", HELLO_ACK)
             elif len(payload) == 68 and state["last_stnc"] == STNC_SYSTEM:
                 # Date follow-up to a system enumeration pass.
-                if self.send_layout and not state["layout_sent"]:
+                if not state["layout_sent"]:
                     out += encode_frame(b"STCP", layout_blob())
                     state["layout_sent"] = True
                 out += control_frame("Q", ENUM_BLOB_LEN - 4)
@@ -224,12 +231,17 @@ class FakeAimDevice:
                 out += control_frame("Q", 60)
             elif sub in (STNC_LIVE_POLL_A, STNC_LIVE_POLL_B) and state["setup_done"]:
                 self.polls_received += 1
+                self.poll_times.append(asyncio.get_running_loop().time())
                 if self.stall_after_snapshots is not None and conn == 1 and self.snapshots_sent >= self.stall_after_snapshots:
                     return True  # TCP stays open, nothing comes back
                 if self.date_request_on_poll is not None and self.polls_received == self.date_request_on_poll:
                     out += control_frame("A")
-                if self.send_q_on_poll:
+                if self.send_q_on_poll and self.polls_received != self.skip_q_on_poll:
                     out += control_frame("Q", LIVE_FRAME_LEN - 4)
+                if self.polls_received == self.skip_live_on_poll:
+                    writer.write(bytes(out))
+                    await writer.drain()
+                    return True  # this cycle's snapshot never comes
                 out += encode_frame(b"STCP", live_frame(self.snapshots_sent))
                 self.snapshots_sent += 1
                 if self.snapshots_sent % 2 == 0:

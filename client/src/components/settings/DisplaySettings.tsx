@@ -124,6 +124,7 @@ export function DisplaySettings() {
               ))}
             </div>
             {g.rangeMode === 'fixed' && (
+              <>
               <div className="flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
                 <span>Slow</span>
                 <input type="number" min={0} aria-label="Fixed range minimum" className={`${inputCls} w-20`} value={shown(g.fixedMin)}
@@ -133,9 +134,8 @@ export function DisplaySettings() {
                   onChange={e => setGradient({ fixedMax: toKmh(Number(e.target.value) || 0) })} />
                 <span>{speedUnit}</span>
               </div>
-            )}
-            {g.rangeMode === 'fixed' && (
               <p className="text-muted-foreground">Applies when the trail is coloured by GPS speed. Other channels use auto range.</p>
+              </>
             )}
           </div>
         </div>

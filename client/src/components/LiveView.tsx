@@ -5,14 +5,14 @@ import {
   Play, Plus, Save, Trash2, Upload, Wifi, WifiOff, X,
 } from 'lucide-react';
 import { BUILTIN_CHANNELS, BUILTIN_UNITS, vehicleKind, type VehicleKind } from './live/live-channels';
-import { useLiveStream } from './live/useLiveStream';
+import { useLiveStream, type Status } from './live/useLiveStream';
 import { useLiveLayouts } from './live/useLiveLayouts';
 import { useUnitOverrides } from './live/useUnitOverrides';
 import { LiveDashboard } from './live/LiveDashboard';
 import { WidgetConfigDialog } from './live/WidgetConfigDialog';
 import { Presence } from '../lib/motion';
 import { type ChannelSources } from './live/ChannelPicker';
-import { BUILTIN_ID, GRID_COLS, cloneLayout, newId, type LiveLayout, type WidgetConfig } from './live/layout-schema';
+import { GRID_COLS, cloneLayout, layoutForCar, newId, type LiveLayout, type WidgetConfig } from './live/layout-schema';
 import { downloadBlob } from '../lib/saveBlob';
 import { formatAgo } from '../lib/time-format';
 
@@ -40,6 +40,23 @@ function downloadLayout(layout: LiveLayout) {
   downloadBlob(blob, `${layout.name.replace(/[^\w.-]+/g, '_') || 'layout'}.qslayout.json`);
 }
 
+const DOT = 'w-1.5 h-1.5 rounded-full';
+const SPINNER = <Loader2 className="w-3 h-3 animate-spin" />;
+
+/** The one chip in the header, per stream state ('reconnecting' is streaming-with-a-drop). */
+const STATUS_CHIP: Record<Status | 'reconnecting', { tone: string; icon: ReactNode; label: string }> = {
+  reconnecting: { tone: 'text-amber-500 dark:text-amber-400', icon: SPINNER, label: 'Reconnecting to logger…' },
+  streaming: {
+    tone: 'text-emerald-500 dark:text-emerald-400',
+    icon: <span className={`${DOT} bg-emerald-500 dark:bg-emerald-400 qs-breathe`} />,
+    label: 'Streaming',
+  },
+  paused: { tone: 'text-amber-500 dark:text-amber-400', icon: <Pause className="w-3 h-3" />, label: 'Paused' },
+  connecting: { tone: 'text-muted-foreground', icon: SPINNER, label: 'Connecting' },
+  idle: { tone: 'text-muted-foreground', icon: <span className={`${DOT} bg-muted-foreground/60`} />, label: 'Disconnected' },
+  error: { tone: 'text-red-500 dark:text-red-400', icon: <span className={`${DOT} bg-red-500 dark:bg-red-400`} />, label: 'Not connected' },
+};
+
 const BTN = 'flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors disabled:opacity-50';
 const BTN_MUTED = `${BTN} bg-muted/50 text-foreground hover:bg-muted`;
 const BTN_PRIMARY = `${BTN} bg-primary/10 text-primary-text hover:bg-primary/20`;
@@ -50,6 +67,8 @@ export function LiveView({ onBack, aimDevice = null }: Props) {
     connect, disconnect, togglePause,
   } = useLiveStream(aimDevice);
 
+  const chipKey: Status | 'reconnecting' = status === 'streaming' && reconnecting ? 'reconnecting' : status;
+  const chip = STATUS_CHIP[chipKey];
   const isLive = status === 'streaming' || status === 'paused';
   const connectedKind: VehicleKind | null = isLive && device ? vehicleKind(device.vehicle) : null;
 
@@ -163,9 +182,7 @@ export function LiveView({ onBack, aimDevice = null }: Props) {
   };
 
   const carLayoutId = connectedKind
-    ? (layouts.selection.active[connectedKind] && layouts.layouts.some((l) => l.id === layouts.selection.active[connectedKind])
-        ? layouts.selection.active[connectedKind]!
-        : BUILTIN_ID[connectedKind])
+    ? layoutForCar(new Set(layouts.layouts.map((l) => l.id)), layouts.selection, connectedKind)
     : null;
 
   return (
@@ -184,7 +201,6 @@ export function LiveView({ onBack, aimDevice = null }: Props) {
 
         <div className="flex-1" />
 
-        {/* Device pill */}
         {device && (
           <div className="hidden sm:flex items-center gap-1.5 text-xs text-muted-foreground">
             <span className="font-mono">AiM {device.model}</span>
@@ -195,44 +211,13 @@ export function LiveView({ onBack, aimDevice = null }: Props) {
           </div>
         )}
 
-        {/* Status indicator — always shows something, so the dashboard can stay up offline */}
+        {/* Always shows something, so the dashboard can stay up offline. Keyed so
+            each change of state replays the fade. */}
         <div className="flex items-center gap-1.5 text-xs">
-          {status === 'streaming' && reconnecting && (
-            <span className="qs-fade-in flex items-center gap-1.5 text-amber-500 dark:text-amber-400">
-              <Loader2 className="w-3 h-3 animate-spin" />
-              Reconnecting to logger…
-            </span>
-          )}
-          {status === 'streaming' && !reconnecting && (
-            <span className="qs-fade-in flex items-center gap-1.5 text-emerald-500 dark:text-emerald-400">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400 qs-breathe" />
-              Streaming
-            </span>
-          )}
-          {status === 'paused' && (
-            <span className="qs-fade-in flex items-center gap-1.5 text-amber-500 dark:text-amber-400">
-              <Pause className="w-3 h-3" />
-              Paused
-            </span>
-          )}
-          {status === 'connecting' && (
-            <span className="qs-fade-in flex items-center gap-1.5 text-muted-foreground">
-              <Loader2 className="w-3 h-3 animate-spin" />
-              Connecting
-            </span>
-          )}
-          {status === 'idle' && (
-            <span className="qs-fade-in flex items-center gap-1.5 text-muted-foreground">
-              <span className="w-1.5 h-1.5 rounded-full bg-muted-foreground/60" />
-              Disconnected
-            </span>
-          )}
-          {status === 'error' && (
-            <span className="qs-fade-in flex items-center gap-1.5 text-red-500 dark:text-red-400">
-              <span className="w-1.5 h-1.5 rounded-full bg-red-500 dark:bg-red-400" />
-              Not connected
-            </span>
-          )}
+          <span key={chipKey} className={`qs-fade-in flex items-center gap-1.5 ${chip.tone}`}>
+            {chip.icon}
+            {chip.label}
+          </span>
         </div>
       </header>
 

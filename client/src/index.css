@@ -1,18 +1,9 @@
 @import "tailwindcss";
 @config "../../tailwind.config.ts";
-@plugin "tailwindcss-animate";
 @custom-variant dark (&:where(.dark, .dark *));
-
-/* =========================================================
-   QuickScope Design System — Dark Motorsport Telemetry Aesthetic
-   Primary: Electric Blue (#4361ee)
-   Accent: Orange (#f77f00)
-   Background: Deep Charcoal (#0d0e14)
-   ========================================================= */
 
 @layer base {
   :root {
-    /* Surfaces - Dark Charcoal motorsport palette */
     --background: 232 28% 7%;         /* #0d0e14 deep charcoal */
     --foreground: 220 15% 88%;        /* #dde1ec cool light text */
 
@@ -22,44 +13,21 @@
     --popover: 230 25% 10%;
     --popover-foreground: 220 15% 88%;
 
-    /* Primary: Electric Blue */
     --primary: 232 82% 59%;           /* #4361ee */
     --primary-text: 232 82% 68%;      /* primary as small text: 5.0:1 on card (fill stays #4361ee) */
     --primary-foreground: 0 0% 100%;
 
-    /* Secondary: subtle dark surface */
-    --secondary: 230 20% 16%;         /* #1d2030 */
-    --secondary-foreground: 220 15% 75%;
-
-    /* Muted */
     --muted: 230 20% 14%;             /* #191d2b */
     --muted-foreground: 220 10% 58%;  /* muted text: 5.7:1 on card, 5.1:1 on muted (HIG 4.5:1) */
 
-    /* Accent: Racing Orange */
-    --accent: 28 100% 49%;            /* #f77f00 */
-    --accent-foreground: 0 0% 100%;
-
-    /* Destructive */
     --destructive: 0 72% 51%;
     --destructive-foreground: 0 0% 100%;
 
-    /* Border & Input */
     --border: 230 20% 20%;            /* #242838 */
-    --input: 230 20% 18%;
     --ring: 232 82% 59%;              /* electric blue ring */
 
-    /* Radius */
     --radius: 0.5rem;
 
-    /* Chart colors - telemetry palette */
-    --chart-1: 232 82% 59%;   /* electric blue - speed/dynamics */
-    --chart-2: 28 100% 49%;   /* racing orange - throttle/engine */
-    --chart-3: 142 71% 45%;   /* electric green - battery/power */
-    --chart-4: 280 80% 65%;   /* purple - brakes */
-    --chart-5: 195 100% 50%;  /* cyan - temperature */
-    --chart-6: 48 100% 60%;   /* yellow - voltage */
-
-    /* Canvas chart colors */
     --chart-grid: rgba(255,255,255,0.05);
     --chart-text: #8b93a8;
     --chart-cursor: rgba(255,255,255,0.5);
@@ -67,54 +35,12 @@
     --chart-cursor-pill-text: #dde1ec;
     --chart-delta-fill: rgba(34,211,238,0.10);
     --chart-delta-line: rgba(34,211,238,0.7);
-    --chart-delta-panel: rgba(13,14,20,0.92);
-    --chart-delta-accent: #22d3ee;
     --chart-separator: rgba(255,255,255,0.08);
     --chart-hover-line: rgba(255,255,255,0.25);
     --chart-lap-marker: rgba(247,127,0,0.35);
     --chart-lap-text: #f77f00;
   }
 
-  /* QuickScope is dark-first — dark mode is the primary mode */
-  .dark {
-    --background: 232 28% 7%;
-    --foreground: 220 15% 88%;
-    --card: 230 25% 10%;
-    --card-foreground: 220 15% 88%;
-    --popover: 230 25% 10%;
-    --popover-foreground: 220 15% 88%;
-    --primary: 232 82% 59%;
-    --primary-text: 232 82% 68%;
-    --primary-foreground: 0 0% 100%;
-    --secondary: 230 20% 16%;
-    --secondary-foreground: 220 15% 75%;
-    --muted: 230 20% 14%;
-    --muted-foreground: 220 10% 58%;
-    --accent: 28 100% 49%;
-    --accent-foreground: 0 0% 100%;
-    --destructive: 0 72% 51%;
-    --destructive-foreground: 0 0% 100%;
-    --border: 230 20% 20%;
-    --input: 230 20% 18%;
-    --ring: 232 82% 59%;
-
-    /* Canvas chart colors */
-    --chart-grid: rgba(255,255,255,0.05);
-    --chart-text: #8b93a8;
-    --chart-cursor: rgba(255,255,255,0.5);
-    --chart-cursor-pill: rgba(13,14,20,0.9);
-    --chart-cursor-pill-text: #dde1ec;
-    --chart-delta-fill: rgba(34,211,238,0.10);
-    --chart-delta-line: rgba(34,211,238,0.7);
-    --chart-delta-panel: rgba(13,14,20,0.92);
-    --chart-delta-accent: #22d3ee;
-    --chart-separator: rgba(255,255,255,0.08);
-    --chart-hover-line: rgba(255,255,255,0.25);
-    --chart-lap-marker: rgba(247,127,0,0.35);
-    --chart-lap-text: #f77f00;
-  }
-
-  /* Light mode override (less common) */
   .light {
     --background: 220 14% 96%;       /* #f0f1f5 light gray */
     --foreground: 230 25% 10%;       /* #131520 dark text */
@@ -129,31 +55,15 @@
     --primary-text: 232 82% 50%;     /* 7.9:1 on white */
     --primary-foreground: 0 0% 100%;
 
-    --secondary: 220 14% 92%;
-    --secondary-foreground: 230 20% 25%;
-
     --muted: 220 14% 94%;
     --muted-foreground: 220 10% 42%;
-
-    --accent: 28 100% 45%;
-    --accent-foreground: 0 0% 100%;
 
     --destructive: 0 72% 51%;
     --destructive-foreground: 0 0% 100%;
 
     --border: 220 14% 85%;           /* #d4d7e0 */
-    --input: 220 14% 90%;
     --ring: 232 82% 50%;
 
-    /* Chart colors - adjusted for light background contrast */
-    --chart-1: 232 82% 45%;   /* deeper blue */
-    --chart-2: 28 100% 42%;   /* deeper orange */
-    --chart-3: 142 71% 35%;   /* deeper green */
-    --chart-4: 280 70% 50%;   /* deeper purple */
-    --chart-5: 195 100% 38%;  /* deeper cyan */
-    --chart-6: 48 100% 42%;   /* deeper yellow */
-
-    /* Canvas chart colors */
     --chart-grid: rgba(0,0,0,0.10);
     --chart-text: hsl(220,10%,35%);
     --chart-cursor: rgba(0,0,0,0.45);
@@ -161,8 +71,6 @@
     --chart-cursor-pill-text: #131520;
     --chart-delta-fill: rgba(14,165,201,0.12);
     --chart-delta-line: rgba(14,165,201,0.8);
-    --chart-delta-panel: rgba(255,255,255,0.95);
-    --chart-delta-accent: #0e7490;
     --chart-separator: rgba(0,0,0,0.08);
     --chart-hover-line: rgba(0,0,0,0.3);
     --chart-lap-marker: rgba(180,90,0,0.35);
@@ -201,10 +109,8 @@
     height: 100%;
   }
 
-  /* Tabular numbers for data values */
   .tabular { font-variant-numeric: tabular-nums lining-nums; }
 
-  /* Custom scrollbar */
   ::-webkit-scrollbar {
     width: 6px;
     height: 6px;
@@ -220,7 +126,6 @@
     background: hsl(var(--muted-foreground));
   }
 
-  /* Focus ring */
   :focus-visible {
     outline: 2px solid hsl(var(--ring));
     outline-offset: 2px;
@@ -264,11 +169,8 @@
   .react-grid-item.react-draggable-dragging > section { transform: none; }
 }
 
-/* =========================================================
-   Motion layer — see docs/superpowers/specs/2026-11-01-ui-motion-polish-design.md
-   Critically damped feel, no overshoot; exits ~70% of enters.
-   Never applied to live data values or chart interaction.
-   ========================================================= */
+/* Critically damped feel, no overshoot; exits ~70% of enters.
+   Never applied to live data values or chart interaction. */
 :root {
   --ease-out: cubic-bezier(.32, .72, 0, 1);
   --ease-in-out: cubic-bezier(.65, 0, .35, 1);
@@ -286,8 +188,7 @@ button {
   transition-timing-function: var(--ease-out);
   transition-duration: var(--dur-fast);
 }
-button:not(:disabled):active,
-.press:active {
+button:not(:disabled):active {
   scale: .97;
   transition-duration: var(--dur-press);
 }
@@ -364,7 +265,7 @@ button:is(.w-full, .flex-1):active { scale: none; }
 @keyframes qs-alert-pulse { 0%, 60% { opacity: 1; } 80% { opacity: .35; } 100% { opacity: 1; } }
 
 @media (prefers-reduced-motion: reduce) {
-  button:not(:disabled):active, .press:active { scale: none; }
+  button:not(:disabled):active { scale: none; }
   .qs-indicator { transition: none; }
   .qs-slide-in-left, .qs-slide-in-right, .qs-slide-down,
   .qs-breathe, .qs-alert-pulse { animation: none; }

@@ -4,8 +4,8 @@ The EVO5 closes the port-2000 TCP connection ~30 s after the later of
 (TCP connect, last ``aim-ka`` UDP datagram). Race Studio never hits that
 watchdog because it sends ``aim-ka`` from UDP 36002 -> 36002 roughly every
 1.09 s for as long as it is connected (RS3-9-22-26-long, RS3_live_1min,
-RS3-5-47). Without it, QuickScope was dropped every 30.8 s and paid a full
-reconnect + handshake each time (long-working.pcapng, max_buffer_timeout.pcapng).
+RS3-5-47). Without it the device drops the TCP every 30.8 s and costs a full
+reconnect + handshake (long-working.pcapng, max_buffer_timeout.pcapng).
 """
 
 from __future__ import annotations
@@ -15,8 +15,7 @@ import logging
 import time
 from typing import Optional
 
-from services.aim_device_cache import record_from_parsed
-from services.aim_discovery import DISCOVERY_MAGIC, DISCOVERY_PORT, parse_discovery_text
+from services.aim_discovery import DISCOVERY_MAGIC, DISCOVERY_PORT, remember_device
 
 logger = logging.getLogger(__name__)
 
@@ -133,4 +132,4 @@ class AimKeepalive:
             return
         self.reply_count += 1
         self._last_reply_monotonic = time.monotonic()
-        record_from_parsed(parse_discovery_text(ip, data))
+        remember_device(ip, data)

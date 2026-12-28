@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 
 import pytest
 
@@ -40,6 +41,33 @@ def test_ids_are_unique_and_order_is_insertion_order():
     assert [s["id"] for s in session_store.list_sessions()] == ids
 
 
+def test_get_or_add_session_adds_once():
+    first, created_first = session_store.get_or_add_session("Run.xrk", source="manual_upload", track_name="A")
+    second, created_second = session_store.get_or_add_session("run.xrk", source="manual_upload", track_name="B")
+
+    assert (created_first, created_second) == (True, False)
+    assert second["id"] == first["id"]
+    assert [s["track_name"] for s in session_store.list_sessions()] == ["A"]
+
+
+def test_get_or_add_session_is_one_step_under_concurrency():
+    barrier = threading.Barrier(8)
+    ids: list[str] = []
+
+    def add():
+        barrier.wait()
+        ids.append(session_store.get_or_add_session("same.xrk", source="manual_upload")[0]["id"])
+
+    threads = [threading.Thread(target=add) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert len(set(ids)) == 1
+    assert len(session_store.list_sessions()) == 1
+
+
 def test_index_survives_reload_from_disk():
     entry = session_store.add_session("run.xrk", source="aim_device", recorded_at="2026-10-05T14:30:00")
     on_disk = json.loads(session_store.SESSIONS_FILE.read_text())
@@ -68,6 +96,11 @@ def test_failed_write_keeps_previous_index_intact(monkeypatch):
     assert [s["filename"] for s in session_store.list_sessions()] == ["keep.xrk"]
 
 
+def test_corrupt_sessions_index_does_not_crash_startup():
+    session_store.SESSIONS_FILE.write_text("{ truncated")
+    assert session_store.list_sessions() == []
+
+
 @pytest.mark.parametrize("name", ["../escape.xrk", "a/../../escape.xrk", "/abs/escape.xrk"])
 def test_session_file_path_never_escapes_sessions_dir(name):
     path = session_store.session_file_path(name)
@@ -91,6 +124,18 @@ def test_resolve_session_path_prefers_stored_path_then_canonical(tmp_path):
     canonical.write_bytes(b"x")
     assert session_store.resolve_session_path({"filename": "x.xrk", "local_path": "/missing/x.xrk"}) == canonical
     assert session_store.resolve_session_path({}) is None
+
+
+def test_repair_session_path_rewrites_a_stale_index_entry():
+    """A Windows ``local_path`` in an index opened under Docker/Linux must not stick."""
+    xrk = session_store.session_file_path("lap2.xrk")
+    xrk.write_bytes(b"x")
+    entry = session_store.add_session(
+        "lap2.xrk", source="manual_upload", local_path=r"C:\stale\path\lap2.xrk"
+    )
+
+    assert session_store.repair_session_path(entry["id"], entry) == xrk
+    assert session_store.get_session(entry["id"])["local_path"] == str(xrk)
 
 
 def _legacy(index, **overrides):
@@ -223,7 +268,7 @@ def test_update_drops_legacy_keys_already_in_the_file():
 
 @pytest.mark.parametrize("contents", ["", "{not json", "[1, 2]"])
 def test_update_recovers_from_a_corrupt_settings_file(contents):
-    """PUT /api/settings used to 500 on a damaged file; it must recover the
+    """PUT /api/settings must not 500 on a damaged file; it recovers the
     same way load() does: keep the bad file aside and start from defaults."""
     settings_store.SETTINGS_FILE.write_text(contents)
     out = settings_store.update({"aim_device_ip": "3.3.3.3"})

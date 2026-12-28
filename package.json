@@ -10,7 +10,7 @@
     "dev": "vite --config vite.config.ts",
     "build": "vite build --config vite.config.ts",
     "check": "tsc",
-    "test": "python -m pytest -m \"not dll and not libxrk\"",
+    "test": "python -m pytest -n auto --dist loadfile -m \"not dll and not libxrk\"",
     "test:dll": "python -m pytest -m dll",
     "test:libxrk": "python -m pytest -m libxrk",
     "electron:dev": "electron .",
@@ -37,7 +37,7 @@
     "autoprefixer": "^10.4.20",
     "electron": "^44.9.2",
     "electron-builder": "^26.15.3",
-    "jsdom": "^26.1.0",
+    "jsdom": "~27.0.1",
     "leaflet": "^1.9.4",
     "lucide-react": "^0.453.0",
     "plotly.js-dist-min": "^2.35.2",
@@ -46,9 +46,8 @@
     "react-dom": "^18.3.1",
     "react-grid-layout": "1.4.4",
     "tailwindcss": "^4.1.12",
-    "tailwindcss-animate": "^1.0.7",
     "typescript": "5.6.3",
-    "vite": "^7.3.0",
+    "vite": "^7.3.8",
     "vitest": "^5.0.5"
   },
   "overrides": {

@@ -8,12 +8,15 @@ captures and no UDP, so it runs on any CI runner.
 from __future__ import annotations
 
 import asyncio
+import struct
 
 import pytest
 
-from fake_aim_device import FakeAimDevice, expected_channels
+from conftest import FakeKeepalive
+from fake_aim_device import FakeAimDevice, control_frame, expected_channels
 from services import aim_device_cache, aim_live
-from services.aim_live import (
+from services.aim_live import AimLiveClient, Identity
+from services.aim_protocol import (
     STNC_ENUM_AUX,
     STNC_GET_SESSIONS,
     STNC_LIVE_POLL_A,
@@ -21,44 +24,13 @@ from services.aim_live import (
     STNC_PREP_SESSIONS,
     STNC_SETUP_SELECTORS,
     STNC_SYSTEM,
-    AimLiveClient,
-    Identity,
+    encode_frame,
 )
 
 
-class FakeKeepalive:
-    """Stands in for the UDP aim-ka keep-alive."""
-
-    instances: list["FakeKeepalive"] = []
-    fail_start = False
-
-    def __init__(self, host: str) -> None:
-        self.host = host
-        self.running = False
-        self.stopped = False
-        self.bound_port = 50000
-        self.sent_count = 3
-        self.reply_count = 2
-        self.last_reply_age_s = 0.5
-        FakeKeepalive.instances.append(self)
-
-    async def start(self) -> None:
-        if FakeKeepalive.fail_start:
-            raise OSError("address in use")
-        self.running = True
-
-    async def stop(self) -> None:
-        self.running = False
-        self.stopped = True
-
-
 @pytest.fixture(autouse=True)
-def _fast_and_offline(monkeypatch):
+def _fast_and_offline(monkeypatch, fake_keepalive):
     """No UDP, a cached device identity, and protocol timers shrunk for tests."""
-    FakeKeepalive.instances = []
-    FakeKeepalive.fail_start = False
-    monkeypatch.setattr(aim_live, "AimKeepalive", FakeKeepalive)
-    monkeypatch.setattr(aim_device_cache, "_cached", None)
     monkeypatch.setattr(aim_live, "SETUP_DRAIN_IDLE_S", 0.03)
     monkeypatch.setattr(aim_live, "POST_SETUP_DRAIN_IDLE_S", 0.03)
     monkeypatch.setattr(aim_live, "PUMP_PERIOD_S", 0.03)
@@ -107,7 +79,7 @@ def test_connect_runs_race_studio_handshake_order():
 
     device, client = run(scenario())
 
-    assert client._handshake_done is True
+    assert client.handshake_done is True
     assert client.identity == Identity(ip="127.0.0.1")
     # hello first, then 3x system enum + aux enum, then the one-shot setup selectors
     assert device.received[0][1:] == (b"STCP", bytes.fromhex("0000000006080000"))
@@ -128,11 +100,10 @@ def test_connect_loads_channel_layout_from_enumeration():
     client = run(scenario())
 
     assert [f.name for f in client._channel_fields] == ["RPM", "LFspeed", "Pack_Voltage"]
-    assert client._pending_live_size is None  # enum/setup Q hints must not leak into polling
 
 
 def test_connect_uses_cached_identity_when_discovering():
-    aim_device_cache.record_identity("127.0.0.1", model="EVO5", serial="740", vehicle="CT16")
+    aim_device_cache.record_from_parsed({"ip": "127.0.0.1", "model": "EVO5", "serial": "740", "vehicle": "CT16"})
 
     async def scenario():
         async with FakeAimDevice() as device:
@@ -145,6 +116,21 @@ def test_connect_uses_cached_identity_when_discovering():
 
     assert client.host == "127.0.0.1"
     assert (client.identity.model, client.identity.serial, client.identity.vehicle) == ("EVO5", "740", "CT16")
+
+
+def test_a_completed_live_session_pins_the_logger():
+    aim_device_cache.record_from_parsed({"ip": "127.0.0.1", "model": "EVO5", "serial": "740"})
+
+    async def scenario():
+        async with FakeAimDevice() as device:
+            client = AimLiveClient(host="10.9.9.9", port=device.port)
+            await client.connect(discover_first=True, timeout=2.0)
+            await client.close()
+
+    run(scenario())
+
+    # Later discovery accepts a broadcast reply only from this logger.
+    assert aim_device_cache.pinned_serial() == "740"
 
 
 def test_connect_discovers_device_when_nothing_cached(monkeypatch):
@@ -198,13 +184,14 @@ def test_connect_continues_without_keepalive_when_udp_unavailable():
     async def scenario():
         async with FakeAimDevice() as device:
             client = await connected_client(device)
+            snaps = await take(client, 1)
             await client.close()
-            return client
+            return client, snaps
 
-    client = run(scenario())
+    client, snaps = run(scenario())
 
-    assert client._handshake_done
-    assert client._keepalive is None
+    assert client.handshake_done
+    assert len(snaps) == 1
 
 
 def test_connect_reports_refused_tcp():
@@ -265,7 +252,7 @@ def test_connect_resyncs_past_line_noise():
 
     client = run(scenario())
 
-    assert client._handshake_done
+    assert client.handshake_done
     assert client._decode_resync_bytes > 0
 
 
@@ -294,7 +281,7 @@ def test_stream_yields_decoded_snapshots_in_order():
     assert [s.timestamp_ms for s in snaps] == [1000, 1125, 1250, 1375, 1500]
     for i, snap in enumerate(snaps):
         assert snap.channels == pytest.approx(expected_channels(i))
-    assert client._snapshots_yielded == 5
+    assert client.snapshots_yielded == 5
 
 
 def test_stream_alternates_poll_commands_and_acks_each_q():
@@ -336,6 +323,50 @@ def test_stream_pays_micro_ack_itself_when_device_sends_no_q():
     assert micro_acks >= polls - 1  # the last poll's fallback may still be pending at close
 
 
+def test_stream_pays_exactly_one_micro_ack_when_one_q_is_withheld():
+    async def scenario():
+        async with FakeAimDevice(skip_q_on_poll=2) as device:
+            client = await connected_client(device)
+            setup_frames = len(device.received)
+            snaps = await take(client, 4)
+            await client.close()
+            return device, setup_frames, snaps
+
+    device, setup_frames, snaps = run(scenario())
+
+    assert len(snaps) == 4
+    # One micro-ack per poll STNC and never two, whether the reader pays it on
+    # the device's Q or the pump pays the fallback itself.
+    kinds = [
+        "stnc" if cmd == b"STNC" else f"stcp{len(payload)}"
+        for _conn, cmd, payload in device.received[setup_frames:]
+    ]
+    pairs = len(kinds) // 2
+    assert pairs >= 3
+    assert kinds[: 2 * pairs] == ["stnc", "stcp4"] * pairs
+
+
+def test_stream_keeps_polling_while_a_snapshot_is_missing():
+    """The pump must not block on a missing snapshot (RS3 doesn't either)."""
+
+    async def scenario():
+        async with FakeAimDevice(skip_live_on_poll=2) as device:
+            client = await connected_client(device)
+            snaps = await take(client, 4)
+            await client.close()
+            return device, snaps
+
+    device, snaps = run(scenario())
+
+    assert len(snaps) == 4
+    # A pump that waited for each snapshot would stall a whole SNAPSHOT_WAIT_S
+    # on the skipped cycle; the real gaps are one PUMP_PERIOD_S apart, so this
+    # bound catches that without failing on loaded-CI scheduling noise.
+    gaps = [b - a for a, b in zip(device.poll_times, device.poll_times[1:])]
+    assert len(gaps) >= 4
+    assert all(gap < aim_live.SNAPSHOT_WAIT_S / 4 for gap in gaps), gaps
+
+
 def test_stream_answers_mid_stream_date_request_without_extra_ack():
     async def scenario():
         async with FakeAimDevice(date_request_on_poll=2) as device:
@@ -375,7 +406,7 @@ def test_stop_streaming_ends_the_generator_but_keeps_tcp_open():
 
 
 def test_device_drop_reconnects_and_keeps_streaming():
-    aim_device_cache.record_identity("127.0.0.1", model="EVO5")
+    aim_device_cache.record_from_parsed({"ip": "127.0.0.1", "model": "EVO5"})
 
     async def scenario():
         async with FakeAimDevice(drop_after_snapshots=3) as device:
@@ -390,24 +421,21 @@ def test_device_drop_reconnects_and_keeps_streaming():
 
     assert device.connections == 2
     assert len(snaps) == 6
-    rpms = [s.channels["RPM"] for s in snaps]
-    assert rpms[:2] == [1000.0, 1001.0]
-    # Known bug, not asserted until fixed: a snapshot already decoded when the
-    # reader hits the drop is discarded with the queue, so the third one (1002)
-    # can go missing. Only require that data keeps moving forward.
-    assert rpms == sorted(set(rpms))
+    # the snapshot that arrived with the drop is delivered, not lost
+    assert [s.channels["RPM"] for s in snaps] == [1000.0 + i for i in range(6)]
     assert statuses[0]["state"] == "reconnecting"
-    assert statuses[0]["snapshots"] in (2, 3)  # 2 when the bug above drops the last one
+    assert statuses[0]["snapshots"] == 3
     assert statuses[-1]["state"] == "live"
     assert statuses[-1]["gap_ms"] >= 0
     # the reconnect redid the full handshake on the new socket
     assert device.stnc_sub_cmds(connection=2)[:4] == [STNC_SYSTEM, STNC_ENUM_AUX, STNC_SYSTEM, STNC_SYSTEM]
-    assert client._handshake_done
+    assert client.handshake_done
 
 
 def test_stalled_device_is_redialed(monkeypatch):
     monkeypatch.setattr(aim_live, "STALL_RECONNECT_S", 0.3)
-    aim_device_cache.record_identity("127.0.0.1", model="EVO5")
+    monkeypatch.setattr(aim_live, "SNAPSHOT_WAIT_S", 0.2)
+    aim_device_cache.record_from_parsed({"ip": "127.0.0.1", "model": "EVO5"})
 
     async def scenario():
         async with FakeAimDevice(stall_after_snapshots=2) as device:
@@ -420,11 +448,11 @@ def test_stalled_device_is_redialed(monkeypatch):
 
     assert device.connections == 2
     assert len(snaps) == 3
-    assert client._poll_a_timeouts == 0  # reset by the first snapshot after the redial
+    assert client.poll_timeouts == 0  # reset by the first snapshot after the redial
 
 
 def test_reconnect_gives_up_after_budget():
-    aim_device_cache.record_identity("127.0.0.1", model="EVO5")
+    aim_device_cache.record_from_parsed({"ip": "127.0.0.1", "model": "EVO5"})
 
     async def scenario():
         async with FakeAimDevice() as device:
@@ -492,3 +520,58 @@ def test_fetch_session_list_requires_handshake():
             await AimLiveClient(host="127.0.0.1").fetch_session_list()
 
     run(scenario())
+
+
+class _NullWriter:
+    def write(self, _data: bytes) -> None:
+        pass
+
+    async def drain(self) -> None:
+        pass
+
+    def is_closing(self) -> bool:
+        return False
+
+
+def test_session_list_block_offsets_are_not_read_as_text():
+    """Each block starts with its u32 offset. 0x4241 is the bytes "AB": left in,
+    they would land in the middle of whichever row crossed the block boundary."""
+    first = b"name,size,date,hour,nlap,veicolo,device\r\na_0001.xrk,1000,19/10/2026,10:0"
+    second = b"0:00,3,CT16,EVO5\r\na_0002.xrk,2000,19/10/2026,11:00:00,0,CT16,EVO5\r\n"
+    server = (
+        control_frame("Q", len(first) + len(second), sub_cmd=STNC_GET_SESSIONS)
+        + encode_frame(b"STCP", struct.pack("<I", 0) + first)
+        + encode_frame(b"STCP", struct.pack("<I", 0x4241) + second)
+    )
+
+    async def scenario():
+        live = AimLiveClient(host="10.0.0.1")
+        reader = asyncio.StreamReader()
+        reader.feed_data(server)
+        live._reader, live._writer = reader, _NullWriter()
+        live._handshake_done = True
+        return await live.fetch_session_list(timeout=5)
+
+    rows = asyncio.run(scenario())
+
+    assert [(r["filename"], r["hour"], r["lap_count"]) for r in rows] == [
+        ("a_0001.xrk", "10:00:00", 3),
+        ("a_0002.xrk", "11:00:00", 0),
+    ]
+
+
+def test_client_is_not_connected_once_the_device_closes_its_end():
+    """``writer.is_closing()`` stays False after a peer close; the reader knows."""
+
+    class _Writer:
+        def is_closing(self):
+            return False
+
+    async def scenario():
+        c = AimLiveClient(host="10.0.0.1")
+        c._reader, c._writer = asyncio.StreamReader(), _Writer()
+        open_link = c.connected
+        c._reader.feed_eof()
+        return open_link, c.connected
+
+    assert asyncio.run(scenario()) == (True, False)

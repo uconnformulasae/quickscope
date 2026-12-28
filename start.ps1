@@ -21,13 +21,11 @@ Set-Location -Path $PSScriptRoot
 
 $venvPy = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
 
-# Create venv if missing
 if (-not (Test-Path $venvPy)) {
     Write-Host "Creating Python virtual environment (.venv)..."
     python -m venv .venv
 }
 
-# Install Python deps if missing or requirements.txt changed since the last install
 $pyStamp = Join-Path $PSScriptRoot ".venv\.requirements-installed"
 $hasLibxrk = $false
 try {
@@ -82,7 +80,6 @@ function Stop-ListenerOnPort([int]$Port) {
 Stop-ListenerOnPort 8000
 Stop-ListenerOnPort 5173
 
-# Parser selection (backend reads QUICKSCOPE_PARSER)
 $parserMode = "auto"
 if ($Libxrk) {
     $env:QUICKSCOPE_PARSER = "libxrk"
@@ -94,7 +91,6 @@ if ($Libxrk) {
     Remove-Item Env:QUICKSCOPE_PARSER -ErrorAction SilentlyContinue
 }
 
-# Start backend
 Write-Host "Starting QuickScope backend on :8000 (parser: $parserMode)..."
 $backend = Start-Process -FilePath $venvPy `
     -ArgumentList "-m", "uvicorn", "main:app", "--host", "127.0.0.1", "--port", "8000" `
@@ -108,7 +104,6 @@ $frontend = Start-Process -FilePath "cmd.exe" `
     -WorkingDirectory $PSScriptRoot `
     -NoNewWindow -PassThru
 
-# Cleanup on exit
 $cleanup = {
     Write-Host "`nShutting down..."
     if ($backend -and -not $backend.HasExited)  {

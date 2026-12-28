@@ -5,6 +5,7 @@ import {
   BUILTIN_ID,
   EMPTY_SELECTION,
   cloneLayout,
+  layoutForCar,
   layoutForConnect,
   layoutForOffline,
   otherChannelEntries,
@@ -123,6 +124,11 @@ describe('layout selection rules', () => {
 
   it('connect with a pin keeps the pinned layout, even for the other car', () => {
     expect(layoutForConnect(ids, sel({ pinned: 'mine-ic', active: { ev: 'mine-ev' } }), 'ev')).toBe('mine-ic');
+  });
+
+  it("a car's own layout ignores the pin", () => {
+    expect(layoutForCar(ids, sel({ pinned: 'mine-ic', active: { ev: 'mine-ev' } }), 'ev')).toBe('mine-ev');
+    expect(layoutForCar(ids, sel({ pinned: 'mine-ic', active: { ev: 'deleted' } }), 'ev')).toBe(BUILTIN_ID.ev);
   });
 
   it('picking a layout records it for its car and moves an existing pin', () => {

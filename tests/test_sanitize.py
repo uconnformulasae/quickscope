@@ -57,6 +57,7 @@ def test_clean_text_rejects_too_long_unless_truncating():
     [
         ("run1.xrk", "run1.xrk"),
         ("  run1.xrk  ", "run1.xrk"),
+        ("My Run (final).xrk", "My_Run__final_.xrk"),
         ("../../etc/passwd", "passwd"),
         ("..\\..\\windows\\system32\\run.xrk", "run.xrk"),  # same on every OS
         ("run\x00.xrk", "run.xrk"),

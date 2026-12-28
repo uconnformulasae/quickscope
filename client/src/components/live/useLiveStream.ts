@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  liveWebSocketProtocols,
   liveWebSocketUrl,
   type LiveDeviceInfo,
   type LiveSnapshotMessage,
@@ -71,7 +72,7 @@ export function useLiveStream(aimDevice: AimStatus['device'] = null) {
       setError(null);
       setTotalReceived(0);
     }
-    const ws = new WebSocket(liveWebSocketUrl());
+    const ws = new WebSocket(liveWebSocketUrl(), liveWebSocketProtocols());
     wsRef.current = ws;
     let streamed = false;
 

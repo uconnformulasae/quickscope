@@ -9,7 +9,7 @@ Built for UConn Formula SAE Electric.
 - Custom canvas-based chart engine with multi-channel strip view
 - Zoom, pan, and cursor inspection with value readouts
 - Delta mode for comparing two points in time
-- Derived channels via math formulas or JavaScript expressions
+- Derived channels via math formulas or restricted Python scripts
 - Lap analysis, histograms, XY scatter plots, GPS track map
 - CSV export with cross-channel interpolation
 - Session management with local persistence
@@ -57,10 +57,15 @@ This installs dependencies (if needed) and starts both servers. Open `http://loc
 Consistent libxrk environment on Mac, Windows, and Linux:
 
 ```bash
+# The browser reaches the container over Docker's bridge rather than loopback,
+# so the API needs a token here even though the port is published locally.
+echo "QUICKSCOPE_API_TOKEN=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" > .env
 docker compose up --build
 ```
 
-Open `http://localhost:5173` (frontend) and `http://localhost:8000` (backend API).
+Open `http://localhost:5173/#token=<the token from .env>` (frontend) and
+`http://localhost:8000` (backend API). Without the token every API call answers
+401; see [Opening QuickScope to other devices](#opening-quickscope-to-other-devices).
 
 Docker mounts `backend/data` into the container, so sessions and settings are shared with native `./start.sh` / `./start.ps1`.
 
@@ -71,8 +76,6 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 ```
 
 Docker always uses the **libxrk** parser (`QUICKSCOPE_PARSER=libxrk`). The AiM DLL cannot run inside Linux containers. For DLL testing on Windows, use the native start scripts below.
-
-CI uses the same backend image for libxrk regression. Parser fixture downloads require a one-time `fixtures-v1` release — see [docs/CI.md](docs/CI.md).
 
 **Parser flags** (native start scripts, optional):
 
@@ -135,8 +138,38 @@ Optional env overrides:
 |----------|---------|
 | `QUICKSCOPE_DATA_DIR` | Override `backend/data` location |
 | `QUICKSCOPE_PARSER` | `libxrk` or `aim_dll` (same as start-script flags) |
-| `QUICKSCOPE_ALLOWED_HOSTS` | Comma-separated hostnames/IPs, besides this machine, that the backend and dev server answer to. Unset by default: QuickScope is local-only. To open it from another device, set this to the host machine's LAN address and bind to it (`--host 0.0.0.0`, `HOST=0.0.0.0 npm run dev`, or `QUICKSCOPE_BIND=0.0.0.0` for Docker). |
+| `QUICKSCOPE_ALLOWED_HOSTS` | Comma-separated hostnames/IPs, besides this machine, that the backend and dev server answer to. Unset by default: QuickScope is local-only. See [Opening QuickScope to other devices](#opening-quickscope-to-other-devices). |
+| `QUICKSCOPE_API_TOKEN` | Secret the API requires in the `X-QuickScope-Token` header. The desktop app makes a fresh one per launch; set it yourself only when serving other devices. Use URL-safe characters (`secrets.token_urlsafe`): the live WebSocket sends it as a subprotocol, which cannot contain `=` or `/`. |
 | `AIM_XRK_DLL` | Path to `MatLabXRK-2017-64-ReleaseU.dll` |
+
+### Opening QuickScope to other devices
+
+By default QuickScope answers only this machine and needs no setup. Anyone who
+can reach the API can delete sessions and run derived-channel scripts, so a
+backend the network can reach is refused unless you give it a token:
+
+```bash
+export QUICKSCOPE_API_TOKEN=$(python -c 'import secrets; print(secrets.token_urlsafe(32))')
+export QUICKSCOPE_ALLOWED_HOSTS=192.168.1.50      # this machine's LAN address
+QUICKSCOPE_HOST=0.0.0.0 python backend/entry.py   # refuses to start without the token
+HOST=0.0.0.0 npm run dev
+```
+
+Open the UI on the other device with the token in the URL fragment:
+
+```
+http://192.168.1.50:5173/#token=<the token>
+```
+
+The fragment never leaves the browser, so the token stays out of server logs.
+The UI moves it into that tab's `sessionStorage` and drops it from the address
+bar, so reloads keep working and the URL is safe to show on a screen.
+
+For Docker, put `QUICKSCOPE_API_TOKEN` (and `QUICKSCOPE_ALLOWED_HOSTS`, plus
+`QUICKSCOPE_BIND=0.0.0.0` to reach it from another device) in a `.env` file
+next to `docker-compose.yml`. The container is reached over its bridge address
+rather than loopback, so the browser needs the token even when the port is
+published on `127.0.0.1` only.
 
 ## AiM Device Connection
 
@@ -149,18 +182,18 @@ When connected to the AiM device's WiFi hotspot:
 
 The connection uses the AiM binary TCP protocol (port 2000) with UDP discovery (port 36002). File downloads send **progress-encoded STCP micro-ACKs** (cumulative bytes received at each ~982 KB batch boundary), matching RaceStudio behavior captured in Wireshark. Live streaming still uses zero-byte micro-ACKs; see `docs/protocol/aim-live-protocol-deep-dive.md` vs download captures such as `116CaptureWireshark.pcapng`.
 
-**Live view debugging:** logs under [`backend/data/logs/aim_live/`](backend/data/logs/aim_live/). Session pull and live view use different TCP handshakes after the same hello; attach `sessions/*_live.jsonl` if live Connect fails while pull works.
+**Live view debugging:** logs under `backend/data/logs/aim_live/`. Session pull and live view use different TCP handshakes after the same hello; attach `sessions/*_live.jsonl` if live Connect fails while pull works.
 
 **macOS: UDP discovery times out with zero replies from every candidate IP** — you'll see `aim_discovery` log lines like `no reply from ['10.0.0.1', ...]` repeating forever with no other errors. Two independent causes produce this identical symptom, so check both:
 
 1. **macOS Local Network privacy permission** — macOS silently drops local-subnet traffic from apps that haven't been granted access (no exception is raised; it just looks like a timeout). Fix: **System Settings → Privacy & Security → Local Network**, and enable the toggle for whichever process opens the sockets — typically **Terminal**/**iTerm** (dev mode, parent of the Python backend), **Python**, and **Google Chrome** (the frontend tab); for the packaged Electron build, look for **QuickScope** instead. Toggles may only appear after a connection attempt has been made once while on the AiM WiFi. If the toggle already shows enabled but still doesn't work, the TCC grant may be stale (e.g. after a venv/interpreter path change) — run `tccutil reset LocalNetwork` and re-grant from scratch.
-2. **Wrong device IP guess** — discovery unicasts a probe to a short hardcoded list of common AiM hotspot IPs (`10.0.0.1`, `192.168.137.1`, `192.168.1.1`, `192.168.4.1`) before falling back to a real LAN broadcast. If your Mac's DHCP-assigned address/gateway on the AiM WiFi doesn't match one of the guesses, the unicast attempts always time out and only the broadcast fallback finds the device. Confirm with `ipconfig getifaddr en0` and `netstat -rn | grep default` while connected to the AiM hotspot — if the gateway isn't in the candidate list above, permission fixes alone won't help; the broadcast fallback (`services/aim_discovery.broadcast_probe`) is what saves you.
+2. **Wrong device IP guess** — discovery unicasts a probe to a short hardcoded list of common AiM hotspot IPs (`10.0.0.1`, `192.168.137.1`, `192.168.1.1`, `192.168.4.1`) and sends a real LAN broadcast alongside them. If your Mac's DHCP-assigned address/gateway on the AiM WiFi doesn't match one of the guesses, the unicast attempts always time out and only the broadcast fallback finds the device. Confirm with `ipconfig getifaddr en0` and `netstat -rn | grep default` while connected to the AiM hotspot — if the gateway isn't in the candidate list above, permission fixes alone won't help; the broadcast (`services/aim_discovery.probe_device_ips`) is what saves you.
 
 **Download troubleshooting**
 
 - Each pull writes a JSONL trace to `backend/data/logs/aim_download/` (timestamp + filename). Use these logs to compare `extracted_bytes`, `batch_complete_ack`, and `ack_payload_bytes` against a known-good RaceStudio capture.
 - List traces via API: `GET /api/aim/download/trace` (and `/api/aim/download/trace/{name}` for a single log).
-- Run `pytest tests/test_aim_download.py` after protocol changes; includes a regression test against `116CaptureWireshark.pcapng` stream 38.
+- Run `pytest tests/test_aim_download.py` after protocol changes; includes a regression test against the `116CaptureWireshark.pcapng` download stream.
 - Blocks carry **absolute** file offsets and are placed by offset; the device is ACKed only at batch boundaries. A pause of a second or two is the device's own TCP retransmit after WiFi loss — ACKing during it makes the device replay from that offset (this corrupted `QS_Pull_242`: truncated data with garbage appended, so channels like RPM were missing). The download now fails with `Incomplete download` rather than saving a partial file; look for `resume_ack_sent` / `replay_conflicts` in the trace.
 - Device session list dates are preferred over embedded XRK metadata when indexing pulled sessions.
 
@@ -168,33 +201,4 @@ The connection uses the AiM binary TCP protocol (port 2000) with UDP discovery (
 
 ## Project Structure
 
-```
-backend/
-  main.py                  # FastAPI app -- session management + analysis endpoints
-  services/
-    session_store.py       # JSON-backed local session index
-    settings_store.py      # Persistent settings
-    aim_connector.py       # AiM device protocol (UDP discovery + TCP session list/download)
-    aim_download_trace.py  # JSONL download traces for debugging truncated pulls
-
-docs/protocol/             # Reverse-engineered AiM WiFi protocol notes + Wireshark analysis
-
-client/src/
-  App.tsx                  # Root -- view routing (session browser vs analysis)
-  lib/
-    api.ts                 # Backend API client
-    useXRKStore.ts         # React state management
-    xrk-parser.ts          # Types, downsampling, formatting helpers
-    formula-engine.ts      # Derived channel expression evaluator
-  components/
-    SessionBrowser.tsx     # Session list, sync, upload, AiM pull
-    TelemetryChart.tsx     # Canvas chart engine
-    ChannelSidebar.tsx     # Channel picker
-    AnalysisPanel.tsx      # Stats, laps, histogram, XY plot, GPS tabs
-    AimSessionPicker.tsx   # AiM device session browser/downloader
-    SettingsDialog.tsx     # AiM device configuration
-    SessionHeader.tsx      # Top bar with metadata and controls
-    DerivedChannelDialog.tsx  # Formula/JS expression editor
-    ExportDialog.tsx       # CSV export channel selector
-    GPSMapView.tsx         # Leaflet map with speed-colored track
-```
+See the folder map in [AGENT.md](AGENT.md#folder-map).

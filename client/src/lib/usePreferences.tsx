@@ -4,6 +4,7 @@
  * property of this machine/user, not of a session or the backend.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import type { ChannelColorOverrides } from './channelColors';
 
 export type UnitSystem = 'logger' | 'metric' | 'imperial';
 export type GradientPreset = 'turbo' | 'classic' | 'viridis' | 'custom';
@@ -28,7 +29,7 @@ export interface Preferences {
    *  name so it carries across sessions; sessions without it fall back to speed. */
   gpsColorChannel: string;
   /** Custom channel colours per theme: theme → channel name → hex. */
-  channelColors: { dark: Record<string, string>; light: Record<string, string> };
+  channelColors: ChannelColorOverrides;
   /** The user's own plain-English names for channels: code → label. */
   channelLabels: Record<string, string>;
 }

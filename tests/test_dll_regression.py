@@ -1,7 +1,6 @@
 """Optional Windows DLL regression against a local XRK + RS CSV pair.
 
-Fixtures are gitignored (large binaries). CI downloads them from the
-fixtures-v1 release; run locally with files in tests/fixtures/:
+Uses the committed fixture pair in tests/fixtures/; run locally with:
 
     .venv\\Scripts\\python.exe -m pytest -m dll
 """

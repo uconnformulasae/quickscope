@@ -29,8 +29,9 @@ applies if the CSV sits in the same folder as the XRK.
 tests/fixtures/endurance_CT16-EV_Standardized_a_5816.xrk
 ```
 
-XRK files are gitignored (they are large). This folder is for **local** validation only
-unless you use Git LFS.
+XRK files are gitignored because they are large; `.gitignore` makes an exception for the
+canonical `endurance_CT16-EV_Standardized_a_5816` pair, which CI uses. Any other file you
+drop here stays local.
 
 ### 2. (Optional) Export reference CSV from Race Studio 3
 
@@ -63,17 +64,12 @@ Other channels generally match when the RS units row matches the log channel uni
 
 ### 3. Run validation (from repo root)
 
-Sanity only (no Race Studio export needed):
-
 ```powershell
 .venv\Scripts\python.exe scripts\validate_dll.py tests/fixtures
 ```
 
-With a paired `_rs.csv`, compares **all 102 DLL channels** against matching RS columns by default:
-
-```powershell
-.venv\Scripts\python.exe scripts\validate_dll.py tests/fixtures
-```
+Without a `_rs.csv` this is a parse sanity check. With a paired `_rs.csv` it compares every
+DLL channel against the matching RS column.
 
 Add `-v` to print every ok/skip line. Limit to specific channels with `--channels "GPS Speed" "RPM"`.
 
@@ -81,26 +77,11 @@ The script auto-finds `*_rs.csv` in the same directory when the names match.
 
 ## CI regression
 
-DLL tests run in CI on **`windows-latest`** (`pytest -m dll` in `ci.yml`). libxrk tests run on **`ubuntu-latest`** (`pytest -m libxrk` via `pytest -m "not dll"`). The Windows job can download fixtures from the **`fixtures-v1`** release when they are not in the checkout; it also fetches the MatLabXRK DLL from [laz-/xrk](https://github.com/laz-/xrk).
+DLL tests run in the `windows` CI job (`windows-latest`). libxrk tests run in the `backend` job (`ubuntu-latest`, `pytest -m "not dll"`). Both use the committed fixture pair; the Windows job also fetches the MatLabXRK DLL from [laz-/xrk](https://github.com/laz-/xrk).
 
 Force libxrk locally with `QUICKSCOPE_PARSER=libxrk` or `npm run test:libxrk`.
 
-To publish or refresh CI fixtures (requires `gh auth login`):
-
-```powershell
-.\scripts\publish_fixtures_release.ps1
-```
-
-Or manually:
-
-```powershell
-gh release create fixtures-v1 `
-  tests/fixtures/endurance_CT16-EV_Standardized_a_5816.xrk `
-  tests/fixtures/endurance_CT16-EV_Standardized_a_5816_rs.csv `
-  --title "Parser regression fixtures v1"
-```
-
-See [docs/CI.md](../../docs/CI.md) for runner setup and branch protection.
+See [docs/CI.md](../../docs/CI.md) for the CI jobs.
 
 ## Requirements
 
@@ -112,5 +93,5 @@ See [docs/CI.md](../../docs/CI.md) for runner setup and branch protection.
 | Purpose | Path |
 |---------|------|
 | Validation fixtures (recommended) | `tests/fixtures/` |
-| App session cache (upload/browser) | `data/sessions/` (gitignored) |
+| App session cache (upload/browser) | `backend/data/sessions/` (gitignored) |
 | DLL binary | `backend/vendor/MatLabXRK-2017-64-ReleaseU.dll` (gitignored) |

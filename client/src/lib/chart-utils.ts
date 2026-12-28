@@ -1,14 +1,12 @@
 /**
  * Shared types, constants, and pure helper functions for the telemetry chart.
  */
-import type { ChannelSample } from './xrk-parser';
+import type { ChannelSample, XRKSession } from './xrk-parser';
 import type { ActiveChannel, TimeRange, DerivedChannel, ChartMode } from './useXRKStore';
-import type { XRKSession } from './xrk-parser';
 import type { LapWindow } from './lap-compare';
 import type { CursorStore } from './cursorStore';
+import type { Theme } from './useTheme';
 import { lowerBound, nearestSampleIndex, sampleLowerBound, sampleUpperBound } from './binary-search';
-
-// ─── Types ──────────────────────────────────────────────────────────────────
 
 export interface TelemetryChartProps {
   session: XRKSession;
@@ -17,9 +15,8 @@ export interface TelemetryChartProps {
   onViewRangeChange: (range: TimeRange | null) => void;
   derivedChannels?: DerivedChannel[];
   derivedSamplesMap?: Map<number, ChannelSample[]>;
-  cursorTime?: number | null;
-  /** Live cursor shared with the rest of the app; takes the place of
-   *  `cursorTime` and lets the chart follow it without a React re-render. */
+  /** Live cursor shared with the rest of the app; the chart follows it
+   *  without a React re-render. */
   cursorStore?: CursorStore;
   onCursorTimeChange?: (t: number | null) => void;
   chartMode?: ChartMode;
@@ -47,7 +44,13 @@ export interface StripLayout {
   units: string;
 }
 
-/** Shared context passed to all chart drawing functions */
+/** A channel as the chart draws it: its display name and unit, trace colour
+ *  and samples (unit-converted, lap-relative in compare mode). */
+export interface ChartChannel {
+  def: { shortName: string; units: string; color: string };
+  allSamples: ChannelSample[];
+}
+
 export interface DrawContext {
   ctx: CanvasRenderingContext2D;
   w: number;
@@ -58,10 +61,11 @@ export interface DrawContext {
   xRange: [number, number];
   xTicks: number[];
   strips: StripLayout[];
-  channelDataMap: Map<number, { def: { shortName: string; units: string; color: string }; allSamples: ChannelSample[] }>;
+  channelDataMap: Map<number, ChartChannel>;
   chartMode: ChartMode;
   sharedYRanges: Map<string, [number, number]>;
-  timeToX: (t: number, xRange: [number, number], plotW: number) => number;
+  /** Canvas x of a time (seconds) at this frame's xRange and plot width. */
+  timeToX: (tSec: number) => number;
   overlayAxisLayout: { unitAxes: Map<string, { side: 'left' | 'right'; sideIndex: number }>; axisCount: number };
   session: XRKSession;
   smoothedYRanges: Map<string, [number, number]>;
@@ -71,11 +75,13 @@ export interface DrawContext {
   fontScale: number;
   /** Non-null in lap compare mode. */
   compare: CompareContext | null;
-  /** Height of the band above the strips (overlay legend); 0 when none. */
-  topInset?: number;
   /** Per-series results kept between frames (see ChartFrameCache). Optional:
    *  without it every frame recomputes, which is what the tests rely on. */
   cache?: ChartFrameCache;
+  /** Canvas y range the user can actually see, when the strips overflow the
+   *  scroll container. Set only on draws that go straight to the visible
+   *  canvas: strips outside it are skipped, which is most of the cost. */
+  visibleBand?: [number, number];
 }
 
 /** What one frame worked out for one sample array at one zoom. */
@@ -93,7 +99,6 @@ export interface ChartSeriesCacheEntry extends SeriesScan {
  */
 export type ChartFrameCache = WeakMap<ChannelSample[], ChartSeriesCacheEntry>;
 
-// ─── Light-mode color overrides ─────────────────────────────────────────────
 // Dark-mode channel colors that lack contrast on #f0f1f5 (light bg).
 // Each maps to a darker variant of the same hue (≥ 3.5:1 ratio).
 const LIGHT_COLOR_MAP: Record<string, string> = {
@@ -113,9 +118,9 @@ const LIGHT_COLOR_MAP: Record<string, string> = {
 };
 
 /** Map a channel color to a light-mode variant if needed. */
-export function resolveChartColor(hex: string, theme: 'dark' | 'light'): string {
+export function resolveChartColor(hex: string, theme: Theme): string {
   if (theme === 'dark') return hex;
-  return LIGHT_COLOR_MAP[hex.toLowerCase()] || LIGHT_COLOR_MAP[hex] || hex;
+  return LIGHT_COLOR_MAP[hex.toLowerCase()] || hex;
 }
 
 const DARK_COLOR_MAP: Record<string, string> = Object.fromEntries(
@@ -126,8 +131,6 @@ const DARK_COLOR_MAP: Record<string, string> = Object.fromEntries(
 export function toDarkChartColor(hex: string): string {
   return DARK_COLOR_MAP[hex.toLowerCase()] || hex;
 }
-
-// ─── Constants ──────────────────────────────────────────────────────────────
 
 export const LEFT_MARGIN = 60;
 export const RIGHT_MARGIN = 12;
@@ -149,8 +152,6 @@ export interface ChartColors {
   cursorPillText: string;
   deltaFill: string;
   deltaLine: string;
-  deltaPanel: string;
-  deltaAccent: string;
   separator: string;
   hoverLine: string;
   lapMarker: string;
@@ -167,8 +168,6 @@ export function getChartColors(el: HTMLElement): ChartColors {
     cursorPillText: s.getPropertyValue('--chart-cursor-pill-text').trim(),
     deltaFill: s.getPropertyValue('--chart-delta-fill').trim(),
     deltaLine: s.getPropertyValue('--chart-delta-line').trim(),
-    deltaPanel: s.getPropertyValue('--chart-delta-panel').trim(),
-    deltaAccent: s.getPropertyValue('--chart-delta-accent').trim(),
     separator: s.getPropertyValue('--chart-separator').trim(),
     hoverLine: s.getPropertyValue('--chart-hover-line').trim(),
     lapMarker: s.getPropertyValue('--chart-lap-marker').trim(),
@@ -176,17 +175,25 @@ export function getChartColors(el: HTMLElement): ChartColors {
   };
 }
 
-export const DEBOUNCE_MS = 100;
-
-// ─── Pure Helpers ───────────────────────────────────────────────────────────
-
 export function clamp(v: number, lo: number, hi: number) {
   return Math.max(lo, Math.min(hi, v));
 }
 
-/** Given a sorted-by-timestamp sample array, find the index of the nearest sample to `t`. */
-/** Interpolate value at time `t` given sorted samples.
- *  Finds the bracketing pair that `t` falls between and lerps. */
+/** Slide a time window back inside [0, dur], keeping its span when it fits. */
+export function clampWindow(start: number, end: number, dur: number): [number, number] {
+  if (start < 0) { end -= start; start = 0; }
+  if (end > dur) { start -= end - dur; end = dur; }
+  return [Math.max(0, start), Math.min(dur, end)];
+}
+
+/** A zoomed window clamped into the session; null (the whole session) once it
+ *  covers 99.8 % of it, so zooming out ends on the unzoomed view. */
+export function zoomWindow(start: number, end: number, dur: number): [number, number] | null {
+  const range = clampWindow(start, end, dur);
+  return range[1] - range[0] >= dur * 0.998 ? null : range;
+}
+
+/** Value at time `tMs`, lerped between the bracketing samples. */
 export function interpolateValue(samples: ChannelSample[], tMs: number): number | null {
   if (samples.length === 0) return null;
   if (tMs <= samples[0].timestamp) return samples[0].value;
@@ -201,24 +208,16 @@ export function interpolateValue(samples: ChannelSample[], tMs: number): number 
   return a.value + frac * (b.value - a.value);
 }
 
+/** Canvas y of a value in a strip whose axis shows yRange, 4 px in from its edges. */
+export function stripValToY(strip: StripLayout, [yMin, yMax]: [number, number]): (v: number) => number {
+  const ySpan = yMax - yMin || 1;
+  return v => strip.top + strip.height - 4 - ((v - yMin) / ySpan) * (strip.height - 8);
+}
+
 /** Snap to nearest real sample and return its value + timestamp. */
 export function nearestSample(samples: ChannelSample[], tMs: number): ChannelSample | null {
   if (samples.length === 0) return null;
   return samples[nearestSampleIndex(samples, tMs)];
-}
-
-export function brightenColor(hex: string, amount: number): string {
-  // Expand shorthand #rgb to #rrggbb so it parses as three byte pairs.
-  if (/^#[0-9a-f]{3}$/i.test(hex)) {
-    hex = `#${hex[1]}${hex[1]}${hex[2]}${hex[2]}${hex[3]}${hex[3]}`;
-  }
-  const r = parseInt(hex.slice(1, 3), 16);
-  const g = parseInt(hex.slice(3, 5), 16);
-  const b = parseInt(hex.slice(5, 7), 16);
-  const nr = clamp(Math.round(r + (255 - r) * amount), 0, 255);
-  const ng = clamp(Math.round(g + (255 - g) * amount), 0, 255);
-  const nb = clamp(Math.round(b + (255 - b) * amount), 0, 255);
-  return `#${nr.toString(16).padStart(2, '0')}${ng.toString(16).padStart(2, '0')}${nb.toString(16).padStart(2, '0')}`;
 }
 
 /** Generate nice tick values for a range. */
@@ -259,7 +258,6 @@ export function formatValue(v: number): string {
 /** Format time in seconds for the x-axis.
  *  Precision adapts to tick spacing so zoomed-in views show milliseconds. */
 export function formatTimeSec(sec: number, tickStep?: number): string {
-  // Determine decimal places from tick spacing
   let decimals = 1;
   if (tickStep !== undefined) {
     if (tickStep < 0.095) decimals = 3;
@@ -321,8 +319,7 @@ export interface SeriesScan {
 
 /**
  * Walk samples[start, end) once and produce the trace to draw, the value
- * range for the y-axis and the min/max markers. These used to be three
- * separate walks over the same samples on every frame.
+ * range for the y-axis and the min/max markers.
  *
  * The trace is the samples themselves when there are fewer than 4 per pixel;
  * otherwise each pixel column keeps its first, min, max and last sample, which
@@ -397,8 +394,6 @@ export function scanSeries(
   return done(trace);
 }
 
-// ─── Min/max markers ────────────────────────────────────────────────────────
-
 /** Min and max sample with startMs <= timestamp <= endMs (finite values only),
  *  or null when the window holds none. Samples must be sorted by time. */
 export function visibleMinMax(
@@ -440,8 +435,6 @@ export function contrastText(hex: string): '#000' | '#fff' {
   const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
   return lum > 0.5 ? '#000' : '#fff';
 }
-
-// ─── Label layout ───────────────────────────────────────────────────────────
 
 /** Place legend entries left-to-right, wrapping to a new row when the next
  *  one would pass maxWidth. Returns each entry's row and x offset. */

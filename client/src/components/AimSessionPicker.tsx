@@ -75,8 +75,6 @@ export function AimSessionPicker({ onClose, onDownloaded }: AimSessionPickerProp
   const isPullingRef = useRef(false);
 
   useEffect(() => {
-    setLoading(true);
-    setError(null);
     listAimSessions()
       .then(result => {
         if (!result.ok) {
@@ -101,10 +99,6 @@ export function AimSessionPicker({ onClose, onDownloaded }: AimSessionPickerProp
   const selectAll = useCallback(() => {
     setSelected(new Set(sessions.filter(s => !s.already_downloaded).map(s => s.filename)));
   }, [sessions]);
-
-  const selectNone = useCallback(() => {
-    setSelected(new Set());
-  }, []);
 
   const stopPullPoll = useCallback(() => {
     if (pullPollRef.current !== null) {
@@ -164,7 +158,6 @@ export function AimSessionPicker({ onClose, onDownloaded }: AimSessionPickerProp
             ...Object.fromEntries((result.results || []).map(r => [r.filename, r.index_status])),
           }));
           onDownloaded();
-          // Mark downloaded ones
           setSessions(prev => prev.map(s =>
             result.downloaded?.includes(s.filename)
               ? { ...s, already_downloaded: true }
@@ -192,7 +185,6 @@ export function AimSessionPicker({ onClose, onDownloaded }: AimSessionPickerProp
 
   return (
     <Modal onClose={onClose} className="w-full max-w-lg mx-4 max-h-[80vh] flex flex-col">
-      {/* Header */}
       <div className="flex items-center justify-between px-5 py-3 border-b border-border flex-shrink-0">
         <div className="flex items-center gap-2">
           <Radio className="w-4 h-4 text-emerald-500 dark:text-emerald-400" />
@@ -203,7 +195,6 @@ export function AimSessionPicker({ onClose, onDownloaded }: AimSessionPickerProp
         </button>
       </div>
 
-      {/* Content */}
       <div className="flex-1 overflow-y-auto min-h-0">
         {loading ? (
           <div className="flex flex-col items-center justify-center py-12 gap-3">
@@ -244,7 +235,6 @@ export function AimSessionPicker({ onClose, onDownloaded }: AimSessionPickerProp
                     />
                   )}
                   <div className="relative flex w-full items-center gap-3 px-5 py-2.5">
-                  {/* Checkbox */}
                   <div className={`w-4 h-4 rounded border flex-shrink-0 flex items-center justify-center transition-colors
                     ${isDownloaded
                       ? 'border-emerald-500/50 bg-emerald-500/20'
@@ -258,7 +248,6 @@ export function AimSessionPicker({ onClose, onDownloaded }: AimSessionPickerProp
                     )}
                   </div>
 
-                  {/* Session info */}
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-medium text-foreground truncate">
@@ -283,7 +272,6 @@ export function AimSessionPicker({ onClose, onDownloaded }: AimSessionPickerProp
                     </div>
                   </div>
 
-                  {/* Meta */}
                   <div className="flex items-center gap-3 flex-shrink-0 text-xs text-muted-foreground tabular">
                     {session.lap_count > 0 && (
                       <span>{session.lap_count} laps</span>
@@ -298,7 +286,6 @@ export function AimSessionPicker({ onClose, onDownloaded }: AimSessionPickerProp
         )}
       </div>
 
-      {/* Error / Success */}
       {error && (
         <div className="mx-5 mb-2 px-3 py-2 rounded-md text-xs bg-red-500/10 text-red-500 dark:text-red-400 border border-red-500/20">
           {error}
@@ -310,7 +297,6 @@ export function AimSessionPicker({ onClose, onDownloaded }: AimSessionPickerProp
         </div>
       )}
 
-      {/* Footer */}
       {sessions.length > 0 && (
         <div className="flex items-center justify-between px-5 py-3 border-t border-border flex-shrink-0">
           <div className="flex items-center gap-3 text-xs text-muted-foreground">
@@ -318,7 +304,7 @@ export function AimSessionPicker({ onClose, onDownloaded }: AimSessionPickerProp
             {newCount > 0 && <span>{newCount} new</span>}
             <span>{selected.size} selected</span>
             <button onClick={selectAll} className="text-primary-text hover:underline">Select all</button>
-            <button onClick={selectNone} className="hover:underline">Deselect all</button>
+            <button onClick={() => setSelected(new Set())} className="hover:underline">Deselect all</button>
           </div>
           <button
             onClick={handleDownload}

@@ -83,9 +83,12 @@ def _run() -> None:
 def index_one(job: IndexJob) -> bool:
     """Parse ``job.path`` and fill in the session's metadata. Returns parse success."""
     aim_pull_progress.set_index_status(job.filename, "running")
+    # Recorded as failed before the parse: a file that takes the whole backend
+    # down with it must not come back as "pending" work on the next launch.
+    session_store.update_session(job.session_id, index_status="failed")
     try:
         log = parse_file(job.path, PRIORITY_PREVIEW)
-        info = extract_session_info(log, job.filename)
+        info = extract_session_info(log)
     except Exception as exc:
         logger.warning("AiM index: parse failed for %s: %s", job.filename, exc)
         session_store.update_session(job.session_id, index_status="failed")
@@ -98,7 +101,7 @@ def index_one(job: IndexJob) -> bool:
             size=job.size,
             duration_s=job.download_s,
             session_id=job.session_id,
-            error=str(exc)[:200],
+            error=str(exc),
         )
         return False
 

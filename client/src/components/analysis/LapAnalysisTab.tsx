@@ -1,10 +1,11 @@
 import { useMemo } from 'react';
-import type { XRKSession, LapSource } from '../../lib/xrk-parser';
+import type { XRKSession, LapSource, ChannelSample, ChannelStats } from '../../lib/xrk-parser';
 import { computeStats, formatLapTime } from '../../lib/xrk-parser';
 import type { ActiveChannel, DerivedChannel } from '../../lib/useXRKStore';
 import { Timer } from 'lucide-react';
 import { lapColor } from '../../lib/lap-compare';
-import { formatNum, resolveChannel, resolveSamples } from './analysis-helpers';
+import { formatNum } from './analysis-helpers';
+import { resolveChannel, resolveSamples } from '../../lib/resolve-channel';
 import { useDisplaySamples } from '../../lib/useDisplaySamples';
 import { samplesInRange } from '../../lib/binary-search';
 
@@ -39,7 +40,7 @@ export function LapAnalysisTab({
   session: XRKSession;
   activeChannels: ActiveChannel[];
   derivedChannels?: DerivedChannel[];
-  derivedSamplesMap?: Map<number, any>;
+  derivedSamplesMap?: Map<number, ChannelSample[]>;
   /** Lap indices (marker-pair order) selected for zoom/compare, in selection order. */
   selectedLaps?: number[];
   onToggleLap?: (index: number) => void;
@@ -83,7 +84,7 @@ export function LapAnalysisTab({
         bestLap = i;
       }
 
-      const channelStats: Record<string, any> = {};
+      const channelStats: Record<string, ChannelStats & { color: string }> = {};
       for (const { name, color, samples } of shown) {
         // Samples are time-sorted: bisect to the lap, don't test every sample.
         channelStats[name] = { ...computeStats(samplesInRange(samples, startMs, endMs)), color };
@@ -207,7 +208,7 @@ export function LapAnalysisTab({
               className="grid gap-x-2 gap-y-1"
               style={{ gridTemplateColumns: `repeat(${Math.max(1, Object.keys(lap.channelStats).length)}, minmax(0, 1fr))` }}
             >
-              {Object.entries(lap.channelStats).map(([name, s]: [string, any]) => (
+              {Object.entries(lap.channelStats).map(([name, s]) => (
                 <div key={name} className="min-w-0 text-center">
                   <p className="text-xs tabular font-medium truncate" style={{ color: s.color }}>{formatNum(s.mean)}</p>
                   <p className="text-xs text-muted-foreground truncate" title={name}>{name}</p>

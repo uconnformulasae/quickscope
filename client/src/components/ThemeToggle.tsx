@@ -1,7 +1,8 @@
 import { Moon, Sun } from 'lucide-react';
+import type { Theme } from '../lib/useTheme';
 
 interface ThemeToggleProps {
-  theme: 'dark' | 'light';
+  theme: Theme;
   onToggle: () => void;
 }
 

@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import '../../test/dom-setup';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import { StatsTab } from './StatsTab';
 import { LapAnalysisTab } from './LapAnalysisTab';
-import { makeChannel, makeSamples, makeSession } from '../../test-fixtures';
-
-afterEach(cleanup);
+import { makeChannel, makeSamples, makeSession } from '../../test/fixtures';
 
 function session() {
   return makeSession({
@@ -19,13 +18,13 @@ function session() {
 
 describe('StatsTab', () => {
   it('prompts to activate channels when none are active', () => {
-    render(<StatsTab session={session()} activeChannels={[]} viewRange={null} />);
+    render(<StatsTab session={session()} activeChannels={[]} viewRange={null} onNavigateToTime={() => {}} />);
     expect(screen.getByText('Activate channels to see statistics')).toBeTruthy();
   });
 
   it('shows min/max with timestamps, mean and std dev for the whole session', () => {
     render(
-      <StatsTab session={session()} activeChannels={[{ channelId: 1, color: '#f00' }]} viewRange={null} />,
+      <StatsTab session={session()} activeChannels={[{ channelId: 1, color: '#f00' }]} viewRange={null} onNavigateToTime={() => {}} />,
     );
     expect(screen.getByText('RPM')).toBeTruthy();
     expect(screen.getByText('(rpm)')).toBeTruthy();
@@ -43,6 +42,7 @@ describe('StatsTab', () => {
         session={session()}
         activeChannels={[{ channelId: 1, color: '#f00' }]}
         viewRange={{ startMs: 1000, endMs: 2000 }}
+        onNavigateToTime={() => {}}
       />,
     );
     expect(screen.getByText('Showing statistics for selected zoom range')).toBeTruthy();
@@ -50,7 +50,7 @@ describe('StatsTab', () => {
     expect(screen.getByText('@ 00:02.000')).toBeTruthy(); // min 2000 at t=2s
   });
 
-  it('jumps to the min/max timestamp when navigation is available', () => {
+  it('jumps to the min/max timestamp', () => {
     const onNavigateToTime = vi.fn();
     render(
       <StatsTab
@@ -67,7 +67,7 @@ describe('StatsTab', () => {
 
   it('labels channels without data', () => {
     render(
-      <StatsTab session={session()} activeChannels={[{ channelId: 2, color: '#0f0' }]} viewRange={null} />,
+      <StatsTab session={session()} activeChannels={[{ channelId: 2, color: '#0f0' }]} viewRange={null} onNavigateToTime={() => {}} />,
     );
     expect(screen.getByText('No data')).toBeTruthy();
     expect(screen.getByText('No data recorded for this channel in this session')).toBeTruthy();
@@ -81,6 +81,7 @@ describe('StatsTab', () => {
         viewRange={null}
         derivedChannels={[{ id: 10000, name: 'Power', units: 'kW', mode: 'formula', expression: 'x', color: '#00f' }]}
         derivedSamplesMap={new Map([[10000, makeSamples([5, 7])]])}
+        onNavigateToTime={() => {}}
       />,
     );
     expect(screen.getByText('Power')).toBeTruthy();
@@ -174,14 +175,12 @@ describe('LapAnalysisTab', () => {
     expect(onSelect).toHaveBeenCalledWith([]);
   });
 
-  it('truncates long channel names with the full name on hover', () => {
+  it('shows the full name of a long channel on hover', () => {
     const long = 'LF_BRKTempCH1_VeryLongName';
     const sess = lapSession();
     sess.channels.set(1, { ...sess.channels.get(1)!, shortName: long });
     render(<LapAnalysisTab session={sess} activeChannels={[{ channelId: 1, color: '#f00' }]} />);
-    const names = screen.getAllByTitle(long);
-    expect(names.length).toBeGreaterThan(0);
-    expect(names[0].className).toContain('truncate');
+    expect(screen.getAllByTitle(long)[0].textContent).toBe(long);
   });
 
   it('shows each lap\'s gap to the best lap and flags much slower laps', () => {

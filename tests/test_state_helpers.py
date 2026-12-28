@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import math
-
+import numpy as np
 import pytest
 
 from conftest import make_log
@@ -16,7 +15,6 @@ from state import (
     interpolate,
     parse_recorded_at,
     resolve_aim_recorded_at,
-    sanitize_filename,
 )
 
 
@@ -47,37 +45,11 @@ def test_interpolate_duplicate_timestamps_do_not_divide_by_zero():
 
 
 def test_interpolate_matches_numpy_on_random_grid():
-    np = pytest.importorskip("numpy")
     rng = np.random.default_rng(1)
     ts = np.sort(rng.choice(10_000, 400, replace=False)).tolist()
     vs = rng.normal(size=400).tolist()
     for t in rng.uniform(ts[0], ts[-1], 200):
         assert interpolate(ts, vs, t) == pytest.approx(float(np.interp(t, ts, vs)))
-
-
-# ─── sanitize_filename ───────────────────────────────────────────────────────
-
-
-@pytest.mark.parametrize(
-    "raw, expected",
-    [
-        ("run1.xrk", "run1.xrk"),
-        ("My Run (final).xrk", "My_Run__final_.xrk"),
-        ("../../etc/passwd", "passwd"),
-        ("C:\\Users\\x\\run.xrk", "run.xrk"),  # backslash is a separator on every OS
-        ("dir/sub/run.xrz", "run.xrz"),
-        ("name with spaces.xrk", "name_with_spaces.xrk"),
-    ],
-)
-def test_sanitize_filename(raw, expected):
-    assert sanitize_filename(raw) == expected
-
-
-def test_sanitize_filename_rejects_empty():
-    with pytest.raises(ValueError):
-        sanitize_filename("")
-    with pytest.raises(ValueError):
-        sanitize_filename("/")
 
 
 # ─── dates ───────────────────────────────────────────────────────────────────
@@ -155,8 +127,18 @@ def test_channel_data_returns_plain_lists():
 def test_channel_data_output_is_json_safe():
     """inf/nan would make FastAPI's JSON encoder raise on the way out."""
     log = make_log({"X": ([0, 10, 20], [float("nan"), float("inf"), 1.0], "")})
-    values = channel_data("X", log.channels["X"])["values"]
-    assert all(v is None or math.isfinite(v) for v in values)
+    assert channel_data("X", log.channels["X"])["values"] == [None, None, 1.0]
+
+
+def test_dropout_samples_are_not_reported_as_zero():
+    log = make_log({"Pack_Voltage": ([0, 10, 20], [300.0, float("nan"), 298.0], "V")})
+    assert channel_data("Pack_Voltage", log.channels["Pack_Voltage"])["values"] == [300.0, None, 298.0]
+
+
+def test_dropout_samples_can_be_dropped_for_numeric_consumers():
+    log = make_log({"Pack_Voltage": ([0, 10, 20], [300.0, float("nan"), 298.0], "V")})
+    data = channel_data("Pack_Voltage", log.channels["Pack_Voltage"], drop_gaps=True)
+    assert data == {"timestamps": [0, 20], "values": [300.0, 298.0]}
 
 
 # ─── extract_session_info ────────────────────────────────────────────────────
@@ -170,27 +152,27 @@ def test_session_info_duration_ignores_gps_and_sentinel_timestamps():
             "Weird": ([0, 50_000_000], [0.0, 1.0], ""),  # > 10 h, treated as bogus
         }
     )
-    info = extract_session_info(log, "x.xrk")
+    info = extract_session_info(log)
     assert info["durationMs"] == 2000
 
 
 def test_session_info_sample_rate_and_counts():
     ts = list(range(0, 1001, 10))  # 101 samples over 1 s
     log = make_log({"RPM": (ts, [1.0] * len(ts), "rpm")})
-    ch = extract_session_info(log, "x.xrk")["channels"][0]
+    ch = extract_session_info(log)["channels"][0]
     assert ch["sampleCount"] == 101
     assert ch["sampleRateHz"] == pytest.approx(100.0)
 
 
 def test_session_info_handles_empty_and_single_sample_channels():
     log = make_log({"One": ([5], [1.0], ""), "Empty": ([], [], "")})
-    info = extract_session_info(log, "x.xrk")
+    info = extract_session_info(log)
     assert {c["name"]: c["sampleRateHz"] for c in info["channels"]} == {"One": 0, "Empty": 0}
 
 
 def test_session_info_with_missing_metadata_and_no_laps():
     log = make_log({"RPM": ([0, 10], [1.0, 2.0], "")}, metadata={"Vehicle": "Car"})
-    info = extract_session_info(log, "x.xrk")
+    info = extract_session_info(log)
     assert info["metadata"]["vehicle"] == "Car"
     assert info["metadata"]["driver"] == ""
     assert info["lapCount"] == 0
@@ -199,7 +181,7 @@ def test_session_info_with_missing_metadata_and_no_laps():
 
 def test_session_info_channels_sorted_and_colored():
     log = make_log({n: ([0, 1], [0.0, 1.0], "") for n in ("b", "a", "c")})
-    info = extract_session_info(log, "x.xrk")
+    info = extract_session_info(log)
     assert [c["name"] for c in info["channels"]] == ["a", "b", "c"]
     assert [c["index"] for c in info["channels"]] == [0, 1, 2]
     assert all(c["color"].startswith("#") for c in info["channels"])

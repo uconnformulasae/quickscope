@@ -2,8 +2,9 @@ import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { Search, X, FlaskConical, Pencil, Trash2, RotateCcw } from 'lucide-react';
 import type { XRKSession, ChannelDef } from '../lib/xrk-parser';
 import type { ActiveChannel, DerivedChannel, ChartMode } from '../lib/useXRKStore';
-import { usePreferences, type UnitSystem } from '../lib/usePreferences';
-import { effectiveChannelColor, type Theme } from '../lib/channelColors';
+import { usePreferences } from '../lib/usePreferences';
+import { effectiveChannelColor } from '../lib/channelColors';
+import type { Theme } from '../lib/useTheme';
 import { ChannelColorPicker } from './ChannelColorPicker';
 import { ChannelUnitSelect } from './ChannelUnitSelect';
 import { Presence } from '../lib/motion';
@@ -78,25 +79,17 @@ export function ChannelSidebar({
       onClose={() => setColorFor(null)}
     />
   );
-  const setUnitOverride = (shortName: string, unit: string) => {
-    const next = { ...prefs.unitOverrides };
-    if (unit) next[shortName] = unit; else delete next[shortName];
-    update({ unitOverrides: next });
-  };
   const activeSet = useMemo(() => new Set(activeChannels.map(c => c.channelId)), [activeChannels]);
 
-  // Sorted flat list of session channels
   const sortedChannels = useMemo(() => {
     return Array.from(session.channels.values()).sort((a, b) =>
       a.shortName.localeCompare(b.shortName)
     );
   }, [session.channels]);
 
-  // Filtered list
   const filteredChannels = useMemo(() => {
     let channels = sortedChannels;
 
-    // Search filter
     if (search) {
       const q = search.toLowerCase();
       channels = channels.filter(c =>
@@ -107,13 +100,12 @@ export function ChannelSidebar({
 
     // Has data filter — use fileSampleCount (backend) so unloaded channels aren't hidden
     if (showOnlyWithData) {
-      channels = channels.filter(c => (c.fileSampleCount ?? (session.samples.get(c.index) || []).length) > 0);
+      channels = channels.filter(c => c.fileSampleCount > 0);
     }
 
     return channels;
   }, [sortedChannels, search, showOnlyWithData, session.samples]);
 
-  // Filtered derived channels
   const filteredDerived = useMemo(() => {
     if (!search) return derivedChannels;
     const q = search.toLowerCase();
@@ -142,7 +134,6 @@ export function ChannelSidebar({
 
   return (
     <div className="flex flex-col h-full bg-card border-r border-border overflow-hidden">
-      {/* Header */}
       <div className="flex-shrink-0 px-2 py-2 border-b border-border">
         <div className="flex items-center justify-between mb-2">
           <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-widest">Channels</h2>
@@ -162,7 +153,6 @@ export function ChannelSidebar({
           </div>
         </div>
 
-        {/* Chart mode toggle */}
         <div className="flex gap-1 mb-2">
           <button
             onClick={() => onChartModeChange('separate')}
@@ -186,7 +176,6 @@ export function ChannelSidebar({
           </button>
         </div>
 
-        {/* Search */}
         <div className="relative">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground pointer-events-none" />
           <input
@@ -207,7 +196,6 @@ export function ChannelSidebar({
           )}
         </div>
 
-        {/* Has data toggle */}
         <div className="flex items-center gap-2 mt-2">
           <button
             onClick={() => onShowOnlyWithDataChange(!showOnlyWithData)}
@@ -226,9 +214,7 @@ export function ChannelSidebar({
         </div>
       </div>
 
-      {/* Channel list */}
       <div className="flex-1 overflow-y-auto overscroll-contain">
-        {/* Derived channels section */}
         {filteredDerived.length > 0 && (
           <div className="border-b border-border/50">
             <div className="px-3 py-1.5 flex items-center gap-1.5">
@@ -246,9 +232,6 @@ export function ChannelSidebar({
                     color={colorOf(dc.name, dc.color)}
                     isActive={isActive}
                     sampleCount={sampleCount}
-                    unitSystem={prefs.unitSystem}
-                    unitOverrides={prefs.unitOverrides}
-                    onUnitPick={unit => setUnitOverride(dc.name, unit)}
                     onToggle={() => onToggleChannel(dc.id, dc.color)}
                     onColor={() => setColorFor(colorFor === dc.name ? null : dc.name)}
                     onEdit={() => onEditDerived(dc)}
@@ -261,7 +244,6 @@ export function ChannelSidebar({
           </div>
         )}
 
-        {/* Session channels */}
         {filteredChannels.map(chan => {
           const isActive = activeSet.has(chan.index);
           return (
@@ -270,9 +252,6 @@ export function ChannelSidebar({
                 chan={chan}
                 color={colorOf(chan.shortName, chan.color)}
                 isActive={isActive}
-                unitSystem={prefs.unitSystem}
-                unitOverrides={prefs.unitOverrides}
-                onUnitPick={unit => setUnitOverride(chan.shortName, unit)}
                 onToggle={() => onToggleChannel(chan.index, chan.color)}
                 onColor={() => setColorFor(colorFor === chan.shortName ? null : chan.shortName)}
               />
@@ -288,7 +267,6 @@ export function ChannelSidebar({
         )}
       </div>
 
-      {/* Active channels quick view */}
       <div className={`qs-active-footer flex-shrink-0 ${resetting ? 'qs-resetting' : ''}`} data-testid="active-channels-footer">
       <Presence show={totalActive > 0} exitMs={resetting ? RESET_EXIT_MS : 150}>
         <div className="qs-collapse">
@@ -310,7 +288,6 @@ export function ChannelSidebar({
           </div>
           <div className="flex flex-wrap gap-1">
             {activeChannels.map((ac, i) => {
-              // Check session channels first, then derived
               const sessionChan = session.channels.get(ac.channelId);
               const derivedChan = derivedChannels.find(d => d.id === ac.channelId);
               const label = sessionChan?.shortName ?? derivedChan?.name ?? `#${ac.channelId}`;
@@ -333,17 +310,7 @@ export function ChannelSidebar({
                     {label}
                     <X className="w-2.5 h-2.5" />
                   </button>
-                  <ChannelUnitSelect
-                    shortName={label}
-                    rawUnit={rawUnit}
-                    unitSystem={prefs.unitSystem}
-                    unitOverrides={prefs.unitOverrides}
-                    onPick={unit => setUnitOverride(label, unit)}
-                    selectClassName="mr-1 bg-transparent border-0 hover:border-0 focus:ring-0"
-                    selectStyle={{ color: ac.color }}
-                    labelClassName="mr-1 text-xs"
-                    showStaticLabel={false}
-                  />
+                  <ChannelUnitSelect shortName={label} rawUnit={rawUnit} chipColor={ac.color} />
                 </div>
               );
             })}
@@ -356,16 +323,11 @@ export function ChannelSidebar({
   );
 }
 
-// ─── ChannelRow ────────────────────────────────────────────────────────────────
-
 interface ChannelRowProps {
   chan: ChannelDef;
   /** Colour for the current theme (custom or default). */
   color: string;
   isActive: boolean;
-  unitSystem: UnitSystem;
-  unitOverrides: Record<string, string>;
-  onUnitPick: (unit: string) => void;
   onToggle: () => void;
   onColor: () => void;
 }
@@ -387,10 +349,10 @@ function ColorSwatch({ name, color, isActive, onClick }: { name: string; color: 
   );
 }
 
-function ChannelRow({ chan, color, isActive, unitSystem, unitOverrides, onUnitPick, onToggle, onColor }: ChannelRowProps) {
+function ChannelRow({ chan, color, isActive, onToggle, onColor }: ChannelRowProps) {
   // fileSampleCount comes from the backend's channel list, so it is known even
   // for channels whose samples haven't been lazy-loaded yet.
-  const displayCount = chan.fileSampleCount ?? 0;
+  const displayCount = chan.fileSampleCount;
   const fileHasData = displayCount > 0;
   return (
     <div
@@ -408,26 +370,18 @@ function ChannelRow({ chan, color, isActive, unitSystem, unitOverrides, onUnitPi
         data-testid={`channel-row-${chan.index}`}
         title={!fileHasData ? 'No data recorded for this channel in this session' : undefined}
       >
-        {/* Name */}
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5">
             <span className={`text-xs font-medium truncate ${isActive ? 'text-foreground' : 'text-muted-foreground'}`}>
               {chan.shortName}
             </span>
-            <ChannelUnitSelect
-              shortName={chan.shortName}
-              rawUnit={chan.units}
-              unitSystem={unitSystem}
-              unitOverrides={unitOverrides}
-              onPick={onUnitPick}
-            />
+            <ChannelUnitSelect shortName={chan.shortName} rawUnit={chan.units} />
           </div>
           {chan.longName && chan.longName !== chan.shortName && (
             <p className="text-xs text-muted-foreground truncate leading-tight">{chan.longName}</p>
           )}
         </div>
 
-        {/* Data indicator */}
         <div className="flex-shrink-0 flex flex-col items-end gap-0.5">
           {fileHasData ? (
             <span className="text-xs text-muted-foreground tabular">
@@ -449,23 +403,18 @@ function ChannelRow({ chan, color, isActive, unitSystem, unitOverrides, onUnitPi
   );
 }
 
-// ─── DerivedChannelRow ────────────────────────────────────────────────────────
-
 interface DerivedChannelRowProps {
   dc: DerivedChannel;
   color: string;
   onColor: () => void;
   isActive: boolean;
   sampleCount: number;
-  unitSystem: UnitSystem;
-  unitOverrides: Record<string, string>;
-  onUnitPick: (unit: string) => void;
   onToggle: () => void;
   onEdit: () => void;
   onRemove: () => void;
 }
 
-function DerivedChannelRow({ dc, color, isActive, sampleCount, unitSystem, unitOverrides, onUnitPick, onToggle, onColor, onEdit, onRemove }: DerivedChannelRowProps) {
+function DerivedChannelRow({ dc, color, isActive, sampleCount, onToggle, onColor, onEdit, onRemove }: DerivedChannelRowProps) {
   return (
     <div
       className={`
@@ -486,13 +435,7 @@ function DerivedChannelRow({ dc, color, isActive, sampleCount, unitSystem, unitO
             <span className={`text-xs font-medium truncate ${isActive ? 'text-foreground' : 'text-muted-foreground'}`}>
               {dc.name}
             </span>
-            <ChannelUnitSelect
-              shortName={dc.name}
-              rawUnit={dc.units}
-              unitSystem={unitSystem}
-              unitOverrides={unitOverrides}
-              onPick={onUnitPick}
-            />
+            <ChannelUnitSelect shortName={dc.name} rawUnit={dc.units} />
           </div>
           <p className="text-xs text-muted-foreground leading-tight">
             {sampleCount > 0 ? formatSampleCount(sampleCount) : 'No data'}

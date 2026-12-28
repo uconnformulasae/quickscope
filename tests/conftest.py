@@ -2,21 +2,64 @@
 
 from __future__ import annotations
 
+import atexit
 import os
-import sys
+import shutil
+import tempfile
 from pathlib import Path
+from urllib.parse import urljoin
 
 import pytest
+from fastapi.testclient import TestClient
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FIXTURES_DIR = REPO_ROOT / "tests" / "fixtures"
 
-# Starlette's TestClient addresses the app as "testserver"; the API otherwise
-# only answers requests sent to this machine (see backend/origins.py).
-os.environ.setdefault("QUICKSCOPE_ALLOWED_HOSTS", "testserver")
+# The API only answers requests addressed to this machine (see
+# backend/origins.py), so the suite's clients must address it as this machine.
+LOCAL_BASE_URL = "http://127.0.0.1:8000"
+_WS_LOCAL_BASE_URL = "ws://127.0.0.1:8000"
 
-sys.path.insert(0, str(REPO_ROOT / "backend"))
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
+
+class LocalTestClient(TestClient):
+    """``TestClient`` that addresses the app as this machine, WebSockets too.
+
+    ``TestClient.websocket_connect`` resolves its URL against a hardcoded
+    ``ws://testserver`` and ignores ``base_url``, which the API rejects as a
+    foreign host.
+    """
+
+    def __init__(self, app, **kwargs):
+        kwargs.setdefault("base_url", LOCAL_BASE_URL)
+        super().__init__(app, **kwargs)
+
+    def websocket_connect(self, url: str, *args, **kwargs):
+        return super().websocket_connect(urljoin(_WS_LOCAL_BASE_URL, url), *args, **kwargs)
+
+# Modules read DATA_DIR at import, before any fixture can patch it: the AiM
+# live log in particular would land in the developer's real backend/data.
+if "QUICKSCOPE_DATA_DIR" not in os.environ:
+    _scratch_data_dir = tempfile.mkdtemp(prefix="qs-tests-")
+    os.environ["QUICKSCOPE_DATA_DIR"] = _scratch_data_dir
+    atexit.register(shutil.rmtree, _scratch_data_dir, ignore_errors=True)
+
+
+def _tree_state(root: Path) -> dict[Path, tuple[int, int] | None]:
+    return {
+        p: (p.stat().st_mtime_ns, p.stat().st_size) if p.is_file() else None
+        for p in root.rglob("*")
+    }
+
+
+@pytest.fixture(scope="session", autouse=True)
+def leaves_default_data_dir_untouched():
+    """The suite must never touch the developer's real ``backend/data``."""
+    default_data_dir = REPO_ROOT / "backend" / "data"
+    before = _tree_state(default_data_dir)
+    yield
+    after = _tree_state(default_data_dir)
+    changed = sorted(str(p) for p in before.keys() | after.keys() if before.get(p) != after.get(p))
+    assert not changed, f"tests changed {default_data_dir}: {changed}"
 
 
 @pytest.fixture(autouse=True)
@@ -26,6 +69,7 @@ def isolated_data_dir(tmp_path, monkeypatch):
     Without this, route tests read and write the developer's real
     ``backend/data`` (sessions.json, settings.json, session files).
     """
+    from parsers import parse_cache
     from services import (
         aim_download_trace,
         aim_live_trace,
@@ -41,6 +85,10 @@ def isolated_data_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(session_store, "DATA_DIR", data_dir)
     monkeypatch.setattr(session_store, "SESSIONS_FILE", data_dir / "sessions.json")
     monkeypatch.setattr(session_store, "SESSIONS_DIR", sessions_dir)
+    # Per-test too: a cache shared by the suite would let one test's parse
+    # answer another's, and the tests that prove the child still works would
+    # stop reaching it.
+    monkeypatch.setattr(parse_cache, "CACHE_DIR", data_dir / "cache" / "parsed")
     monkeypatch.setattr(settings_store, "DATA_DIR", data_dir)
     monkeypatch.setattr(settings_store, "SETTINGS_FILE", data_dir / "settings.json")
     monkeypatch.setattr(live_layout_store, "DATA_DIR", data_dir)
@@ -93,27 +141,37 @@ def sync_aim_indexer(request, monkeypatch):
 
 
 class FakeKeepalive:
-    """Stands in for ``AimKeepalive`` so route tests never open UDP sockets."""
+    """Stands in for ``AimKeepalive`` so tests never open UDP sockets."""
 
     instances: list["FakeKeepalive"] = []
+    fail_start = False
 
     def __init__(self, host: str, **_kwargs) -> None:
         self.host = host
-        self.started = False
+        self.running = False
         self.stopped = False
+        self.bound_port = 50000
+        self.sent_count = 3
+        self.reply_count = 2
+        self.last_reply_age_s = 0.5
         FakeKeepalive.instances.append(self)
 
     async def start(self) -> None:
-        self.started = True
+        if FakeKeepalive.fail_start:
+            raise OSError("address in use")
+        self.running = True
 
     async def stop(self) -> None:
+        self.running = False
         self.stopped = True
 
 
 @pytest.fixture
 def fake_keepalive(monkeypatch):
     FakeKeepalive.instances = []
+    FakeKeepalive.fail_start = False
     monkeypatch.setattr("routes.sessions.AimKeepalive", FakeKeepalive)
+    monkeypatch.setattr("services.aim_live.AimKeepalive", FakeKeepalive)
     return FakeKeepalive
 
 
@@ -170,7 +228,7 @@ class FakePullHub:
                     raise self.primary_error
                 meta = result.device_meta_by_file.get(name, {})
                 if on_file_start is not None:
-                    on_file_start(index, name, int(meta.get("size", 0) or 0))
+                    on_file_start(index, name, meta.get("size", 0))
                 self.calls.append(f"primary_download:{name}")
                 path = dest_dir_for(name) / name
                 path.write_bytes(self.primary_bytes)
@@ -187,9 +245,6 @@ class FakePullHub:
     async def release_for_download(self) -> None:
         self.calls.append("release_for_download")
 
-    def resolve_host(self, host=None):  # noqa: ANN001
-        return host or "10.0.0.1"
-
 
 def fixture_xrk() -> Path | None:
     """First .xrk/.xrz in tests/fixtures, if present."""
@@ -200,21 +255,21 @@ def fixture_xrk() -> Path | None:
     return None
 
 
-# ─── AiM Wireshark captures ──────────────────────────────────────────────────
+# ─── AiM pull captures ───────────────────────────────────────────────────────
 #
-# Protocol replay tests need real device traffic. Raw .pcapng files are never
-# committed (they carry laptop MAC/IP and unrelated WiFi traffic); instead
-# scripts/extract_aim_streams.py writes just the AiM TCP byte stream of each
-# capture as ``<stem>.server.bin.gz`` / ``<stem>.client.bin.gz``. CI fetches
-# those from the ``aim-streams-v1`` release into AIM_STREAMS_DIR. Locally a
-# raw .pcapng in ~/Downloads (or QUICKSCOPE_AIM_CAPTURES) works too.
+# The live-view replays use trimmed captures committed under
+# docs/protocol/captures. The pull/download replays need full device captures,
+# which are not committed (they carry laptop MAC/IP and unrelated WiFi
+# traffic); scripts/extract_aim_streams.py keeps just the AiM TCP byte stream
+# of each as ``<stem>.server.bin.gz`` / ``<stem>.client.bin.gz``. CI fetches
+# those from the ``aim-streams-v1`` release into AIM_STREAMS_DIR when it
+# exists. Locally a raw .pcapng in ~/Downloads (or QUICKSCOPE_AIM_CAPTURES)
+# works too.
 
 AIM_STREAMS_DIR = FIXTURES_DIR / "aim_streams"
 
 
 def _capture_roots() -> list[Path]:
-    import os
-
     roots = [os.environ.get("QUICKSCOPE_AIM_CAPTURES", ""), AIM_STREAMS_DIR, REPO_ROOT, Path.home() / "Downloads"]
     return [Path(r) for r in roots if r]
 
@@ -337,18 +392,27 @@ def synthetic_log():
 
 
 @pytest.fixture
-def client_with_synthetic_log(monkeypatch, synthetic_log):
-    """TestClient whose parser returns ``synthetic_log`` for any uploaded bytes.
-
-    Runs the full app lifespan (startup hooks included) like a real launch.
-    """
-    from fastapi.testclient import TestClient
-
-    import state as state_module
+def api_client():
+    """TestClient on the real app, startup hooks included, like a real launch."""
     from main import app
 
-    monkeypatch.setattr(state_module, "parse_file", lambda *a, **k: synthetic_log)
-    for mod in ("routes.analysis", "routes.sessions"):
-        monkeypatch.setattr(f"{mod}.parse_file", lambda *a, **k: synthetic_log)
-    with TestClient(app) as c:
+    with LocalTestClient(app) as c:
         yield c
+
+
+@pytest.fixture
+def parser_returns(monkeypatch):
+    """``parser_returns(log)`` makes every parse of uploaded bytes return ``log``."""
+
+    def _returns(log):
+        for target in ("state.parse_file", "routes.analysis.parse_file", "routes.sessions.parse_file"):
+            monkeypatch.setattr(target, lambda *a, **k: log)
+
+    return _returns
+
+
+@pytest.fixture
+def client_with_synthetic_log(api_client, parser_returns, synthetic_log):
+    """``api_client`` whose parser returns ``synthetic_log`` for any uploaded bytes."""
+    parser_returns(synthetic_log)
+    return api_client

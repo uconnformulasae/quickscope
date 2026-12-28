@@ -1,12 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import '../../test/dom-setup';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { createRef, useState } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { describeChannel } from '../../lib/channel-dictionary';
 import { buildLabelIndex } from '../../lib/formula-text';
 import { FormulaInput, type FormulaInputHandle } from './FormulaInput';
-
-afterEach(cleanup);
 
 const codes = ['FBrakePressure', 'RBrakePressCorr', 'Pack_Voltage', 'GPS Speed'];
 const channels = codes.map(c => describeChannel(c, 'ev'));

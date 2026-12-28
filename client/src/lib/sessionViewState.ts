@@ -4,7 +4,7 @@
  * session reopens the way it was left. Channels are stored by name — ids
  * are assigned at load time and derived ids are regenerated.
  */
-import type { ActiveChannel, AnalysisTab, ChartMode, DerivedChannel, TimeRange, ViewMode } from './useXRKStore';
+import type { ActiveChannel, AnalysisTab, AppState, ChartMode, DerivedChannel, TimeRange, ViewMode } from './useXRKStore';
 import type { XRKSession } from './xrk-parser';
 
 export const MAX_SAVED_SESSIONS = 50;
@@ -22,15 +22,8 @@ export interface SavedSessionView {
   selectedLaps: number[];
 }
 
-export interface SessionViewFields {
-  activeChannels: ActiveChannel[];
-  derivedChannels: DerivedChannel[];
-  chartMode: ChartMode;
-  viewMode: ViewMode;
-  analysisTab: AnalysisTab;
-  viewRange: TimeRange | null;
-  selectedLaps: number[];
-}
+export type SessionViewFields = Pick<AppState,
+  'activeChannels' | 'derivedChannels' | 'chartMode' | 'viewMode' | 'analysisTab' | 'viewRange' | 'selectedLaps'>;
 
 export function captureSessionView(view: SessionViewFields, session: XRKSession): SavedSessionView {
   const channels: SavedSessionView['channels'] = [];

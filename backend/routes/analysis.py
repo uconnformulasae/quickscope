@@ -1,7 +1,6 @@
 """Analysis routes — upload, channel data, laps, GPS, export, derived channels."""
 
 import asyncio
-import math
 import os
 import time
 import uuid
@@ -9,19 +8,24 @@ import uuid
 import numpy as np
 
 from fastapi import APIRouter, UploadFile, File, Query, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from parsers.isolated import ParseError
 from sanitize import (
-    InvalidInput, clean_text, is_finite_number,
+    InvalidInput, clean_text, is_finite_number, sanitize_filename,
     validate_channel_payload,
 )
-from parsers.parse_gate import PRIORITY_INTERACTIVE
-from services import session_store, lap_detection, upload_log, gps_preview, derived_eval
-from services.session_cache import session_cache
+from routes.sessions import parsed_session
+from services import (
+    session_store, lap_detection, upload_log, gps_preview, derived_eval,
+    binary_arrays,
+)
+from services.csv_export import parse_export_query, streaming_csv_response
 from state import (
-    state, logger, CHART_COLORS,
-    parse_file, extract_session_info, parse_recorded_at,
-    sanitize_filename, channel_meta, channel_data, channel_arrays, interpolate,
+    state, logger,
+    parse_file, extract_session_info,
+    channel_meta, channel_data, channel_arrays, channel_columns, gps_channel_names,
 )
 
 router = APIRouter(prefix="/api")
@@ -70,22 +74,20 @@ async def upload_file(
     # Logged and echoed as-is otherwise: strip control characters and bound it.
     raw_filename = clean_text(file.filename or "", max_len=255, truncate=True)
 
-    if not raw_filename or not raw_filename.lower().endswith((".xrk", ".xrz")):
+    def record(status: upload_log.UploadStatus, name: str, size: int = 0, error: str | None = None) -> None:
         upload_log.record(
-            filename=raw_filename, size=0, duration_s=time.monotonic() - started,
-            client_ip=client_ip, user_agent=user_agent,
-            status="upload_failed", error="invalid extension",
+            filename=name, size=size, duration_s=time.monotonic() - started,
+            client_ip=client_ip, user_agent=user_agent, status=status, error=error,
         )
+
+    if not raw_filename or not raw_filename.lower().endswith((".xrk", ".xrz")):
+        record("upload_failed", raw_filename, error="invalid extension")
         raise HTTPException(400, "Only .xrk/.xrz files are supported")
 
     try:
         filename = sanitize_filename(raw_filename)
     except ValueError:
-        upload_log.record(
-            filename=raw_filename, size=0, duration_s=time.monotonic() - started,
-            client_ip=client_ip, user_agent=user_agent,
-            status="upload_failed", error="invalid filename",
-        )
+        record("upload_failed", raw_filename, error="invalid filename")
         raise HTTPException(400, "Invalid filename")
 
     # A re-upload replaces the stored session. Reuse its exact filename so a
@@ -102,11 +104,7 @@ async def upload_file(
     try:
         size = await _save_upload(file, tmp_dest)
     except _UploadTooLarge:
-        upload_log.record(
-            filename=filename, size=MAX_UPLOAD_BYTES, duration_s=time.monotonic() - started,
-            client_ip=client_ip, user_agent=user_agent,
-            status="upload_failed", error="file too large",
-        )
+        record("upload_failed", filename, MAX_UPLOAD_BYTES, "file too large")
         raise HTTPException(413, f"File is larger than {MAX_UPLOAD_BYTES // (1024 * 1024)} MB")
 
     # Parse before replacing: a bad re-upload must not destroy the stored session file.
@@ -119,32 +117,40 @@ async def upload_file(
     except Exception as exc:
         tmp_dest.unlink(missing_ok=True)
         logger.exception("Failed to parse uploaded file")
-        upload_log.record(
-            filename=filename, size=size, duration_s=time.monotonic() - started,
-            client_ip=client_ip, user_agent=user_agent,
-            status="parse_failed", error=str(exc)[:200],
-        )
+        record("parse_failed", filename, size, str(exc)[:200])
         if isinstance(exc, _NotAnXrkFile):
             raise HTTPException(400, "Not a valid XRK/XRZ file")
+        if isinstance(exc, ParseError):
+            # The file beat the parser (fault, timeout, oversized .xrz): the
+            # upload is at fault, not the backend, so this is not a 500.
+            raise HTTPException(422, "Could not read this XRK/XRZ file")
         raise HTTPException(500, "Failed to parse file")
 
-    info = await asyncio.to_thread(extract_session_info, log, filename)
+    info = await asyncio.to_thread(extract_session_info, log)
     meta = info["metadata"]
 
-    # Looked up again and added under one lock: two uploads of the same new
-    # name finishing together must end up as one session, not two entries
-    # for one file.
-    entry, _created = session_store.get_or_add_session(
-        filename=filename,
-        source="manual_upload",
+    fields = dict(
         local_path=str(dest),
         track_name=meta.get("venue", ""),
         driver_name=meta.get("driver", ""),
         vehicle_name=meta.get("vehicle", ""),
-        recorded_at=parse_recorded_at(meta.get("date", ""), meta.get("time", "")),
+        recorded_at=info["recordedAt"],
         duration_s=info["durationMs"] / 1000,
         lap_count=info["lapCount"],
     )
+    # Looked up again and added under one lock: two uploads of the same new
+    # name finishing together must end up as one session, not two entries
+    # for one file.
+    entry, created = session_store.get_or_add_session(
+        filename=filename, source="manual_upload", **fields,
+    )
+    if not created:
+        # The file under this name was just replaced: describe the new log.
+        # A device-pulled session keeps the logger's date, which load_session
+        # treats as authoritative over the file's own date fields.
+        if entry.get("source") == "aim_device" and entry.get("recorded_at"):
+            fields.pop("recorded_at")
+        entry = session_store.update_session(entry["id"], **fields) or entry
     state.activate(entry["id"], log, filename, dest)
 
     try:
@@ -152,10 +158,7 @@ async def upload_file(
     except Exception:
         logger.exception("Failed to warm GPS preview cache for %s", filename)
 
-    upload_log.record(
-        filename=filename, size=size, duration_s=time.monotonic() - started,
-        client_ip=client_ip, user_agent=user_agent, status="ok",
-    )
+    record("ok", filename, size)
     logger.info(
         "upload ok: %s (%d bytes in %.2fs from %s)",
         filename, size, time.monotonic() - started, client_ip,
@@ -174,6 +177,10 @@ def get_upload_log():
 # These routes are plain ``def`` on purpose: FastAPI runs them in its thread
 # pool, so converting a large session never stalls the event loop that also
 # carries the live WebSocket and the device keep-alive.
+#
+# Routes that return sample arrays build their JSONResponse directly: the
+# arrays hold only ints and finite floats, and FastAPI's jsonable_encoder
+# walk over every sample costs more than encoding them.
 
 def _active_log():
     log = state.log
@@ -191,77 +198,51 @@ def _log_for(session_id: str | None):
     """
     if not session_id or session_id == state.session_id:
         return _active_log()
-    entry = session_store.get_session(session_id)
-    if not entry:
-        raise HTTPException(404, "Session not found")
-    local_path = session_store.repair_session_path(session_id, entry)
-    if local_path is None:
-        raise HTTPException(400, "Session file not available locally. Pull it first.")
-    try:
-        return session_cache.get_or_load(
-            session_id, local_path, lambda: parse_file(local_path, PRIORITY_INTERACTIVE),
-        )
-    except Exception:
-        logger.exception("Failed to parse session file")
-        raise HTTPException(500, "Failed to parse session file")
+    return parsed_session(session_id, parse_file)[1]
 
 
 @router.get("/channels")
 def get_channels(session_id: str | None = Query(None)):
-    log = _log_for(session_id)
-    channels = []
-    for i, (name, table) in enumerate(sorted(log.channels.items())):
-        cm = channel_meta(name, table)
-        channels.append({
-            "name": name,
-            "units": cm["units"],
-            "sampleCount": table.num_rows,
-            "color": CHART_COLORS[i % len(CHART_COLORS)],
-            "index": i,
-        })
-    return {"channels": channels}
+    return {"channels": extract_session_info(_log_for(session_id))["channels"]}
 
 
 @router.get("/data")
-def get_channel_data(channels: str = Query(...), session_id: str | None = Query(None)):
+def get_channel_data(
+    request: Request, channels: str = Query(...), session_id: str | None = Query(None),
+):
     log = _log_for(session_id)
-
     names = [n.strip() for n in channels.split(",") if n.strip()]
-    result = {}
-    for name in names:
-        if name in log.channels:
-            result[name] = channel_data(name, log.channels[name], drop_gaps=True)
-    return result
+    present = [name for name in names if name in log.channels]
+
+    if binary_arrays.wants_binary(request):
+        # Timestamps then values per channel, in the order the query lists them.
+        arrays = []
+        for name in present:
+            arrays.extend(channel_columns(name, log.channels[name]))
+        return binary_arrays.response({"names": present}, arrays)
+
+    return JSONResponse({
+        name: channel_data(name, log.channels[name], drop_gaps=True)
+        for name in present
+    })
 
 
 # ─── Laps & GPS ──────────────────────────────────────────────────────────────
 
 @router.get("/laps")
 def get_laps(session_id: str | None = Query(None)):
-    log = _log_for(session_id)
-
-    def _channel_data(name: str):
-        if name in log.channels:
-            return channel_data(name, log.channels[name])
-        return None
-
-    laps, source = lap_detection.detect_laps(log, _channel_data)
+    laps, source = lap_detection.detect_laps(_log_for(session_id))
     return {"laps": laps, "source": source}
 
 
-@router.get("/gps")
-def get_gps(session_id: str | None = Query(None)):
-    """GPS trail in session time -- the same clock as every other channel, so
-    the map cursor lines up with the chart even when GPS starts late."""
-    log = _log_for(session_id)
-
+def _gps_track(log) -> tuple[dict[str, np.ndarray], str] | None:
+    """``({"timestamps", "lat", "lon", "speed"?}, speed_units)``, or None with no trail."""
     ch = log.channels
-    lat_name = next((n for n in ch if "latitude" in n.lower()), None)
-    lon_name = next((n for n in ch if "longitude" in n.lower()), None)
+    lat_name, lon_name = gps_channel_names(ch)
     speed_name = next((n for n in ch if "gps" in n.lower() and "speed" in n.lower()), None)
 
     if not lat_name or not lon_name:
-        return {"gps": None}
+        return None
 
     ts, lat = channel_arrays(lat_name, ch[lat_name])
     _, lon = channel_arrays(lon_name, ch[lon_name])
@@ -272,26 +253,47 @@ def get_gps(session_id: str | None = Query(None)):
     with np.errstate(invalid="ignore"):
         valid = (np.abs(lat) > 0.1) & (np.abs(lon) > 0.1)
     if not valid.any():
-        return {"gps": None}
-    ts = ts[valid]
+        return None
 
-    speed = None
+    cols = {"timestamps": ts[valid], "lat": lat[valid], "lon": lon[valid]}
+    units = ""
     if speed_name:
         # Match speed to the fix by time: the speed channel can run at a different rate.
-        sts, svals = channel_arrays(speed_name, ch[speed_name])
-        finite = np.isfinite(svals)
-        sts, svals = sts[finite], svals[finite]
-        speed = np.interp(ts, sts, svals).tolist() if len(sts) else [0.0] * len(ts)
+        sts, svals = channel_columns(speed_name, ch[speed_name])
+        cols["speed"] = (
+            np.interp(cols["timestamps"], sts, svals) if len(sts)
+            else np.zeros(len(cols["timestamps"]))
+        )
+        units = channel_meta(speed_name, ch[speed_name])["units"]
+    return cols, units
 
-    return {"gps": {
-        "timestamps": ts.tolist(),
-        "lat": lat[valid].tolist(),
-        "lon": lon[valid].tolist(),
+
+@router.get("/gps")
+def get_gps(request: Request, session_id: str | None = Query(None)):
+    """GPS trail in session time -- the same clock as every other channel, so
+    the map cursor lines up with the chart even when GPS starts late."""
+    track = _gps_track(_log_for(session_id))
+
+    if binary_arrays.wants_binary(request):
+        if track is None:
+            return binary_arrays.response({"gps": None}, [])
+        cols, units = track
+        # Arrays in _gps_track's key order: timestamps, lat, lon, speed if any.
+        meta = {"hasSpeed": "speed" in cols, "speedUnits": units}
+        return binary_arrays.response({"gps": meta}, list(cols.values()))
+
+    if track is None:
+        return JSONResponse({"gps": None})
+    cols, units = track
+    return JSONResponse({"gps": {
+        "timestamps": cols["timestamps"].tolist(),
+        "lat": cols["lat"].tolist(),
+        "lon": cols["lon"].tolist(),
         # null (not zeros) when the session has no GPS speed channel; units let
         # the client convert the trail colours.
-        "speed": speed,
-        "speedUnits": channel_meta(speed_name, ch[speed_name])["units"] if speed_name else "",
-    }}
+        "speed": cols["speed"].tolist() if "speed" in cols else None,
+        "speedUnits": units,
+    }})
 
 
 # ─── Export ──────────────────────────────────────────────────────────────────
@@ -301,8 +303,6 @@ def export_csv(channels: str = Query(...), convert: str | None = Query(None)):
     """``convert`` (optional) is JSON ``{name: {"unit", "scale", "offset"}}``:
     the client's display-unit conversion, applied as ``value * scale + offset``."""
     log = _active_log()
-
-    from services.csv_export import parse_export_query, streaming_csv_response
 
     try:
         names, conversions = parse_export_query(channels, convert)
@@ -327,11 +327,6 @@ _MAX_EXPRESSION_LEN = 50_000
 _EVAL_TIMEOUT_SECONDS = 10
 
 
-def _interp_helper(ch_data, t):
-    """Interpolate channel value at timestamp t (wrapper for derived channel sandbox)."""
-    return interpolate(ch_data["timestamps"], ch_data["values"], t) or 0.0
-
-
 class DerivedChannelRequest(BaseModel):
     expression: str
     channels: dict  # { channelName: { timestamps: [...], values: [...] } }
@@ -353,11 +348,7 @@ def evaluate_derived_channel(body: DerivedChannelRequest):
         raise HTTPException(400, str(e))
 
     try:
-        local_vars = derived_eval.run(
-            body.expression, body.channels,
-            np=np, math_module=math, interpolate=_interp_helper,
-            timeout=_EVAL_TIMEOUT_SECONDS,
-        )
+        local_vars = derived_eval.run(body.expression, body.channels, timeout=_EVAL_TIMEOUT_SECONDS)
     except derived_eval.ScriptRejected as e:
         raise HTTPException(400, str(e))
     except TimeoutError:
@@ -375,7 +366,6 @@ def evaluate_derived_channel(body: DerivedChannelRequest):
     ts_out = result["timestamps"]
     vals_out = result["values"]
 
-    # Convert numpy arrays to lists if needed
     if hasattr(ts_out, "tolist"):
         ts_out = ts_out.tolist()
     if hasattr(vals_out, "tolist"):
@@ -386,7 +376,6 @@ def evaluate_derived_channel(body: DerivedChannelRequest):
     if len(ts_out) != len(vals_out):
         raise HTTPException(400, "timestamps and values must have the same length")
 
-    # Filter non-finite values
     clean_ts = []
     clean_vals = []
     for t, v in zip(ts_out, vals_out):
@@ -394,4 +383,4 @@ def evaluate_derived_channel(body: DerivedChannelRequest):
             clean_ts.append(float(t))
             clean_vals.append(float(v))
 
-    return {"timestamps": clean_ts, "values": clean_vals}
+    return JSONResponse({"timestamps": clean_ts, "values": clean_vals})

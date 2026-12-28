@@ -1,21 +1,22 @@
-"""
-QuickScope — Python/libxrk backend
-Parses .xrk files using libxrk and serves channel data via FastAPI.
-Multi-session with local persistence and AiM device integration.
+"""QuickScope backend: the FastAPI app, its middleware and routers.
+
+Run by entry.py (desktop builds) or ``uvicorn main:app``.
 """
 
 import logging
-import os
+import sys
+import threading
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from origins import ALLOWED_ORIGINS, ALLOWED_ORIGIN_REGEX, LocalOnlyMiddleware
+from auth import TOKEN_HEADER, TokenMiddleware, health_proof
+from origins import ALLOWED_ORIGINS, LocalOnlyMiddleware
+from parsers import isolated, parse_cache
 from routes import sessions, analysis, settings, live, live_layouts
 from services import session_store
 from services.aim_live_logging import setup_aim_live_file_logging
-
-from contextlib import asynccontextmanager
 
 logging.basicConfig(
     level=logging.INFO,
@@ -35,30 +36,48 @@ async def lifespan(app: FastAPI):
             result["pruned"],
             result["cleaned"],
         )
+    stale_uploads = session_store.sweep_upload_temp_files()
+    if stale_uploads:
+        logger.info("Removed %d unfinished upload file(s)", stale_uploads)
+    parse_cache.sweep()
+    if getattr(sys, "frozen", False):
+        # Only packaged builds: a dev server or a test may never parse, so it
+        # should not pay for an idle child. A thread, because spawning
+        # re-executes the bundled binary.
+        threading.Thread(target=isolated.prewarm, name="quickscope-parse-prewarm", daemon=True).start()
     yield
+    isolated.shutdown()
 
 
 app = FastAPI(title="QuickScope Backend", lifespan=lifespan)
+
+# Innermost: CORS answers a preflight before the token is checked, and a 401
+# still goes out with the headers that let the browser read it (see auth.py).
+app.add_middleware(TokenMiddleware)
 
 # Only the local UI may call the API from a browser (see origins.py).
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
-    allow_origin_regex=ALLOWED_ORIGIN_REGEX,
     allow_methods=["*"],
-    allow_headers=["*"],
+    allow_headers=["*", TOKEN_HEADER],
 )
 
 # Added last so it runs first: a foreign Host or Origin never reaches a route.
 app.add_middleware(LocalOnlyMiddleware)
 
 
-
 @app.get("/api/health")
-def health() -> dict:
+def health(nonce: str | None = None) -> dict:
     """Identifies this server. The desktop shell waits for exactly this answer,
-    so some other program on the port can't be mistaken for the backend."""
-    return {"app": "quickscope"}
+    so some other program on the port can't be mistaken for the backend.
+
+    Answering 200 is easy to fake, so the shell also sends a one-off ``nonce``
+    and checks the returned proof, which needs this launch's token."""
+    if nonce is None:
+        return {"app": "quickscope"}
+    proof = health_proof(nonce)
+    return {"app": "quickscope"} | ({"proof": proof} if proof else {})
 
 
 app.include_router(sessions.router)
@@ -66,11 +85,3 @@ app.include_router(analysis.router)
 app.include_router(settings.router)
 app.include_router(live.router)
 app.include_router(live_layouts.router)
-
-
-if __name__ == "__main__":
-    import uvicorn
-
-    host = os.environ.get("QUICKSCOPE_HOST", "127.0.0.1")
-    port = int(os.environ.get("QUICKSCOPE_PORT", "8000"))
-    uvicorn.run(app, host=host, port=port)

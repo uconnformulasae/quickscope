@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyChannelColors, CHANNEL_PALETTE, effectiveChannelColor } from './channelColors';
-import { makeChannel, makeSession } from '../test-fixtures';
+import { makeChannel, makeSession } from '../test/fixtures';
 
 const none = { dark: {}, light: {} };
 

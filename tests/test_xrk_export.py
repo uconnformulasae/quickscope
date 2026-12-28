@@ -7,12 +7,25 @@ from pathlib import Path
 
 import pytest
 
+from services import xrk_export
 from services.xrk_export import (
+    MAX_INFLATED_BYTES,
     export_xrk_filename,
+    inflate_xrz_chunks,
     is_zlib_xrz_payload,
     quickscope_export_basename,
     read_xrk_export_bytes,
 )
+
+
+def zeros_xrz(size: int) -> bytes:
+    """A .xrz payload that inflates to ``size`` bytes of zeros."""
+    compressor = zlib.compressobj()
+    block = b"\0" * (1024 * 1024)
+    out = bytearray()
+    for _ in range(size // len(block)):
+        out += compressor.compress(block)
+    return bytes(out + compressor.flush())
 
 
 def test_export_xrk_filename_replaces_xrz():
@@ -79,3 +92,24 @@ def test_read_xrk_export_bytes_bad_xrz(tmp_path: Path):
 
     with pytest.raises(ValueError, match="decompress"):
         read_xrk_export_bytes(bad)
+
+
+def test_inflating_stops_at_the_size_cap():
+    """A small .xrz must not be allowed to inflate to any size it likes."""
+    raw = zeros_xrz(MAX_INFLATED_BYTES + 1024 * 1024)
+    assert len(raw) < 1024 * 1024
+
+    inflated = 0
+    with pytest.raises(ValueError, match="inflates past"):
+        for chunk in inflate_xrz_chunks(raw):
+            inflated += len(chunk)
+    assert inflated <= MAX_INFLATED_BYTES
+
+
+def test_export_rejects_an_xrz_that_inflates_past_the_cap(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(xrk_export, "MAX_INFLATED_BYTES", 2 * 1024 * 1024)
+    xrz = tmp_path / "bomb.xrz"
+    xrz.write_bytes(zeros_xrz(4 * 1024 * 1024))
+
+    with pytest.raises(ValueError, match="inflates past"):
+        read_xrk_export_bytes(xrz)

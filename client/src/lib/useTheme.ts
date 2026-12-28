@@ -1,9 +1,10 @@
 import { useState, useCallback, useEffect } from 'react';
 
-type Theme = 'dark' | 'light';
+export type Theme = 'dark' | 'light';
 const STORAGE_KEY = 'quickscope-theme';
 
-function getInitialTheme(): Theme {
+/** The saved theme, dark when none is saved or storage is unavailable. */
+export function getInitialTheme(): Theme {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved === 'light' || saved === 'dark') return saved;

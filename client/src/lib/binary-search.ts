@@ -58,6 +58,24 @@ export function nearestSampleIndex(samples: ChannelSample[], tMs: number): numbe
   return i > 0 && Math.abs(samples[i - 1].timestamp - tMs) < Math.abs(samples[i].timestamp - tMs) ? i - 1 : i;
 }
 
+/** Each x sample's value paired with the value of the y sample nearest in time
+ *  (the later one on a tie); x samples with no y sample within `maxDeltaMs`
+ *  are dropped. */
+export function pairByNearestTime(
+  x: ChannelSample[], y: ChannelSample[], maxDeltaMs: number,
+): { xs: number[]; ys: number[] } {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (const s of x) {
+    const j = nearestSampleIndex(y, s.timestamp);
+    if (j !== -1 && Math.abs(y[j].timestamp - s.timestamp) <= maxDeltaMs) {
+      xs.push(s.value);
+      ys.push(y[j].value);
+    }
+  }
+  return { xs, ys };
+}
+
 /** Samples with startMs <= timestamp <= endMs, found by bisection instead of
  *  testing every sample. */
 export function samplesInRange(samples: ChannelSample[], startMs: number, endMs: number): ChannelSample[] {

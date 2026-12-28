@@ -1,18 +1,18 @@
-/**
- * QuickScope API Client
- * Communicates with the Python/libxrk backend
- */
+/** Client for the QuickScope backend's HTTP and WebSocket API. */
 
+import { ARRAYS_MEDIA_TYPE, decodeArrays, toNumbers, type DecodedArrays } from './binaryArrays';
 import { filenameFromContentDisposition } from './contentDisposition';
-import type { LapSource } from './xrk-parser';
+import type { ChannelData, LapSource, SessionMetadata } from './xrk-parser';
 
 export type { LapSource };
 
-// In packaged Electron builds, preload.js injects window.__QUICKSCOPE_BACKEND__.
+// In packaged Electron builds, preload.cjs injects window.__QUICKSCOPE_BACKEND__
+// and window.__QUICKSCOPE_TOKEN__.
 // In browser dev (`npm run dev`), fall back to the current hostname on port 8000.
 declare global {
   interface Window {
     __QUICKSCOPE_BACKEND__?: string;
+    __QUICKSCOPE_TOKEN__?: string;
   }
 }
 
@@ -22,10 +22,67 @@ export const API_BASE =
   (typeof window !== 'undefined' && window.__QUICKSCOPE_BACKEND__) ||
   `${isHttps ? 'https' : 'http'}://${typeof window !== 'undefined' ? window.location.hostname : 'localhost'}:8000`;
 
-/** The server's own explanation (`detail`) when it sent one, else `<fallback>: <status>`. */
+const TOKEN_HEADER = 'X-QuickScope-Token';
+/** Named alongside the token in the WebSocket handshake; see backend/auth.py. */
+const WS_SUBPROTOCOL = 'quickscope';
+const TOKEN_STORAGE_KEY = 'quickscope.apiToken';
+
+/** This launch's API token, when the backend was started with one.
+ *
+ * The desktop shell hands it to the preload. A browser reaching a LAN backend
+ * gets it from a `#token=...` fragment, which browsers never send to a server:
+ * it is moved straight into this tab's sessionStorage and out of the URL.
+ */
+function readToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  if (window.__QUICKSCOPE_TOKEN__) return window.__QUICKSCOPE_TOKEN__;
+  const fromFragment = new URLSearchParams(window.location.hash.slice(1)).get('token');
+  if (fromFragment) {
+    window.sessionStorage?.setItem(TOKEN_STORAGE_KEY, fromFragment);
+    window.history?.replaceState(null, '', window.location.pathname + window.location.search);
+    return fromFragment;
+  }
+  return window.sessionStorage?.getItem(TOKEN_STORAGE_KEY) ?? null;
+}
+
+const API_TOKEN = readToken();
+
+/** Every HTTP call to the backend goes through here, so each one is authorized. */
+function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const headers = { ...init.headers, ...(API_TOKEN ? { [TOKEN_HEADER]: API_TOKEN } : {}) };
+  return fetch(`${API_BASE}${path}`, { ...init, headers });
+}
+
+/** The server's own explanation (`detail`) when it sent one, else `<fallback>: <status>`.
+ *  FastAPI's validation errors put a list in `detail`, which is not a message. */
 async function detailError(res: Response, fallback: string): Promise<Error> {
   const err = await res.json().catch(() => ({ detail: res.statusText }));
-  return new Error(err.detail || `${fallback}: ${res.status}`);
+  return new Error((typeof err.detail === 'string' && err.detail) || `${fallback}: ${res.status}`);
+}
+
+/** GET `path` and read JSON, or throw `<fallback>: <status>`. */
+async function getJson<T>(path: string, fallback: string): Promise<T> {
+  const res = await apiFetch(path);
+  if (!res.ok) throw new Error(`${fallback}: ${res.status}`);
+  return res.json();
+}
+
+/** GET `path` as binary sample arrays, or throw `<fallback>: <status>`. */
+async function getArrays<Meta>(path: string, fallback: string): Promise<DecodedArrays<Meta>> {
+  const res = await apiFetch(path, { headers: { Accept: ARRAYS_MEDIA_TYPE } });
+  if (!res.ok) throw new Error(`${fallback}: ${res.status}`);
+  return decodeArrays<Meta>(await res.arrayBuffer());
+}
+
+/** Send `body` as JSON and read the response, or throw the server's reason. */
+async function sendJson<T>(method: 'POST' | 'PUT', path: string, body: unknown, fallback: string): Promise<T> {
+  const res = await apiFetch(path, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw await detailError(res, fallback);
+  return res.json();
 }
 
 // The session this window is showing. Sent with every data request so the
@@ -42,18 +99,8 @@ function dataSessionParam(prefix: '?' | '&'): string {
   return dataSessionId ? `${prefix}session_id=${encodeURIComponent(dataSessionId)}` : '';
 }
 
-// ─── Types ──────────────────────────────────────────────────────────────────
-
 export interface SessionInfo {
-  metadata: {
-    vehicle: string;
-    driver: string;
-    date: string;
-    time: string;
-    venue: string;
-    championship: string;
-    sessionType: string;
-  };
+  metadata: SessionMetadata;
   channels: {
     name: string;
     units: string;
@@ -66,15 +113,6 @@ export interface SessionInfo {
   totalSamples: number;
   lapCount: number;
   recordedAt?: string | null;
-  /** Set by the upload endpoint: id of the stored session. */
-  sessionId?: string;
-}
-
-export interface ChannelDataResponse {
-  [channelName: string]: {
-    timestamps: number[];
-    values: number[];
-  };
 }
 
 export interface GPSData {
@@ -133,47 +171,31 @@ export interface Settings {
   aim_device_port: number;
 }
 
-// ─── Session Management ─────────────────────────────────────────────────────
-
-export async function listSessions(): Promise<LocalSession[]> {
-  const res = await fetch(`${API_BASE}/api/sessions`);
-  if (!res.ok) throw new Error(`Failed to list sessions: ${res.status}`);
-  return res.json();
+export function listSessions(): Promise<LocalSession[]> {
+  return getJson('/api/sessions', 'Failed to list sessions');
 }
 
 export async function loadSession(sessionId: string): Promise<SessionInfo> {
-  const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/load`, { method: 'POST' });
+  const res = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/load`, { method: 'POST' });
   if (!res.ok) throw await detailError(res, 'Load failed');
   return res.json();
 }
 
-export async function renameSession(sessionId: string, filename: string): Promise<LocalSession> {
-  const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/rename`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ filename }),
-  });
-  if (!res.ok) throw await detailError(res, 'Rename failed');
-  return res.json();
+export function renameSession(sessionId: string, filename: string): Promise<LocalSession> {
+  return sendJson('POST', `/api/sessions/${encodeURIComponent(sessionId)}/rename`, { filename }, 'Rename failed');
 }
 
 export async function deleteSession(sessionId: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
+  const res = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
   if (!res.ok) throw new Error(`Delete failed: ${res.status}`);
 }
 
-// ─── AiM Device ─────────────────────────────────────────────────────────────
-
-export async function getAimStatus(): Promise<AimStatus> {
-  const res = await fetch(`${API_BASE}/api/aim/status`);
-  if (!res.ok) throw new Error(`Failed to get AiM status: ${res.status}`);
-  return res.json();
+export function getAimStatus(): Promise<AimStatus> {
+  return getJson('/api/aim/status', 'Failed to get AiM status');
 }
 
-export async function listAimSessions(): Promise<{ ok: boolean; sessions: AimSession[]; error?: string }> {
-  const res = await fetch(`${API_BASE}/api/aim/sessions`);
-  if (!res.ok) throw new Error(`Failed to list AiM sessions: ${res.status}`);
-  return res.json();
+export function listAimSessions(): Promise<{ ok: boolean; sessions: AimSession[]; error?: string }> {
+  return getJson('/api/aim/sessions', 'Failed to list AiM sessions');
 }
 
 export type AimIndexStatus = 'pending' | 'running' | 'ok' | 'failed';
@@ -181,30 +203,19 @@ export type AimIndexStatus = 'pending' | 'running' | 'ok' | 'failed';
 export interface AimPullProgress {
   /** True only while the device is being read; indexing continues afterwards. */
   active: boolean;
-  filenames: string[];
   file_index: number;
-  file_count: number;
   filename: string;
   bytes_received: number;
   bytes_total: number;
-  phase: 'idle' | 'download';
   indexing: Record<string, AimIndexStatus>;
 }
 
-export async function fetchAimPullProgress(): Promise<AimPullProgress> {
-  const res = await fetch(`${API_BASE}/api/aim/pull/progress`);
-  if (!res.ok) throw new Error(`Failed to fetch AiM pull progress: ${res.status}`);
-  return res.json();
+export function fetchAimPullProgress(): Promise<AimPullProgress> {
+  return getJson('/api/aim/pull/progress', 'Failed to fetch AiM pull progress');
 }
 
-export async function pullFromAim(filenames: string[]): Promise<AimPullResponse> {
-  const res = await fetch(`${API_BASE}/api/aim/pull`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ filenames }),
-  });
-  if (!res.ok) throw await detailError(res, 'AiM pull failed');
-  return res.json();
+export function pullFromAim(filenames: string[]): Promise<AimPullResponse> {
+  return sendJson('POST', '/api/aim/pull', { filenames }, 'AiM pull failed');
 }
 
 export interface AimPullResult {
@@ -238,34 +249,17 @@ export interface AimPullLogEntry {
 }
 
 export async function fetchAimPullLog(): Promise<AimPullLogEntry[]> {
-  const res = await fetch(`${API_BASE}/api/aim/pull/log`);
-  if (!res.ok) throw new Error(`Failed to fetch AiM pull log: ${res.status}`);
-  const data = await res.json();
-  return data.entries;
+  const { entries } = await getJson<{ entries: AimPullLogEntry[] }>('/api/aim/pull/log', 'Failed to fetch AiM pull log');
+  return entries;
 }
 
-// ─── Settings ───────────────────────────────────────────────────────────────
-
-export async function getSettings(): Promise<Settings> {
-  const res = await fetch(`${API_BASE}/api/settings`);
-  if (!res.ok) throw new Error(`Failed to get settings: ${res.status}`);
-  return res.json();
+export function getSettings(): Promise<Settings> {
+  return getJson('/api/settings', 'Failed to get settings');
 }
 
-export async function updateSettings(settings: Partial<Settings>): Promise<Settings> {
-  const res = await fetch(`${API_BASE}/api/settings`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(settings),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(typeof err.detail === 'string' ? err.detail : `Failed to update settings: ${res.status}`);
-  }
-  return res.json();
+export function updateSettings(settings: Partial<Settings>): Promise<Settings> {
+  return sendJson('PUT', '/api/settings', settings, 'Failed to update settings');
 }
-
-// ─── Analysis (existing — operate on loaded session) ────────────────────────
 
 export interface UploadProgress {
   loaded: number;
@@ -279,19 +273,20 @@ export interface UploadProgress {
 /**
  * Upload an .xrk/.xrz file with progress reporting.
  *
- * Uses XMLHttpRequest because the standard `fetch` API has no upload-progress
- * event in browsers. This is critical for diagnosing the "phone uploads were
- * slow and never showed up" report — we now show byte progress + rate +
- * ETA in the UI, and a stalled connection becomes obvious instead of
- * looking like a hung tab.
+ * Uses XMLHttpRequest because `fetch` has no upload-progress event in
+ * browsers. The UI shows bytes, rate and ETA, so a slow or stalled upload
+ * (from a phone at the track, say) is visible instead of looking like a
+ * hung tab.
  */
 export async function uploadFile(
   file: File,
   onProgress?: (p: UploadProgress) => void,
-): Promise<SessionInfo> {
+): Promise<SessionInfo & { sessionId: string }> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `${API_BASE}/api/upload`, true);
+    // The one call that isn't `fetch`, so it needs the token set by hand.
+    if (API_TOKEN) xhr.setRequestHeader(TOKEN_HEADER, API_TOKEN);
 
     let lastSampleTime = performance.now();
     let lastSampleBytes = 0;
@@ -360,40 +355,45 @@ export interface UploadLogEntry {
 }
 
 export async function fetchUploadLog(): Promise<UploadLogEntry[]> {
-  const res = await fetch(`${API_BASE}/api/uploads/log`);
-  if (!res.ok) throw new Error(`Failed to fetch upload log: ${res.status}`);
-  const data = await res.json();
-  return data.entries;
+  const { entries } = await getJson<{ entries: UploadLogEntry[] }>('/api/uploads/log', 'Failed to fetch upload log');
+  return entries;
 }
 
 export async function fetchChannelData(
   channels: string[],
-): Promise<Map<string, { timestamps: number[]; values: number[] }>> {
+): Promise<Map<string, ChannelData>> {
   if (channels.length === 0) return new Map();
-
-  const res = await fetch(
-    `${API_BASE}/api/data?channels=${encodeURIComponent(channels.join(','))}${dataSessionParam('&')}`,
+  // Timestamps then values per channel, for the channels the session has.
+  const { meta, arrays } = await getArrays<{ names: string[] }>(
+    `/api/data?channels=${encodeURIComponent(channels.join(','))}${dataSessionParam('&')}`,
+    'Failed to fetch channel data',
   );
+  return new Map(meta.names.map((name, i) => [name, {
+    timestamps: toNumbers(arrays[2 * i]),
+    values: toNumbers(arrays[2 * i + 1]),
+  }]));
+}
 
-  if (!res.ok) {
-    throw new Error(`Failed to fetch channel data: ${res.status}`);
-  }
-
-  const data: ChannelDataResponse = await res.json();
-  const map = new Map<string, { timestamps: number[]; values: number[] }>();
-  for (const [name, channelData] of Object.entries(data)) {
-    map.set(name, channelData);
-  }
-  return map;
+/** Run a derived channel's Python script on the backend against `channels`. */
+export function evaluatePython(expression: string, channels: Record<string, ChannelData>): Promise<ChannelData> {
+  return sendJson('POST', '/api/derived/evaluate', { expression, channels }, 'Server error');
 }
 
 export async function fetchGPS(): Promise<GPSData | null> {
-  const res = await fetch(`${API_BASE}/api/gps${dataSessionParam('?')}`);
-  if (!res.ok) {
-    throw new Error(`Failed to fetch GPS: ${res.status}`);
-  }
-  const data = await res.json();
-  return data.gps || null;
+  // Arrays are timestamps, lat, lon, and speed when the session has a speed channel.
+  const { meta, arrays } = await getArrays<{
+    gps: { hasSpeed: boolean; speedUnits: string } | null;
+  }>(`/api/gps${dataSessionParam('?')}`, 'Failed to fetch GPS');
+  if (!meta.gps) return null;
+  const [timestamps, lat, lon, speed] = arrays;
+  return {
+    timestamps: toNumbers(timestamps),
+    lat: toNumbers(lat),
+    lon: toNumbers(lon),
+    // null (not zeros) when the session has no GPS speed channel.
+    speed: meta.gps.hasSpeed ? toNumbers(speed) : null,
+    speedUnits: meta.gps.speedUnits,
+  };
 }
 
 export interface LapsResponse {
@@ -406,12 +406,8 @@ export interface LapsResponse {
   source: LapSource;
 }
 
-export async function fetchLaps(): Promise<LapsResponse> {
-  const res = await fetch(`${API_BASE}/api/laps${dataSessionParam('?')}`);
-  if (!res.ok) {
-    throw new Error(`Failed to fetch laps: ${res.status}`);
-  }
-  return res.json();
+export function fetchLaps(): Promise<LapsResponse> {
+  return getJson(`/api/laps${dataSessionParam('?')}`, 'Failed to fetch laps');
 }
 
 export interface GPSPreview {
@@ -426,7 +422,7 @@ export interface GPSPreview {
 }
 
 export async function fetchGPSPreview(sessionId: string): Promise<GPSPreview | null> {
-  const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/gps-preview`);
+  const res = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/gps-preview`);
   if (!res.ok) {
     if (res.status === 404) return null;
     throw new Error(`Failed to fetch GPS preview: ${res.status}`);
@@ -434,8 +430,6 @@ export async function fetchGPSPreview(sessionId: string): Promise<GPSPreview | n
   const data = await res.json();
   return data.preview;
 }
-
-// ─── Live streaming ─────────────────────────────────────────────────────────
 
 export interface LiveDeviceInfo {
   ip: string;
@@ -471,12 +465,15 @@ export type LiveWSMessage =
   | { type: 'batch'; messages: LiveWSMessage[] };
 
 export function liveWebSocketUrl(): string {
-  // Replace http(s) with ws(s) for the live endpoint.
   const wsBase = API_BASE.replace(/^http/, 'ws');
   return `${wsBase}/api/live/ws`;
 }
 
-// ─── Live dashboard layouts ─────────────────────────────────────────────────
+/** Subprotocols to open the live socket with: a browser cannot put a header on
+ *  a WebSocket handshake, so the token rides along here. */
+export function liveWebSocketProtocols(): string[] {
+  return API_TOKEN ? [WS_SUBPROTOCOL, API_TOKEN] : [];
+}
 // Layout bodies are opaque here; the client validates them with
 // components/live/layout-schema.ts `validateLayout`.
 
@@ -502,54 +499,32 @@ export interface LiveChannelCache {
 }
 
 export async function fetchLiveLayouts(): Promise<LiveLayoutsResponse> {
-  const res = await fetch(`${API_BASE}/api/live/layouts`);
+  const res = await apiFetch(`/api/live/layouts`);
   if (!res.ok) throw await detailError(res, 'Failed to load layouts');
   return res.json();
 }
 
-export async function saveLiveLayout(layout: { id: string }): Promise<unknown> {
-  const res = await fetch(`${API_BASE}/api/live/layouts/${encodeURIComponent(layout.id)}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(layout),
-  });
-  if (!res.ok) throw await detailError(res, 'Failed to save layout');
-  return res.json();
+export function saveLiveLayout(layout: { id: string }): Promise<unknown> {
+  return sendJson('PUT', `/api/live/layouts/${encodeURIComponent(layout.id)}`, layout, 'Failed to save layout');
 }
 
 export async function deleteLiveLayout(id: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/live/layouts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  const res = await apiFetch(`/api/live/layouts/${encodeURIComponent(id)}`, { method: 'DELETE' });
   if (!res.ok && res.status !== 404) throw await detailError(res, 'Failed to delete layout');
 }
 
-export async function saveLiveLayoutSelection(selection: LiveLayoutSelectionDTO): Promise<LiveLayoutSelectionDTO> {
-  const res = await fetch(`${API_BASE}/api/live/layout-selection`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(selection),
-  });
-  if (!res.ok) throw await detailError(res, 'Failed to save layout selection');
-  return res.json();
+export function saveLiveLayoutSelection(selection: LiveLayoutSelectionDTO): Promise<LiveLayoutSelectionDTO> {
+  return sendJson('PUT', '/api/live/layout-selection', selection, 'Failed to save layout selection');
 }
 
 export async function fetchLiveChannels(vehicle: 'ev' | 'ic'): Promise<LiveChannelCache> {
-  const res = await fetch(`${API_BASE}/api/live/channels?vehicle=${vehicle}`);
+  const res = await apiFetch(`/api/live/channels?vehicle=${vehicle}`);
   if (!res.ok) throw await detailError(res, 'Failed to load cached channels');
   return res.json();
 }
 
 /** Per-channel display-unit conversion for the CSV: value * scale + offset. */
 export type ExportConversions = Record<string, { unit: string; scale: number; offset: number }>;
-
-export async function exportCSV(channels: string[], convert?: ExportConversions): Promise<Blob> {
-  const params = new URLSearchParams({ channels: channels.join(',') });
-  if (convert && Object.keys(convert).length > 0) params.set('convert', JSON.stringify(convert));
-  const res = await fetch(`${API_BASE}/api/export?${params.toString()}`);
-  if (!res.ok) {
-    throw new Error(`Export failed: ${res.status}`);
-  }
-  return res.blob();
-}
 
 export async function exportSessionCSV(
   sessionId: string,
@@ -558,8 +533,8 @@ export async function exportSessionCSV(
 ): Promise<Blob> {
   const params = new URLSearchParams({ channels: channels.join(',') });
   if (convert && Object.keys(convert).length > 0) params.set('convert', JSON.stringify(convert));
-  const res = await fetch(
-    `${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/export?${params.toString()}`,
+  const res = await apiFetch(
+    `/api/sessions/${encodeURIComponent(sessionId)}/export?${params.toString()}`,
   );
   if (!res.ok) {
     throw new Error(`Export failed: ${res.status}`);
@@ -573,7 +548,7 @@ export interface SessionFileDownload {
 }
 
 export async function fetchSessionFile(sessionId: string): Promise<SessionFileDownload> {
-  const res = await fetch(`${API_BASE}/api/sessions/${encodeURIComponent(sessionId)}/file`);
+  const res = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/file`);
   if (!res.ok) {
     throw new Error(`Download failed: ${res.status}`);
   }

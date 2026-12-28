@@ -54,13 +54,12 @@ class AimDownloadTrace:
             self._fh.flush()
             self._unflushed = 0
 
-    def log_frame(self, frame, *, ack_sent: bool = False) -> None:
+    def log_frame(self, frame) -> None:
         fields: dict = {
             "cmd": frame.cmd.decode("ascii", errors="replace"),
             "payload_len": len(frame.payload),
-            "ack_sent": ack_sent,
         }
-        if len(frame.payload) == 64 and len(frame.payload) > 24:
+        if len(frame.payload) == 64:
             fields["opcode"] = chr(frame.payload[24]) if 32 <= frame.payload[24] < 127 else frame.payload[24]
         self.log("frame", **fields)
 
